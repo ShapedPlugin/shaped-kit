@@ -36,6 +36,17 @@ const ProductSelectorBar = ( {
 						type="button"
 						role="tab"
 						aria-selected={ isSelected }
+						onKeyDown={ ( event ) => {
+							if ( ! [ 'ArrowRight', 'ArrowLeft', 'Home', 'End' ].includes( event.key ) ) {
+								return;
+							}
+							event.preventDefault();
+							const tabs = [ ...event.currentTarget.parentElement.querySelectorAll( '[role="tab"]' ) ];
+							const index = tabs.indexOf( event.currentTarget );
+							const next = 'Home' === event.key ? 0 : 'End' === event.key ? tabs.length - 1 : ( index + ( 'ArrowRight' === event.key ? 1 : -1 ) + tabs.length ) % tabs.length;
+							tabs[ next ].focus();
+							tabs[ next ].click();
+						} }
 						className={ `shaped-kit-product-tab ${ isSelected ? 'is-selected' : '' }` }
 						onClick={ () => onSelectProduct( product.slug ) }
 					>
