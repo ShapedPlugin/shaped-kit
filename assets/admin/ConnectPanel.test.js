@@ -261,6 +261,46 @@ test( 'choosing a client changes the text, and Copy puts exactly that text on th
 	expect( container.textContent ).toContain( 'Copied' );
 } );
 
+test( 'a file-based client downloads a Kit-named file and is told to merge it and delete it', async () => {
+	jest.useFakeTimers();
+	const createObjectURL = jest.fn( () => 'blob:mock-url' );
+	const revokeObjectURL = jest.fn();
+	window.URL.createObjectURL = createObjectURL;
+	window.URL.revokeObjectURL = revokeObjectURL;
+	let downloaded = '';
+	const clickSpy = jest
+		.spyOn( HTMLAnchorElement.prototype, 'click' )
+		.mockImplementation( function () {
+			downloaded = this.download;
+		} );
+
+	await render( overview() );
+
+	// The default client is set up by command: no file to download.
+	expect( button( /Download as file/ ) ).toBeUndefined();
+
+	// A client with a configuration file (index 3).
+	await act( async () =>
+		container.querySelectorAll( '[role="tab"]' )[ 3 ].click()
+	);
+	const download = button( /Download as file/ );
+	expect( download ).toBeDefined();
+	const note = container.querySelector( '.shaped-kit-download-note' ).textContent;
+	expect( note ).toMatch( /Merge them into/ );
+	expect( note ).toMatch( /delete it once merged/ );
+
+	await act( async () => download.click() );
+
+	expect( createObjectURL ).toHaveBeenCalled();
+	expect( downloaded ).toMatch( /^shaped-kit-[a-z-]+-mcp\.json$/ );
+	expect( revokeObjectURL ).not.toHaveBeenCalled();
+	jest.advanceTimersByTime( 1000 );
+	expect( revokeObjectURL ).toHaveBeenCalledWith( 'blob:mock-url' );
+
+	clickSpy.mockRestore();
+	jest.useRealTimers();
+} );
+
 test( 'on a local HTTPS site the self-signed option is already ticked, on plain HTTP or a real site it is not', async () => {
 	const desktop = () =>
 		[ ...container.querySelectorAll( '[role="tab"]' ) ].find( ( t ) =>

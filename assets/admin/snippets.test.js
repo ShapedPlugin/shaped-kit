@@ -5,7 +5,12 @@
  * spaces left in the password), a shell line broken or made to run something by a quote in a value, the
  * TLS check switched off when nobody asked, and a snippet written for a product that has no endpoint.
  */
-import { buildSnippet, clients, credentials } from './snippets';
+import {
+	buildSnippet,
+	clientConfigFile,
+	clients,
+	credentials,
+} from './snippets';
 
 const weather = {
 	slug: 'location-weather',
@@ -287,4 +292,26 @@ describe( 'buildSnippet', () => {
 		expect( map.cursor.tip ).toMatch( /Restart required/ );
 		expect( map.copilot.tip ).toMatch( /Restart required/ );
 	} );
+} );
+
+describe( 'clientConfigFile', () => {
+	test.each( [
+		[ 'claude-desktop', 'claude_desktop_config.json' ],
+		[ 'cursor', '~/.cursor/mcp.json' ],
+		[ 'copilot', '.vscode/mcp.json' ],
+		[ 'gemini-cli', '~/.gemini/settings.json' ],
+	] )( '%s downloads under a Kit name, never its own file %s', ( client, target ) => {
+		const file = clientConfigFile( client );
+
+		expect( file.target ).toBe( target );
+		expect( file.download ).toBe( `shaped-kit-${ client }-mcp.json` );
+		expect( file.download ).not.toBe( target.split( '/' ).pop() );
+	} );
+
+	test.each( [ 'claude-code', 'codex', 'generic', 'unknown' ] )(
+		'%s has no file to download',
+		( client ) => {
+			expect( clientConfigFile( client ) ).toBeNull();
+		}
+	);
 } );
