@@ -753,7 +753,7 @@ final class ProductModuleTemplateTest extends WP_UnitTestCase {
 	}
 
 	/**
-	 * create_draft requires page create_posts (edit_pages), not edit_posts alone.
+	 * A new draft page requires page create_posts (edit_pages), not edit_posts alone.
 	 */
 	public function test_create_draft_requires_page_capability(): void {
 		$contributor = self::factory()->user->create( array( 'role' => 'contributor' ) );
@@ -812,7 +812,7 @@ final class ProductModuleTemplateTest extends WP_UnitTestCase {
 	}
 
 	/**
-	 * prepare() applies the two rules: script refused even with unfiltered_html, kses rewrites refused
+	 * The prepare() step applies the two rules: script refused even with unfiltered_html, kses rewrites refused
 	 * only without it.
 	 */
 	public function test_pattern_prepare_applies_the_script_and_kses_rules(): void {

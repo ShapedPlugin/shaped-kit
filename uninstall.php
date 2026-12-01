@@ -39,12 +39,12 @@ spl_autoload_register(
 	}
 );
 
-/**
- * Per-site cleanup shared by single-site and multisite uninstall loops.
- *
- * @return void
- */
 if ( ! function_exists( 'shaped_kit_uninstall_site' ) ) {
+	/**
+	 * Per-site cleanup shared by single-site and multisite uninstall loops.
+	 *
+	 * @return void
+	 */
 	function shaped_kit_uninstall_site() {
 		\ShapedKit\Audit\LogTable::drop();
 		delete_option( 'shaped_kit_mcp_log_db_version' );
@@ -54,7 +54,7 @@ if ( ! function_exists( 'shaped_kit_uninstall_site' ) ) {
 		delete_transient( \ShapedKit\Store\CatalogClient::TRANSIENT_THROTTLE );
 		delete_transient( \ShapedKit\Store\CatalogClient::TRANSIENT_FETCHED_AT );
 		global $wpdb;
-		$like = $wpdb->esc_like( '_transient_sk_mcp_' ) . '%';
+		$like         = $wpdb->esc_like( '_transient_sk_mcp_' ) . '%';
 		$timeout_like = $wpdb->esc_like( '_transient_timeout_sk_mcp_' ) . '%';
 		// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching -- Remove only Kit-owned transient rows during uninstall.
 		$wpdb->query( $wpdb->prepare( "DELETE FROM {$wpdb->options} WHERE option_name LIKE %s OR option_name LIKE %s", $like, $timeout_like ) );

@@ -881,6 +881,9 @@ abstract class WpCarouselBuilderToolsTestCase extends WP_UnitTestCase {
 			update_option( 'wp_carousel_pro_first_version', '9.9.9' );
 			if ( class_exists( $gate ) ) {
 				$property = new \ReflectionProperty( $gate, 'output_allowed' );
+				if ( PHP_VERSION_ID < 80100 ) {
+					$property->setAccessible( true ); // Needed for a private property before PHP 8.1.
+				}
 				$property->setValue( null, null );
 			}
 		};
