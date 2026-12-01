@@ -191,7 +191,11 @@ final class AdapterBootstrap {
 			return true;
 		}
 
-		$property->setAccessible( true );
+		// Before PHP 8.1 getValue() on a private property throws unless it is made accessible; from 8.1 every
+		// property is readable and setAccessible() does nothing (deprecated in 8.5), so it runs only on older PHP.
+		if ( PHP_VERSION_ID < 80100 ) {
+			$property->setAccessible( true );
+		}
 
 		return $property->isInitialized() && null !== $property->getValue();
 	}
