@@ -191,7 +191,11 @@ final class AdapterBootstrap {
 			return true;
 		}
 
-		$property->setAccessible( true );
+		// PHP 8.1+ ReflectionProperty can read private properties without changing accessibility;
+		// PHP 8.0 and earlier still require this call.
+		if ( PHP_VERSION_ID < 80100 ) {
+			$property->setAccessible( true );
+		}
 
 		return $property->isInitialized() && null !== $property->getValue();
 	}
