@@ -280,3 +280,25 @@ export const buildSnippet = (
 			return '';
 	}
 };
+
+/**
+ * The download name for a client whose setup is a JSON configuration file, and the file it belongs in.
+ *
+ * The download is named after the Kit, never after the client's own file: the snippet holds only these
+ * servers, so saving it over a real configuration would delete the user's other servers and settings.
+ *
+ * @param {string} client A client key from `clients()`.
+ * @return {{download: string, target: string}|null} Null when the client is set up by command or UI.
+ */
+export const clientConfigFile = ( client ) => {
+	const targets = {
+		'claude-desktop': 'claude_desktop_config.json',
+		cursor: '~/.cursor/mcp.json',
+		copilot: '.vscode/mcp.json',
+		'gemini-cli': '~/.gemini/settings.json',
+	};
+
+	return targets[ client ]
+		? { download: `shaped-kit-${ client }-mcp.json`, target: targets[ client ] }
+		: null;
+};

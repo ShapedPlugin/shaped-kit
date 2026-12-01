@@ -9,7 +9,7 @@ import {
 	savePassword,
 	storageKeyFor,
 } from './passwordStore';
-import { buildSnippet, clients } from './snippets';
+import { buildSnippet, clientConfigFile, clients } from './snippets';
 import ToolTester from './ToolTester';
 
 /**
@@ -255,6 +255,37 @@ const ConnectPanel = ( { overview, selectedProductSlug, onNavigateTab } ) => {
 			setTimeout( () => setCopied( false ), 2000 );
 		} catch ( failure ) {
 			setCopied( false );
+		}
+	};
+
+	const configFile = clientConfigFile( client );
+
+	const downloadConfig = () => {
+		if ( ! snippet || ! configFile ) {
+			return;
+		}
+		try {
+			if (
+				typeof window.Blob !== 'function' ||
+				! window.URL ||
+				typeof window.URL.createObjectURL !== 'function'
+			) {
+				return;
+			}
+			const blob = new window.Blob( [ snippet ], {
+				type: 'application/json',
+			} );
+			const url = window.URL.createObjectURL( blob );
+			const anchor = document.createElement( 'a' );
+			anchor.href = url;
+			anchor.download = configFile.download;
+			document.body.appendChild( anchor );
+			anchor.click();
+			document.body.removeChild( anchor );
+			// Revoked a moment later: revoking during the click can cancel the download in some browsers.
+			setTimeout( () => window.URL.revokeObjectURL( url ), 1000 );
+		} catch ( failure ) {
+			// Environment without download support.
 		}
 	};
 
@@ -523,6 +554,15 @@ const ConnectPanel = ( { overview, selectedProductSlug, onNavigateTab } ) => {
 									? __( 'Copied', 'shaped-kit' )
 									: __( 'Copy snippet', 'shaped-kit' ) }
 							</button>
+							{ configFile && (
+								<button
+									type="button"
+									className="button"
+									onClick={ downloadConfig }
+								>
+									{ __( 'Download as file', 'shaped-kit' ) }
+								</button>
+							) }
 							<button
 								type="button"
 								className="button"
@@ -534,6 +574,19 @@ const ConnectPanel = ( { overview, selectedProductSlug, onNavigateTab } ) => {
 									: __( 'Test connection', 'shaped-kit' ) }
 							</button>
 						</div>
+						{ configFile && (
+							<p className="description shaped-kit-download-note">
+								{ sprintf(
+									/* translators: 1: downloaded file name, 2: the client's own configuration file */
+									__(
+										'The file %1$s holds only these servers. Merge them into %2$s; do not replace that file, or its other servers and settings are lost. It contains your application password: delete it once merged.',
+										'shaped-kit'
+									),
+									configFile.download,
+									configFile.target
+								) }
+							</p>
+						) }
 
 						{ results && (
 							<ul className="shaped-kit-results" role="status">
