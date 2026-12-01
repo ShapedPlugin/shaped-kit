@@ -6,6 +6,8 @@
  * - Drops {$wpdb->prefix}shaped_kit_mcp_log across all network sites on multisite installations.
  * - Deletes Shaped Kit internal options and schema version records.
  * - Clears scheduled cron events.
+ * - Revokes application passwords minted by the Kit (AppPasswords::APP_ID) so MCP Basic auth
+ *   does not outlive the plugin.
  * - NEVER deletes or alters product-owned options or third-party settings (C5, FR-K8).
  *
  * Verified sources:
@@ -16,16 +18,52 @@
  * - switch_to_blog() / restore_current_blog() in wp-includes/ms-blogs.php:500 and :563
  * - LogTable::drop() in src/Audit/LogTable.php:148
  * - LogPruner::unregister() in src/Audit/LogPruner.php:70
+ * - WP_Application_Passwords::delete_application_password in wp-includes/class-wp-application-passwords.php:374
  *
  * @package ShapedKit
  */
 
 defined( 'WP_UNINSTALL_PLUGIN' ) || exit;
 
-// Autoload Shaped Kit classes.
-require_once __DIR__ . '/shaped-kit.php';
+// Load only the classes needed for cleanup. Full plugin boot would load the adapter and REST hooks during uninstall.
+spl_autoload_register(
+	static function ( $class_name ) {
+		$prefix = 'ShapedKit\\';
+		if ( 0 !== strpos( $class_name, $prefix ) ) {
+			return;
+		}
+		$file = __DIR__ . '/src/' . str_replace( '\\', '/', substr( $class_name, strlen( $prefix ) ) ) . '.php';
+		if ( is_readable( $file ) ) {
+			require_once $file;
+		}
+	}
+);
 
-// 1. Unschedule cron event.
+/**
+ * Per-site cleanup shared by single-site and multisite uninstall loops.
+ *
+ * @return void
+ */
+if ( ! function_exists( 'shaped_kit_uninstall_site' ) ) {
+	function shaped_kit_uninstall_site() {
+		\ShapedKit\Audit\LogTable::drop();
+		delete_option( 'shaped_kit_mcp_log_db_version' );
+		delete_transient( 'shaped_kit_mcp_log_prune_throttle' );
+		delete_option( \ShapedKit\Store\CatalogClient::OPTION_LAST_SERIAL );
+		delete_transient( \ShapedKit\Store\CatalogClient::TRANSIENT_CATALOG_CACHE );
+		delete_transient( \ShapedKit\Store\CatalogClient::TRANSIENT_THROTTLE );
+		delete_transient( \ShapedKit\Store\CatalogClient::TRANSIENT_FETCHED_AT );
+		global $wpdb;
+		$like = $wpdb->esc_like( '_transient_sk_mcp_' ) . '%';
+		$timeout_like = $wpdb->esc_like( '_transient_timeout_sk_mcp_' ) . '%';
+		// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching -- Remove only Kit-owned transient rows during uninstall.
+		$wpdb->query( $wpdb->prepare( "DELETE FROM {$wpdb->options} WHERE option_name LIKE %s OR option_name LIKE %s", $like, $timeout_like ) );
+		// Clear prune cron on this blog (each site in the loop).
+		\ShapedKit\Audit\LogPruner::unregister();
+	}
+}
+
+// 1. Unschedule cron on the current blog first (single-site path also covers this via the helper).
 \ShapedKit\Audit\LogPruner::unregister();
 
 // 2. Multisite vs Single-Site clean removal.
@@ -41,13 +79,7 @@ if ( is_multisite() ) {
 	if ( is_array( $site_ids ) ) {
 		foreach ( $site_ids as $site_id ) {
 			switch_to_blog( (int) $site_id );
-			\ShapedKit\Audit\LogTable::drop();
-			delete_option( 'shaped_kit_mcp_log_db_version' );
-			delete_transient( 'shaped_kit_mcp_log_prune_throttle' );
-			delete_option( \ShapedKit\Store\CatalogClient::OPTION_LAST_SERIAL );
-			delete_transient( \ShapedKit\Store\CatalogClient::TRANSIENT_CATALOG_CACHE );
-			delete_transient( \ShapedKit\Store\CatalogClient::TRANSIENT_THROTTLE );
-			delete_transient( \ShapedKit\Store\CatalogClient::TRANSIENT_FETCHED_AT );
+			shaped_kit_uninstall_site();
 			restore_current_blog();
 		}
 	}
@@ -55,11 +87,8 @@ if ( is_multisite() ) {
 	delete_site_transient( \ShapedKit\Store\CatalogClient::TRANSIENT_THROTTLE );
 	delete_site_transient( \ShapedKit\Store\CatalogClient::TRANSIENT_FETCHED_AT );
 } else {
-	\ShapedKit\Audit\LogTable::drop();
-	delete_option( 'shaped_kit_mcp_log_db_version' );
-	delete_transient( 'shaped_kit_mcp_log_prune_throttle' );
-	delete_option( \ShapedKit\Store\CatalogClient::OPTION_LAST_SERIAL );
-	delete_transient( \ShapedKit\Store\CatalogClient::TRANSIENT_CATALOG_CACHE );
-	delete_transient( \ShapedKit\Store\CatalogClient::TRANSIENT_THROTTLE );
-	delete_transient( \ShapedKit\Store\CatalogClient::TRANSIENT_FETCHED_AT );
+	shaped_kit_uninstall_site();
 }
+
+// 3. Revoke Kit-minted application passwords. They are user meta shared by every site, so one pass covers the network.
+\ShapedKit\Mcp\AppPasswords::revoke_all_kit_passwords();

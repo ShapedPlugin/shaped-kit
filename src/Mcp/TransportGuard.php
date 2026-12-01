@@ -189,9 +189,16 @@ final class TransportGuard {
 	 * @return int|false
 	 */
 	public static function recover_authorization_header( $user_id ) {
+		// Authentication recovery is restricted to MCP routes; never reinterpret a header on another REST request.
+		if ( ! self::is_raw_mcp_request() ) {
+			return $user_id;
+		}
+
 		if ( empty( $_SERVER['HTTP_AUTHORIZATION'] ) && empty( $_SERVER['PHP_AUTH_USER'] ) ) {
 			if ( ! empty( $_SERVER['HTTP_X_AUTHORIZATION'] ) ) {
-				$_SERVER['HTTP_AUTHORIZATION'] = sanitize_text_field( wp_unslash( $_SERVER['HTTP_X_AUTHORIZATION'] ) );
+				// Preserve the credential grammar; sanitizing can alter a valid Basic token.
+				// phpcs:ignore WordPress.Security.ValidatedSanitizedInput.InputNotSanitized -- The raw credential is trimmed only to preserve its authentication grammar.
+				$_SERVER['HTTP_AUTHORIZATION'] = trim( (string) wp_unslash( $_SERVER['HTTP_X_AUTHORIZATION'] ) );
 			} elseif ( function_exists( 'apache_request_headers' ) ) {
 				$headers = apache_request_headers();
 				if ( is_array( $headers ) ) {
@@ -203,7 +210,7 @@ final class TransportGuard {
 						}
 					}
 					if ( '' !== $auth_key && ! empty( $headers[ $auth_key ] ) ) {
-						$_SERVER['HTTP_AUTHORIZATION'] = sanitize_text_field( wp_unslash( $headers[ $auth_key ] ) );
+						$_SERVER['HTTP_AUTHORIZATION'] = trim( (string) wp_unslash( $headers[ $auth_key ] ) );
 					}
 				}
 			}

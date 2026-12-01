@@ -25,6 +25,31 @@ final class LogListener {
 	private static $current_app_password_name = '';
 
 	/**
+	 * Column width for product (LogTable schema varchar(64)).
+	 */
+	const MAX_PRODUCT = 64;
+
+	/**
+	 * Column width for ability (varchar(128)).
+	 */
+	const MAX_ABILITY = 128;
+
+	/**
+	 * Column width for app_password_name (varchar(255)).
+	 */
+	const MAX_APP_PASSWORD_NAME = 255;
+
+	/**
+	 * Max argument keys stored per row.
+	 */
+	const MAX_ARGUMENT_KEYS = 50;
+
+	/**
+	 * Max characters per argument key name.
+	 */
+	const MAX_ARGUMENT_KEY_LEN = 64;
+
+	/**
 	 * Registers event hooks for audit logging.
 	 *
 	 * Verified source:
@@ -107,6 +132,56 @@ final class LogListener {
 	}
 
 	/**
+	 * Cap and truncate argument key names so the JSON fits the text column.
+	 *
+	 * @param array $keys Raw key names.
+	 * @return array
+	 */
+	public static function bound_argument_keys( array $keys ): array {
+		$truncated = false;
+		$out       = array();
+
+		foreach ( $keys as $key ) {
+			if ( count( $out ) >= self::MAX_ARGUMENT_KEYS ) {
+				$truncated = true;
+				break;
+			}
+			$key     = sanitize_text_field( (string) $key );
+			$clipped = self::clip( $key, self::MAX_ARGUMENT_KEY_LEN );
+			if ( $clipped !== $key ) {
+				$key       = $clipped;
+				$truncated = true;
+			}
+			if ( '' === $key ) {
+				continue;
+			}
+			$out[] = $key;
+		}
+
+		if ( $truncated ) {
+			$out[] = '__truncated';
+		}
+
+		return $out;
+	}
+
+	/**
+	 * Shorten a value to a column width counted in characters, never splitting a multibyte character.
+	 *
+	 * The columns are varchar(N), which MySQL counts in characters. A byte cut can end inside a UTF-8
+	 * sequence, and wpdb then refuses the whole row: process_fields() compares the value with
+	 * strip_invalid_text() and returns false on any change (wp-includes/class-wpdb.php). mb_substr()
+	 * is always defined under WordPress (wp-includes/compat.php:272).
+	 *
+	 * @param string $value Value.
+	 * @param int    $width Column width in characters.
+	 * @return string
+	 */
+	public static function clip( string $value, int $width ): string {
+		return mb_strlen( $value, 'UTF-8' ) > $width ? mb_substr( $value, 0, $width, 'UTF-8' ) : $value;
+	}
+
+	/**
 	 * Prepares and inserts a log row into the table.
 	 *
 	 * @param array $payload Validated tool telemetry payload.
@@ -123,19 +198,23 @@ final class LogListener {
 			return false;
 		}
 
-		$allowed_outcomes = array( 'ok', 'error', 'denied', 'confirmation_required', 'confirmed' );
+		$product = self::clip( $product, self::MAX_PRODUCT );
+		$ability = self::clip( $ability, self::MAX_ABILITY );
+
+		$allowed_outcomes = array( 'ok', 'error', 'denied', 'confirmation_required', 'confirmed', 'unknown' );
 		$outcome          = isset( $payload['outcome'] ) && in_array( $payload['outcome'], $allowed_outcomes, true )
 			? $payload['outcome']
-			: 'ok';
+			: 'unknown';
 
 		$user_id = isset( $payload['user_id'] ) ? absint( $payload['user_id'] ) : get_current_user_id();
 
 		$app_password_name = ! empty( $payload['app_password_name'] ) && is_string( $payload['app_password_name'] )
 			? sanitize_text_field( $payload['app_password_name'] )
 			: self::$current_app_password_name;
+		$app_password_name = self::clip( (string) $app_password_name, self::MAX_APP_PASSWORD_NAME );
 
 		$error_id = isset( $payload['error_id'] ) && is_string( $payload['error_id'] )
-			? sanitize_text_field( substr( $payload['error_id'], 0, 64 ) )
+			? self::clip( sanitize_text_field( $payload['error_id'] ), 64 )
 			: null;
 
 		$duration_ms = isset( $payload['duration_ms'] ) ? absint( $payload['duration_ms'] ) : 0;
@@ -147,6 +226,8 @@ final class LogListener {
 		} elseif ( isset( $payload['arguments'] ) && is_array( $payload['arguments'] ) ) {
 			$argument_keys = array_values( array_map( 'strval', array_keys( $payload['arguments'] ) ) );
 		}
+
+		$argument_keys = self::bound_argument_keys( $argument_keys );
 
 		$created_at = current_time( 'mysql', true ); // UTC datetime per PRD FR-S3.
 

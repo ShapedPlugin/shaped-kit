@@ -164,6 +164,7 @@ class TransportGuardIntegrationTest extends WP_UnitTestCase {
 	 */
 	public function test_e25_recover_from_http_x_authorization() {
 		// phpcs:disable WordPress.Security.ValidatedSanitizedInput
+		$_SERVER['REQUEST_URI']          = '/wp-json/location-weather/mcp';
 		$_SERVER['HTTP_X_AUTHORIZATION'] = 'Basic YWRtaW46eGF1dGhwYXNz';
 
 		TransportGuard::recover_authorization_header( false );
@@ -179,12 +180,25 @@ class TransportGuardIntegrationTest extends WP_UnitTestCase {
 	 */
 	public function test_e25_existing_authorization_preserved() {
 		// phpcs:disable WordPress.Security.ValidatedSanitizedInput
+		$_SERVER['REQUEST_URI']          = '/wp-json/location-weather/mcp';
 		$_SERVER['HTTP_AUTHORIZATION']   = 'Basic YWRtaW46ZXhpc3Rpbmc=';
 		$_SERVER['HTTP_X_AUTHORIZATION'] = 'Basic YWRtaW46b3ZlcndyaXRl';
 
 		TransportGuard::recover_authorization_header( false );
 
 		$this->assertSame( 'Basic YWRtaW46ZXhpc3Rpbmc=', $_SERVER['HTTP_AUTHORIZATION'] );
+		// phpcs:enable WordPress.Security.ValidatedSanitizedInput
+	}
+
+	/** A non-MCP REST request must not recover or reinterpret an Authorization header. */
+	public function test_e25_recovery_is_scoped_to_mcp_routes() {
+		// phpcs:disable WordPress.Security.ValidatedSanitizedInput
+		$_SERVER['REQUEST_URI']          = '/wp-json/wp/v2/posts';
+		$_SERVER['HTTP_X_AUTHORIZATION'] = 'Basic YWRtaW46eGF1dGhwYXNz';
+
+		TransportGuard::recover_authorization_header( false );
+
+		$this->assertArrayNotHasKey( 'HTTP_AUTHORIZATION', $_SERVER );
 		// phpcs:enable WordPress.Security.ValidatedSanitizedInput
 	}
 

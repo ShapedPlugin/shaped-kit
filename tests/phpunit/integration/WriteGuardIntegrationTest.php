@@ -248,6 +248,10 @@ class WriteGuardIntegrationTest extends WP_UnitTestCase {
 		$entity_key = 'testimonial:100';
 		$idem_key   = 'idem_req_abc';
 		$exec_count = 0;
+		$args       = array(
+			'id'    => 100,
+			'title' => 'Hello',
+		);
 
 		$callback = function () use ( &$exec_count ) {
 			++$exec_count;
@@ -258,16 +262,77 @@ class WriteGuardIntegrationTest extends WP_UnitTestCase {
 		};
 
 		// First call executes.
-		$first_result = WriteGuard::idempotent( $ability, $entity_key, $idem_key, $callback );
+		$first_result = WriteGuard::idempotent( $ability, $entity_key, $idem_key, $callback, 0, $args );
 		$this->assertSame( 1, $exec_count );
 		$this->assertSame( 1, $first_result['count'] );
 		$this->assertArrayNotHasKey( 'idempotent_replay', $first_result );
 
-		// Second call with same idempotency key does not re-execute.
-		$second_result = WriteGuard::idempotent( $ability, $entity_key, $idem_key, $callback );
+		// Second call with same idempotency key and args does not re-execute.
+		$second_result = WriteGuard::idempotent( $ability, $entity_key, $idem_key, $callback, 0, $args );
 		$this->assertSame( 1, $exec_count );
 		$this->assertSame( 1, $second_result['count'] );
 		$this->assertTrue( $second_result['idempotent_replay'] );
+	}
+
+	/**
+	 * Reusing an idempotency key with different arguments must not silently replay.
+	 */
+	public function test_idempotent_refuses_key_reused_with_different_arguments() {
+		$ability  = 'real-testimonials/update-testimonial';
+		$entity   = 'testimonial:101';
+		$idem_key = 'idem_reuse_check';
+		$calls    = 0;
+
+		$callback = function () use ( &$calls ) {
+			++$calls;
+			return array( 'ok' => true );
+		};
+
+		$first = WriteGuard::idempotent( $ability, $entity, $idem_key, $callback, 0, array( 'id' => 1 ) );
+		$this->assertSame( array( 'ok' => true ), $first );
+		$this->assertSame( 1, $calls );
+
+		$reused = WriteGuard::idempotent( $ability, $entity, $idem_key, $callback, 0, array( 'id' => 2 ) );
+		$this->assertWPError( $reused );
+		$this->assertSame( 'idempotency_key_reused', $reused->get_error_code() );
+		$this->assertSame( 1, $calls );
+	}
+
+	/**
+	 * A successful false result must still replay (wrapped record).
+	 */
+	public function test_idempotent_replays_false_result() {
+		$ability  = 'kit/false-result';
+		$entity   = 'entity:false';
+		$idem_key = 'idem_false';
+		$calls    = 0;
+
+		$callback = function () use ( &$calls ) {
+			++$calls;
+			return false;
+		};
+
+		$this->assertFalse( WriteGuard::idempotent( $ability, $entity, $idem_key, $callback, 0, array( 'a' => 1 ) ) );
+		$this->assertFalse( WriteGuard::idempotent( $ability, $entity, $idem_key, $callback, 0, array( 'a' => 1 ) ) );
+		$this->assertSame( 1, $calls );
+	}
+
+	/**
+	 * Nested dry_run stays in the argument hash.
+	 */
+	public function test_nested_dry_run_changes_canonical_arg_hash() {
+		$hash_a = WriteGuard::canonical_arg_hash( array( 'meta' => array( 'dry_run' => 0 ) ) );
+		$hash_b = WriteGuard::canonical_arg_hash( array( 'meta' => array( 'dry_run' => 1 ) ) );
+		$this->assertNotSame( $hash_a, $hash_b );
+
+		$hash_c = WriteGuard::canonical_arg_hash(
+			array(
+				'dry_run' => true,
+				'id'      => 5,
+			)
+		);
+		$hash_d = WriteGuard::canonical_arg_hash( array( 'id' => 5 ) );
+		$this->assertSame( $hash_c, $hash_d, 'Top-level dry_run is still stripped.' );
 	}
 
 	/**
@@ -330,5 +395,38 @@ class WriteGuardIntegrationTest extends WP_UnitTestCase {
 
 		$post = self::factory()->post->create();
 		$this->assertNotSame( WriteGuard::fingerprint_post( $post, array( 'n' => NAN ) ), WriteGuard::fingerprint_post( $post, array( 'n' => NAN ) ), 'An unencodable fingerprint never matches.' );
+	}
+
+	/**
+	 * While another request holds the key's lock and has not stored a result, a second call does not
+	 * run the change; it answers idempotency_in_progress.
+	 */
+	public function test_idempotent_refuses_while_another_request_holds_the_lock() {
+		$ability  = 'kit/locked';
+		$entity   = 'entity:locked';
+		$idem_key = 'idem_locked';
+		$calls    = 0;
+
+		// The lock name WriteGuard::idempotent() derives from the record key.
+		$lock = 'sk_mcp_idlk_' . md5( WriteGuard::idem_key( get_current_user_id(), $ability, $entity, $idem_key ) );
+		require_once ABSPATH . 'wp-admin/includes/class-wp-upgrader.php';
+		$this->assertTrue( \WP_Upgrader::create_lock( $lock, 30 ) );
+
+		$result = WriteGuard::idempotent(
+			$ability,
+			$entity,
+			$idem_key,
+			function () use ( &$calls ) {
+				++$calls;
+				return array( 'ok' => true );
+			},
+			0,
+			array( 'a' => 1 )
+		);
+
+		\WP_Upgrader::release_lock( $lock );
+		$this->assertWPError( $result );
+		$this->assertSame( 'idempotency_in_progress', $result->get_error_code() );
+		$this->assertSame( 0, $calls );
 	}
 }

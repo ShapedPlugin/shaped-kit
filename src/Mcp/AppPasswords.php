@@ -163,6 +163,57 @@ class AppPasswords {
 	}
 
 	/**
+	 * Revoke every Shaped Kit application password of every user during uninstall.
+	 *
+	 * Application passwords are user meta, shared by the whole network, so one pass covers every site.
+	 * `blog_id => 0` drops the per-site membership clause (wp-includes/class-wp-user-query.php:557), so a
+	 * super admin who belongs to no site is reached too; `meta_key` limits the pass to users holding any
+	 * application password (WP_Application_Passwords::USERMETA_KEY_APPLICATION_PASSWORDS,
+	 * class-wp-application-passwords.php:24). Deletes entries whose app_id is APP_ID (or the legacy default
+	 * name) through get_user_application_passwords / delete_application_password (:175, :374).
+	 *
+	 * @return int Number of passwords revoked.
+	 */
+	public static function revoke_all_kit_passwords() {
+		if ( ! class_exists( '\WP_Application_Passwords' ) ) {
+			return 0;
+		}
+
+		$revoked = 0;
+		$users   = get_users(
+			array(
+				'blog_id'  => 0,
+				'meta_key' => \WP_Application_Passwords::USERMETA_KEY_APPLICATION_PASSWORDS, // phpcs:ignore WordPress.DB.SlowDBQuery.slow_db_query_meta_key -- Uninstall only; limits the pass to users holding application passwords.
+				'fields'   => 'ID',
+				'number'   => 0,
+			)
+		);
+
+		if ( ! is_array( $users ) ) {
+			return 0;
+		}
+
+		foreach ( $users as $user_id ) {
+			$user_id  = (int) $user_id;
+			$existing = \WP_Application_Passwords::get_user_application_passwords( $user_id );
+			if ( ! is_array( $existing ) ) {
+				continue;
+			}
+
+			foreach ( $existing as $item ) {
+				if ( empty( $item['uuid'] ) || ! self::is_kit_password( $item ) ) {
+					continue;
+				}
+				if ( true === \WP_Application_Passwords::delete_application_password( $user_id, (string) $item['uuid'] ) ) {
+					++$revoked;
+				}
+			}
+		}
+
+		return $revoked;
+	}
+
+	/**
 	 * Revoke the current user's Shaped Kit application passwords.
 	 *
 	 * Verified source: WP_Application_Passwords::delete_application_password in wp-includes/class-wp-application-passwords.php:374,

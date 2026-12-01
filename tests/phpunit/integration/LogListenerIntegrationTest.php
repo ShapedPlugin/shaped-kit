@@ -82,6 +82,44 @@ final class LogListenerIntegrationTest extends WP_UnitTestCase {
 	}
 
 	/**
+	 * Overlong ability / many argument keys are clamped so the insert still succeeds.
+	 */
+	public function test_bounds_overlong_fields_and_argument_keys(): void {
+		global $wpdb;
+
+		$user_id = $this->factory->user->create( array( 'role' => 'administrator' ) );
+		wp_set_current_user( $user_id );
+
+		$many_keys = array();
+		for ( $i = 0; $i < 60; $i++ ) {
+			$many_keys[ 'key_' . $i . '_' . str_repeat( 'x', 80 ) ] = 'value';
+		}
+
+		$logged = LogListener::on_tool_called(
+			array(
+				'product'     => str_repeat( 'p', 80 ),
+				'ability'     => str_repeat( 'a', 200 ),
+				'outcome'     => 'ok',
+				'duration_ms' => 1,
+				'arguments'   => $many_keys,
+			)
+		);
+
+		$this->assertTrue( $logged );
+
+		$table = LogTable::table_name();
+		// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching, WordPress.DB.PreparedSQL.InterpolatedNotPrepared
+		$row = $wpdb->get_row( "SELECT * FROM {$table} ORDER BY id DESC LIMIT 1" );
+
+		$this->assertSame( 64, strlen( $row->product ) );
+		$this->assertSame( 128, strlen( $row->ability ) );
+		$keys = json_decode( $row->argument_keys, true );
+		$this->assertIsArray( $keys );
+		$this->assertLessThanOrEqual( LogListener::MAX_ARGUMENT_KEYS + 1, count( $keys ) );
+		$this->assertContains( '__truncated', $keys );
+	}
+
+	/**
 	 * Verify that application_password_did_authenticate populates the app_password_name attribution.
 	 *
 	 * @return void
@@ -141,5 +179,41 @@ final class LogListenerIntegrationTest extends WP_UnitTestCase {
 		// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching, WordPress.DB.PreparedSQL.InterpolatedNotPrepared
 		$count = $wpdb->get_var( "SELECT COUNT(*) FROM {$table}" );
 		$this->assertSame( '0', (string) $count );
+	}
+
+	/**
+	 * A cut never ends inside a multibyte character. A byte cut makes wpdb refuse the whole row
+	 * (process_fields() / strip_invalid_text()), so the call would be lost from the log without a word.
+	 */
+	public function test_a_multibyte_name_longer_than_its_column_is_cut_on_a_character_and_still_logged(): void {
+		global $wpdb;
+
+		$user_id = $this->factory->user->create( array( 'role' => 'administrator' ) );
+		wp_set_current_user( $user_id );
+
+		$name   = 'a' . str_repeat( "\u{0995}", 300 );
+		$logged = LogListener::on_tool_called(
+			array(
+				'product'           => 'probe',
+				'ability'           => 'xy/' . str_repeat( "\u{00e9}", 200 ),
+				'outcome'           => 'ok',
+				'duration_ms'       => 1,
+				'app_password_name' => $name,
+				'arguments'         => array( 'a' . str_repeat( "\u{00e9}", 80 ) => 1 ),
+			)
+		);
+
+		$this->assertTrue( $logged );
+
+		$table = LogTable::table_name();
+		// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching, WordPress.DB.PreparedSQL.InterpolatedNotPrepared
+		$row = $wpdb->get_row( "SELECT * FROM {$table} ORDER BY id DESC LIMIT 1" );
+
+		$this->assertSame( mb_substr( $name, 0, 255 ), $row->app_password_name );
+		$this->assertSame( 128, mb_strlen( $row->ability ) );
+		$keys = json_decode( $row->argument_keys, true );
+		$this->assertSame( 64, mb_strlen( $keys[0] ) );
+		$this->assertTrue( mb_check_encoding( $keys[0], 'UTF-8' ) );
+		$this->assertContains( '__truncated', $keys );
 	}
 }

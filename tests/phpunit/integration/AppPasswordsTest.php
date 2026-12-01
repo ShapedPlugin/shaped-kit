@@ -222,4 +222,26 @@ final class AppPasswordsTest extends WP_UnitTestCase {
 		$this->assertSame( get_userdata( $this->admin_id )->user_login, $support['user_login'] );
 		$this->assertStringContainsString( 'profile.php#application-passwords-section', $support['manage_url'] );
 	}
+
+	/**
+	 * Every Kit password of every user goes, including a user who belongs to no site of a
+	 * network (a super admin is often not a member), and passwords the user made by hand stay.
+	 */
+	public function test_uninstall_revocation_reaches_every_user_and_spares_hand_made_passwords(): void {
+		AppPasswords::create();
+		WP_Application_Passwords::create_new_application_password( $this->admin_id, array( 'name' => 'Cursor on laptop' ) );
+
+		$outsider = self::factory()->user->create( array( 'role' => 'administrator' ) );
+		wp_set_current_user( $outsider );
+		AppPasswords::create();
+		wp_set_current_user( $this->admin_id );
+		if ( is_multisite() ) {
+			remove_user_from_blog( $outsider, get_current_blog_id() );
+			$this->assertFalse( is_user_member_of_blog( $outsider, get_current_blog_id() ), 'The outsider belongs to no site.' );
+		}
+
+		$this->assertSame( 2, AppPasswords::revoke_all_kit_passwords() );
+		$this->assertSame( array( 'Cursor on laptop' ), $this->names() );
+		$this->assertSame( array(), WP_Application_Passwords::get_user_application_passwords( $outsider ) );
+	}
 }
