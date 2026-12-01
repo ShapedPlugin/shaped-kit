@@ -102,6 +102,9 @@ class CatalogClient {
 	 */
 	const THROTTLE_TTL = 3600;
 
+	/** Maximum response body accepted for either catalog document. */
+	const MAX_RESPONSE_BYTES = 1048576;
+
 	/**
 	 * Retrieves the verified catalog, falling back to cache or bundled data.
 	 *
@@ -187,7 +190,7 @@ class CatalogClient {
 			return null;
 		}
 
-		$catalog_response = wp_remote_get(
+		$catalog_response = wp_safe_remote_get(
 			self::REMOTE_CATALOG_URL,
 			array(
 				'timeout'   => 15,
@@ -200,11 +203,11 @@ class CatalogClient {
 		}
 
 		$catalog_body = wp_remote_retrieve_body( $catalog_response );
-		if ( empty( $catalog_body ) ) {
+		if ( empty( $catalog_body ) || strlen( $catalog_body ) > self::MAX_RESPONSE_BYTES ) {
 			return null;
 		}
 
-		$sig_response = wp_remote_get(
+		$sig_response = wp_safe_remote_get(
 			self::REMOTE_SIGNATURE_URL,
 			array(
 				'timeout'   => 15,
@@ -217,7 +220,7 @@ class CatalogClient {
 		}
 
 		$sig_body = trim( (string) wp_remote_retrieve_body( $sig_response ) );
-		if ( empty( $sig_body ) ) {
+		if ( empty( $sig_body ) || strlen( $sig_body ) > self::MAX_RESPONSE_BYTES ) {
 			return null;
 		}
 

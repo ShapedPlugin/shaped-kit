@@ -9,8 +9,9 @@
  * - "Check for update" link in the plugin's row on the Plugins screen (`plugin_row_meta`), and the
  *   nonce-protected force check it points at: `plugins.php?shaped_kit_check_update=1&_wpnonce=…`.
  *
- * Everything but the download check does nothing while the Store is off (StoreGate). The download check stays
- * on: it only ever acts on a Kit update some other source put in the update list, and it refuses what it cannot verify.
+ * While the Store is off (StoreGate), every self-update hook is a no-op — including `upgrader_pre_download`.
+ * Otherwise a placeholder catalog checksum would block manual Kit updates and any non-Store channel.
+ * When the Store is live, the download check verifies SHA-256 and only accepts the catalog `package_url`.
  *
  * Source citations:
  * - pre_set_site_transient_update_plugins filter: wp-includes/update.php:121
@@ -182,7 +183,8 @@ class SelfUpdater {
 			$is_kit_update = true;
 		}
 
-		if ( ! $is_kit_update ) {
+		// Store off: do not block manual uploads or other update channels with a placeholder checksum.
+		if ( ! $is_kit_update || ! StoreGate::is_live() ) {
 			return $reply;
 		}
 
@@ -207,6 +209,16 @@ class SelfUpdater {
 			$verified = PackageVerifier::verify_checksum( $reply, $matched['stable_sha256'] );
 
 			return is_wp_error( $verified ) ? $verified : $reply;
+		}
+
+		// When the catalog pins a package URL, only that URL may be downloaded for a Kit update.
+		$catalog_package = ! empty( $matched['package_url'] ) ? (string) $matched['package_url'] : '';
+		if ( '' !== $catalog_package && (string) $package !== $catalog_package ) {
+			return new \WP_Error(
+				'unauthorized_download_host',
+				__( 'The download URL for Shaped Kit update does not match the signed catalog.', 'shaped-kit' ),
+				array( 'status' => 403 )
+			);
 		}
 
 		// Validate host allowlist (SE06).

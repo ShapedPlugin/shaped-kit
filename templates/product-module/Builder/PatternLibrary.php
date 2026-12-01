@@ -60,6 +60,11 @@ class PatternLibrary {
 	const LIST_TIMEOUT = 5;
 
 	/**
+	 * Seconds before the cached pattern list must be refreshed.
+	 */
+	const LIST_TTL = 900;
+
+	/**
 	 * Seconds for single pattern markup fetch.
 	 */
 	const SINGLE_TIMEOUT = 10;
@@ -102,7 +107,7 @@ class PatternLibrary {
 	 */
 	public static function load() {
 		$path = self::cache_path();
-		$data = file_exists( $path ) ? self::decode( (string) file_get_contents( $path ) ) : null;
+		$data = self::cache_is_fresh( $path ) ? self::decode( (string) file_get_contents( $path ) ) : null;
 
 		if ( null === $data ) {
 			$response = wp_safe_remote_get( self::LIST_URL, array( 'timeout' => self::LIST_TIMEOUT ) );
@@ -116,8 +121,7 @@ class PatternLibrary {
 				);
 			}
 
-			wp_mkdir_p( dirname( $path ) );
-			file_put_contents( $path, $body );
+			self::write_cache( $path, $body );
 		}
 
 		return $data;
@@ -131,6 +135,47 @@ class PatternLibrary {
 	public static function cache_path() {
 		$uploads = wp_upload_dir( null, false );
 		return trailingslashit( $uploads['basedir'] ) . self::CACHE_DIR . '/' . self::CACHE_FILE;
+	}
+
+	/**
+	 * Check whether a cached list exists and is within its freshness window.
+	 *
+	 * @param string $path Cache path.
+	 * @return bool
+	 */
+	private static function cache_is_fresh( $path ) {
+		if ( ! is_file( $path ) ) {
+			return false;
+		}
+
+		$modified = filemtime( $path );
+		return false !== $modified && ( time() - $modified ) < self::LIST_TTL;
+	}
+
+	/**
+	 * Write a valid list response atomically and keep the cache directory non-browsable.
+	 *
+	 * @param string $path Cache path.
+	 * @param string $body JSON response.
+	 * @return void
+	 */
+	private static function write_cache( $path, $body ) {
+		$directory = dirname( $path );
+		wp_mkdir_p( $directory );
+
+		$index = trailingslashit( $directory ) . 'index.php';
+		if ( ! is_file( $index ) ) {
+			file_put_contents( $index, "<?php\n// Silence is golden.\n" ); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents -- Cache guard file in an uploads subdirectory.
+		}
+
+		$temp = $path . '.tmp-' . wp_generate_password( 8, false, false );
+		if ( false !== file_put_contents( $temp, $body, LOCK_EX ) ) { // phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents -- Atomic cache staging file.
+			if ( ! rename( $temp, $path ) && is_file( $temp ) ) { // phpcs:ignore WordPress.WP.AlternativeFunctions.rename_rename -- Atomic replacement in one cache directory.
+				wp_delete_file( $temp );
+			}
+		} elseif ( is_file( $temp ) ) {
+			wp_delete_file( $temp );
+		}
 	}
 
 	/**
@@ -228,6 +273,54 @@ class PatternLibrary {
 	}
 
 	/**
+	 * Tags that load or run code, change where the page loads it from, or (SVG animate, set) rewrite a link at run time.
+	 */
+	const SCRIPT_TAGS = array( 'SCRIPT', 'IFRAME', 'FRAME', 'FRAMESET', 'OBJECT', 'EMBED', 'APPLET', 'BASE', 'META', 'LINK', 'NOSCRIPT', 'TEMPLATE', 'ANIMATE', 'SET' );
+
+	/**
+	 * Whether HTML holds markup that can run script.
+	 *
+	 * Used for accounts with unfiltered_html, whose saved HTML core does not filter: a pattern fetched from the
+	 * library must still not carry script into their pages unseen. Walks every tag with WP_HTML_Tag_Processor
+	 * (wp-includes/html-api/class-wp-html-tag-processor.php: next_tag() skips closers by default, :4987;
+	 * get_attribute_names_with_prefix( '' ) lists every attribute name lowercased, :2969; get_attribute()
+	 * returns the decoded value, :2868). Refuses a code-loading tag, any on* handler, a srcdoc, and any
+	 * attribute value that is a javascript:/vbscript: URL or a data: URL other than a raster image. Browsers
+	 * drop tabs, newlines and control characters inside a scheme, so those are removed before the check.
+	 * Markup the parser cannot finish reading is refused too.
+	 *
+	 * @param string $html Serialized blocks.
+	 * @return bool
+	 */
+	public static function runs_script( $html ) {
+		$tags = new \WP_HTML_Tag_Processor( (string) $html );
+
+		while ( $tags->next_tag() ) {
+			if ( in_array( $tags->get_tag(), self::SCRIPT_TAGS, true ) ) {
+				return true;
+			}
+
+			foreach ( (array) $tags->get_attribute_names_with_prefix( '' ) as $name ) {
+				if ( 0 === strpos( $name, 'on' ) || 'srcdoc' === $name ) {
+					return true;
+				}
+
+				$value = $tags->get_attribute( $name );
+				if ( ! is_string( $value ) ) {
+					continue;
+				}
+
+				$value = strtolower( (string) preg_replace( '/[\x00-\x20\x7f]+/', '', $value ) );
+				if ( preg_match( '/^(javascript|vbscript):/', $value ) || ( 0 === strpos( $value, 'data:' ) && ! preg_match( '#^data:image/(png|gif|jpe?g|webp|avif);#', $value ) ) ) {
+					return true;
+				}
+			}
+		}
+
+		return $tags->paused_at_incomplete_token();
+	}
+
+	/**
 	 * Prepare pattern blocks safely for placement.
 	 *
 	 * @param string $markup Raw pattern markup.
@@ -272,12 +365,18 @@ class PatternLibrary {
 
 		$blocks = self::adjust( $blocks, $taken );
 
-		// KSES check for users without unfiltered_html.
+		// Remote markup, two rules. Without unfiltered_html, what saving would do: wp_filter_post_kses()
+		// runs wp_kses( 'post' ) on the content and, through pre_kses, the block attributes (kses.php,
+		// default-filters.php), so anything it would change is refused. With unfiltered_html core saves the HTML
+		// as is, so only markup that can run script is refused: the account could paste it, but the agent
+		// must not insert it unseen.
+		$serialized = serialize_blocks( $blocks );
 		if ( ! current_user_can( 'unfiltered_html' ) ) {
-			$serialized = serialize_blocks( $blocks );
 			if ( wp_kses_post( $serialized ) !== $serialized ) {
 				return new WP_Error( 'pattern_content_filtered', __( 'The pattern contains markup your account is not allowed to save.', 'template-domain' ) );
 			}
+		} elseif ( self::runs_script( $serialized ) ) {
+			return new WP_Error( 'pattern_content_unsafe', __( 'The pattern contains markup that could run script, so it was not inserted.', 'template-domain' ) );
 		}
 
 		return $blocks;

@@ -81,4 +81,4 @@ The template runs on the wire with these placeholder blocks (`composer test:adap
 - **KSES Protection (BL6):** Users without `unfiltered_html` cannot insert patterns carrying unallowed markup.
 - **Block Denylist (BL6):** Blocks raw HTML (`core/html`), shortcodes (`core/shortcode`), and external templates.
 - **Dotted-Path Rejection (BL18):** Inner drops in composite settings objects are reported with detailed reasons (`invalid_value`, `unknown_key`, `denied_key`, `not_editable`).
-- **Gradient Injection Protection (BL19):** Strictly enforces single-layer CSS gradients, forbidding malicious `url()` injections.
+- **Gradient Injection Protection:** Strictly enforces single-layer CSS gradients, forbidding malicious `url()` injections.

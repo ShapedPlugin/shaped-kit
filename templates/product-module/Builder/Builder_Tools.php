@@ -170,7 +170,9 @@ class Builder_Tools {
 					$post_id = self::create_draft( $target['new_draft'], $content );
 
 					return is_wp_error( $post_id ) ? $post_id : self::saved_result( $post_id, $top, $slug, $dropped, 'new_draft' );
-				}
+				},
+				0,
+				$input
 			);
 		}
 
@@ -246,12 +248,21 @@ class Builder_Tools {
 	/**
 	 * Create a new draft page.
 	 *
+	 * Requires the page post type's create_posts capability (edit_pages for core pages).
+	 * edit_posts alone is not enough: contributors must not create pages via MCP.
+	 *
+	 * Verified: get_post_type_capabilities() sets create_posts from edit_posts of the capability
+	 * type (wp-includes/post.php:2071-2072); pages use capability_type "page" → edit_pages.
+	 *
 	 * @param string $title   Page title.
 	 * @param string $content Post content.
 	 * @return int|WP_Error Post ID on success.
 	 */
 	public static function create_draft( $title, $content ) {
-		if ( ! current_user_can( 'edit_pages' ) && ! current_user_can( 'edit_posts' ) ) {
+		$pto = get_post_type_object( 'page' );
+		$cap = ( $pto && ! empty( $pto->cap->create_posts ) ) ? $pto->cap->create_posts : 'edit_pages';
+
+		if ( ! current_user_can( $cap ) ) {
 			return new WP_Error( 'forbidden', __( 'You are not allowed to create pages.', 'template-domain' ) );
 		}
 
@@ -260,7 +271,7 @@ class Builder_Tools {
 			$title = __( 'Built with AI', 'template-domain' );
 		}
 
-		return wp_insert_post(
+		$post_id = wp_insert_post(
 			wp_slash(
 				array(
 					'post_type'    => 'page',
@@ -271,6 +282,18 @@ class Builder_Tools {
 			),
 			true
 		);
+
+		if ( is_wp_error( $post_id ) ) {
+			return $post_id;
+		}
+
+		// wp_insert_post() does not check caps; refuse and remove the draft if the user cannot edit it.
+		if ( ! current_user_can( 'edit_post', $post_id ) ) {
+			wp_delete_post( (int) $post_id, true );
+			return new WP_Error( 'forbidden', __( 'You are not allowed to create pages.', 'template-domain' ) );
+		}
+
+		return (int) $post_id;
 	}
 
 	/**

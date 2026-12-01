@@ -150,7 +150,7 @@ $entry_without_class = "<?php\n\$GLOBALS['entry_required'] = true;\n";
 
 // The Kit's copy when another plugin's autoloader already resolved the class to it: the entry
 // starts the loaded class, as the real one does through Plugin::instance().
-$own_class = "<?php\nnamespace WP\\MCP\\Core;\nfinal class McpAdapter { const VERSION = '0.7.1'; private static self \$instance; public static function instance(): self { if ( ! isset( self::\$instance ) ) { self::\$instance = new self(); ++\$GLOBALS['adapter_started']; } return self::\$instance; } }\n";
+$own_class = "<?php\nnamespace WP\\MCP\\Core;\nfinal class McpAdapter { const VERSION = '0.7.2'; private static self \$instance; public static function instance(): self { if ( ! isset( self::\$instance ) ) { self::\$instance = new self(); ++\$GLOBALS['adapter_started']; } return self::\$instance; } }\n";
 $own_entry = "<?php\n\$GLOBALS['entry_required'] = true;\n\\WP\\MCP\\Core\\McpAdapter::instance();\n";
 
 $tree = array(

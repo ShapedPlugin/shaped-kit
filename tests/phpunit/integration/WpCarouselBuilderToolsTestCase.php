@@ -881,7 +881,9 @@ abstract class WpCarouselBuilderToolsTestCase extends WP_UnitTestCase {
 			update_option( 'wp_carousel_pro_first_version', '9.9.9' );
 			if ( class_exists( $gate ) ) {
 				$property = new \ReflectionProperty( $gate, 'output_allowed' );
-				$property->setAccessible( true );
+				if ( PHP_VERSION_ID < 80100 ) {
+					$property->setAccessible( true ); // Needed for a private property before PHP 8.1.
+				}
 				$property->setValue( null, null );
 			}
 		};
@@ -1112,5 +1114,188 @@ abstract class WpCarouselBuilderToolsTestCase extends WP_UnitTestCase {
 		$this->assertStringContainsString( 'wp-carousel-insert-block', $text );
 		$this->assertStringContainsString( 'wp-carousel-list-ready-patterns', $text );
 		$this->assertStringContainsString( 'wp-carousel-insert-ready-pattern', $text );
+	}
+
+	/**
+	 * A pattern manifest with one free carousel pattern (id 101), served with `$markup`.
+	 *
+	 * @param string $markup Pattern markup.
+	 */
+	private function one_free_pattern( $markup ) {
+		set_transient(
+			'wpcp_ready_patterns_manifest',
+			array(
+				'source'     => 'https://demo.wpcarousel.io/wp-json/wp-carousel/v1/pattern-list/',
+				'expires'    => time() + 3600,
+				'normalized' => array(
+					array(
+						'id'         => 101,
+						'name'       => 'Free Carousel Hero',
+						'blockName'  => 'wp-carousel-pro/carousel',
+						'category'   => 'Hero',
+						'categories' => array( 'Hero' ),
+						'pro'        => false,
+					),
+				),
+			)
+		);
+		$this->serve_pattern( 101, $markup );
+	}
+
+	/**
+	 * An idempotency key replays only the call it was made for. Reused with other arguments (another
+	 * page title) it is refused, and no second page is created.
+	 */
+	public function test_ready_pattern_idempotency_key_reused_with_other_arguments_is_refused() {
+		$this->admin();
+		$this->one_free_pattern( '<!-- wp:wp-carousel-pro/carousel {"uniqueId":"wpcp-carousel-111111111111"} /-->' );
+
+		$first  = $this->pattern_tools()::insert_ready_pattern(
+			array(
+				'pattern_id'      => 101,
+				'target'          => array( 'new_draft' => 'Page A' ),
+				'idempotency_key' => 'same-key',
+			)
+		);
+		$replay = $this->pattern_tools()::insert_ready_pattern(
+			array(
+				'pattern_id'      => 101,
+				'target'          => array( 'new_draft' => 'Page A' ),
+				'idempotency_key' => 'same-key',
+			)
+		);
+		$reused = $this->pattern_tools()::insert_ready_pattern(
+			array(
+				'pattern_id'      => 101,
+				'target'          => array( 'new_draft' => 'Page B' ),
+				'idempotency_key' => 'same-key',
+			)
+		);
+
+		$this->assertSame( 'saved', $first['status'] );
+		$this->assertSame( $first['post_id'], $replay['post_id'] );
+		$this->assertWPError( $reused );
+		$this->assertSame( 'idempotency_key_reused', $reused->get_error_code() );
+		$this->assertNull( get_page_by_path( 'page-b', OBJECT, 'page' ) );
+	}
+
+	/**
+	 * The preview is bound to the pattern markup; markup changed upstream before the confirmation is
+	 * refused and the page keeps its content.
+	 */
+	public function test_ready_pattern_confirm_is_refused_when_the_markup_changed_after_the_preview() {
+		global $wpdb;
+
+		$this->admin();
+		$post_id = $this->post_with( '<!-- wp:paragraph --><p>Keep me</p><!-- /wp:paragraph -->' );
+		$before  = get_post_field( 'post_content', $post_id );
+		$this->one_free_pattern( '<!-- wp:wp-carousel-pro/carousel {"uniqueId":"wpcp-carousel-111111111111"} /-->' );
+		$args    = array(
+			'pattern_id' => 101,
+			'target'     => array( 'post_id' => $post_id ),
+		);
+		$preview = $this->pattern_tools()::insert_ready_pattern( $args );
+
+		// The library now serves other markup, and the cached copy is gone.
+		$this->serve_pattern( 101, '<!-- wp:wp-carousel-pro/carousel {"uniqueId":"wpcp-carousel-333333333333"} /-->' );
+		// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching
+		$wpdb->query( "DELETE FROM {$wpdb->options} WHERE option_name LIKE '\\_transient\\_%wpcp\\_rp\\_payload\\_%'" );
+		wp_cache_flush();
+
+		$saved = $this->pattern_tools()::insert_ready_pattern( $args + array( 'confirmation_token' => $preview['confirmation_token'] ) );
+
+		$this->assertSame( 'confirmation_required', $preview['status'] );
+		$this->assertWPError( $saved );
+		$this->assertSame( 'confirmation_invalid', $saved->get_error_code() );
+		$this->assertSame( $before, get_post_field( 'post_content', $post_id ) );
+	}
+
+	/**
+	 * A gradient value carries one gradient layer and nothing else.
+	 */
+	public function test_gradient_values_are_one_layer_and_nothing_else() {
+		$validator = static::edition_class( 'Mcp\\Builder\\ValueValidator' );
+
+		$this->assertSame( 'linear-gradient(90deg, #fff 0%, rgba(0,0,0,0.5) 100%)', $validator::sanitize_gradient( 'linear-gradient(90deg, #fff 0%, rgba(0,0,0,0.5) 100%)' ) );
+		foreach ( array(
+			'linear-gradient(red,blue), linear-gradient(red,blue)',
+			'linear-gradient(red, blue)} body{color:red',
+			'linear-gradient(red, \\75rl(x))',
+			'linear-gradient(red, url(x))',
+			'linear-gradient(red, var(x))',
+			'linear-gradient(red, blue)x',
+		) as $bad ) {
+			$this->assertNull( $validator::sanitize_gradient( $bad ), $bad );
+		}
+	}
+
+	/**
+	 * Removes unfiltered_html, as on a multisite network or a hardened site.
+	 *
+	 * @param array  $caps Primitive caps.
+	 * @param string $cap  Meta cap.
+	 * @return array
+	 */
+	public function deny_unfiltered_html( $caps, $cap ) {
+		return 'unfiltered_html' === $cap ? array( 'do_not_allow' ) : $caps;
+	}
+
+	/**
+	 * Insert one free pattern whose markup is a carousel plus a paragraph holding `$html`.
+	 *
+	 * @param string $html       Paragraph HTML.
+	 * @param bool   $unfiltered Whether the user has unfiltered_html.
+	 * @return array|\WP_Error
+	 */
+	private function insert_paragraph_pattern( $html, $unfiltered ) {
+		$this->admin();
+		$this->one_free_pattern( '<!-- wp:wp-carousel-pro/carousel {"uniqueId":"wpcp-carousel-111111111111"} /-->' . "\n\n<!-- wp:paragraph -->\n" . $html . "\n<!-- /wp:paragraph -->" );
+		if ( $unfiltered && is_multisite() ) {
+			// Only a super admin has unfiltered_html on a network. Core chose the kses save filters when the user
+			// was set (kses_init on set_current_user, default-filters.php:607), so choose them again (kses.php:2621).
+			grant_super_admin( get_current_user_id() );
+			kses_init();
+		}
+		$filter = $unfiltered ? null : 'deny_unfiltered_html';
+		if ( $filter ) {
+			add_filter( 'map_meta_cap', array( $this, $filter ), 10, 2 );
+		}
+		$result = $this->pattern_tools()::insert_ready_pattern(
+			array(
+				'pattern_id' => 101,
+				'target'     => array( 'new_draft' => 'Script check' ),
+			)
+		);
+		if ( $filter ) {
+			remove_filter( 'map_meta_cap', array( $this, $filter ), 10 );
+		}
+		delete_transient( 'wpcp_ready_patterns_manifest' );
+
+		return $result;
+	}
+
+	/**
+	 * An account with unfiltered_html is still refused library markup that can run script.
+	 */
+	public function test_ready_pattern_that_runs_script_is_refused_even_with_unfiltered_html() {
+		$result = $this->insert_paragraph_pattern( '<p><img src="x" onerror="steal()" alt=""></p>', true );
+
+		$this->assertWPError( $result );
+		$this->assertSame( 'pattern_content_unsafe', $result->get_error_code() );
+		$this->assertNull( get_page_by_path( 'script-check', OBJECT, 'page' ) );
+	}
+
+	/**
+	 * Markup kses would only rewrite is inserted with unfiltered_html and refused without it.
+	 */
+	public function test_ready_pattern_kses_only_rewrites_is_inserted_with_unfiltered_html_only() {
+		$html    = '<p><input type="search" placeholder="Search"></p>';
+		$with    = $this->insert_paragraph_pattern( $html, true );
+		$without = $this->insert_paragraph_pattern( $html, false );
+
+		$this->assertIsArray( $with );
+		$this->assertSame( 'saved', $with['status'] );
+		$this->assertWPError( $without );
+		$this->assertSame( 'pattern_content_filtered', $without->get_error_code() );
 	}
 }

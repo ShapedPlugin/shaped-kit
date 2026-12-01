@@ -80,6 +80,11 @@ class Installer {
 			);
 		}
 
+		$builtin = self::refuse_builtin_catalog_install();
+		if ( is_wp_error( $builtin ) ) {
+			return $builtin;
+		}
+
 		// Acquire exclusive upgrader lock (SE08).
 		require_once ABSPATH . 'wp-admin/includes/class-wp-upgrader.php';
 		if ( ! \WP_Upgrader::create_lock( self::LOCK_NAME, self::LOCK_TIMEOUT ) ) {
@@ -158,7 +163,7 @@ class Installer {
 			\WP_Upgrader::release_lock( self::LOCK_NAME );
 			return new \WP_Error(
 				'install_exception',
-				$e->getMessage(),
+				__( 'The plugin could not be installed because an unexpected error occurred.', 'shaped-kit' ),
 				array( 'status' => 500 )
 			);
 		}
@@ -199,10 +204,29 @@ class Installer {
 			);
 		}
 
+		if ( '' === trim( (string) $license_key ) ) {
+			return new \WP_Error(
+				'license_key_required',
+				__( 'A valid license key is required to download and install this Pro product.', 'shaped-kit' ),
+				array( 'status' => 400 )
+			);
+		}
+
+		$builtin = self::refuse_builtin_catalog_install();
+		if ( is_wp_error( $builtin ) ) {
+			return $builtin;
+		}
+
 		// 1. Resolve package URL via the store's POST get_version request.
 		$version_info = EddBridge::get_version( $matched, $license_key );
 		if ( is_wp_error( $version_info ) ) {
 			return $version_info;
+		}
+
+		// Store release ahead of the signed catalog would fail the hash check later — refuse early.
+		$version_mismatch = self::refuse_version_mismatch( $version_info['new_version'], $matched['stable_version'] );
+		if ( is_wp_error( $version_mismatch ) ) {
+			return $version_mismatch;
 		}
 
 		$package_url = $version_info['package_url'];
@@ -280,7 +304,7 @@ class Installer {
 			\WP_Upgrader::release_lock( self::LOCK_NAME );
 			return new \WP_Error(
 				'install_exception',
-				$e->getMessage(),
+				__( 'The plugin could not be installed because an unexpected error occurred.', 'shaped-kit' ),
 				array( 'status' => 500 )
 			);
 		}
@@ -298,6 +322,21 @@ class Installer {
 				'forbidden',
 				__( 'You do not have permission to activate plugins.', 'shaped-kit' ),
 				array( 'status' => 403 )
+			);
+		}
+
+		$known_product = false;
+		foreach ( CatalogClient::get_catalog()['products'] as $product ) {
+			if ( isset( $product['slug'] ) && $product['slug'] === $slug ) {
+				$known_product = true;
+				break;
+			}
+		}
+		if ( ! $known_product ) {
+			return new \WP_Error(
+				'product_not_in_catalog',
+				__( 'The requested plugin is not an approved ShapedPlugin product.', 'shaped-kit' ),
+				array( 'status' => 404 )
 			);
 		}
 
@@ -320,6 +359,50 @@ class Installer {
 			'slug'        => $slug,
 			'plugin_file' => $plugin_file,
 		);
+	}
+
+	/**
+	 * Refuse installs that would use the unsigned bundled catalog.
+	 *
+	 * @return true|\WP_Error
+	 */
+	public static function refuse_builtin_catalog_install() {
+		$state = CatalogClient::sync_state();
+		if ( isset( $state['source'] ) && 'builtin' === $state['source'] ) {
+			return new \WP_Error(
+				'catalog_not_live',
+				__( 'Installs require a verified remote catalog. The bundled catalog cannot be used to install packages.', 'shaped-kit' ),
+				array( 'status' => 503 )
+			);
+		}
+
+		return true;
+	}
+
+	/**
+	 * Refuse when the live store version does not match the signed catalog pin.
+	 *
+	 * @param string $live_version    Version from the licensing store.
+	 * @param string $catalog_version Version pinned in the signed catalog.
+	 * @return true|\WP_Error
+	 */
+	public static function refuse_version_mismatch( $live_version, $catalog_version ) {
+		$live_version    = is_string( $live_version ) ? $live_version : '';
+		$catalog_version = is_string( $catalog_version ) ? $catalog_version : '';
+
+		if ( '' === $live_version || '' === $catalog_version || $live_version !== $catalog_version ) {
+			return new \WP_Error(
+				'catalog_version_mismatch',
+				__( 'The store release version does not match the signed catalog. Publish an updated catalog before installing.', 'shaped-kit' ),
+				array(
+					'status'  => 409,
+					'live'    => $live_version,
+					'catalog' => $catalog_version,
+				)
+			);
+		}
+
+		return true;
 	}
 
 	/**

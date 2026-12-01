@@ -1,4 +1,4 @@
-import { useRef, useState } from '@wordpress/element';
+import { useEffect, useRef, useState } from '@wordpress/element';
 import { __, sprintf } from '@wordpress/i18n';
 import { statusView } from './overview';
 import { getProductTools } from './toolsCatalog';
@@ -15,16 +15,24 @@ const ProductCard = ( { product, busy = false, onSwitch } ) => {
 	const [ copied, setCopied ] = useState( false );
 	const [ showTools, setShowTools ] = useState( false );
 	const [ copiedPrompt, setCopiedPrompt ] = useState( '' );
+	const timers = useRef( [] );
 	const endpointRef = useRef( null );
 	const view = statusView( product.status );
 	const labelId = `shaped-kit-switch-${ product.slug }`;
 	const tools = getProductTools( product.slug, product.edition );
 
+	useEffect( () => () => timers.current.forEach( ( timer ) => clearTimeout( timer ) ), [] );
+
+	const later = ( callback ) => {
+		const timer = setTimeout( callback, 2000 );
+		timers.current.push( timer );
+	};
+
 	const copyEndpoint = async () => {
 		try {
 			await navigator.clipboard.writeText( product.endpoint_url );
 			setCopied( true );
-			setTimeout( () => setCopied( false ), 2000 );
+			later( () => setCopied( false ) );
 		} catch ( failure ) {
 			// Some browsers refuse the clipboard: select the address so it can be copied by hand.
 			endpointRef.current?.select();
@@ -35,7 +43,7 @@ const ProductCard = ( { product, busy = false, onSwitch } ) => {
 		try {
 			await navigator.clipboard.writeText( promptText );
 			setCopiedPrompt( promptText );
-			setTimeout( () => setCopiedPrompt( '' ), 2000 );
+			later( () => setCopiedPrompt( '' ) );
 		} catch ( e ) {
 			// ignore
 		}

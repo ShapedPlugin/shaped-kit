@@ -516,6 +516,22 @@ class CatalogData {
 	}
 
 	/**
+	 * HTTPS store URL on an allowlisted ShapedPlugin host, or null.
+	 *
+	 * @param mixed $value Candidate URL.
+	 * @return string|null Trailing-slash URL, or null when refused.
+	 */
+	public static function clean_store_url( $value ) {
+		// HTTPS only; allowlisted ShapedPlugin hosts; path/query/fragment optional. No userinfo/port.
+		// Dependency-free so unit tests (no WordPress) can validate catalog entries.
+		if ( ! is_string( $value ) || 1 !== preg_match( '/^https:\/\/(?:shapedplugin\.com|www\.shapedplugin\.com|account\.shapedplugin\.com)(?:[\/?#][A-Za-z0-9._~%\/#?=&+,;-]*)?$/i', $value ) ) {
+			return null;
+		}
+
+		return rtrim( $value, '/' );
+	}
+
+	/**
 	 * One plugin folder name from the catalog, for example `wp-carousel-pro`. Anything that is not a plain slug is null.
 	 *
 	 * @param mixed $value Candidate slug.
@@ -619,7 +635,8 @@ class CatalogData {
 			return null;
 		}
 
-		if ( empty( $entry['stable_version'] ) || ! is_string( $entry['stable_version'] ) ) {
+		$stable_version = self::clean_version( isset( $entry['stable_version'] ) ? $entry['stable_version'] : null );
+		if ( null === $stable_version ) {
 			return null;
 		}
 
@@ -635,6 +652,18 @@ class CatalogData {
 			$pro_slug = null;
 		}
 
+		$beta_version = self::clean_version( ! empty( $entry['beta_version'] ) ? $entry['beta_version'] : null );
+		$beta_sha256  = ! empty( $entry['beta_sha256'] ) ? strtolower( (string) $entry['beta_sha256'] ) : null;
+		if ( null !== $beta_version ) {
+			// A beta pin without a 64-hex hash is dropped entirely.
+			if ( ! is_string( $beta_sha256 ) || 1 !== preg_match( '/^[a-f0-9]{64}$/', $beta_sha256 ) ) {
+				$beta_version = null;
+				$beta_sha256  = null;
+			}
+		} else {
+			$beta_sha256 = null;
+		}
+
 		$normalized = array(
 			'slug'             => (string) $entry['slug'],
 			'name'             => (string) $entry['name'],
@@ -642,12 +671,12 @@ class CatalogData {
 			'product_family'   => (string) $entry['product_family'],
 			'item_id'          => isset( $entry['item_id'] ) && is_numeric( $entry['item_id'] ) ? (int) $entry['item_id'] : null,
 			'description'      => isset( $entry['description'] ) ? (string) $entry['description'] : '',
-			'stable_version'   => (string) $entry['stable_version'],
+			'stable_version'   => $stable_version,
 			'stable_sha256'    => strtolower( (string) $entry['stable_sha256'] ),
 			'package_url'      => ! empty( $entry['package_url'] ) ? (string) $entry['package_url'] : null,
-			'beta_version'     => ! empty( $entry['beta_version'] ) ? (string) $entry['beta_version'] : null,
-			'beta_url'         => ! empty( $entry['beta_url'] ) ? (string) $entry['beta_url'] : null,
-			'beta_sha256'      => ! empty( $entry['beta_sha256'] ) ? strtolower( (string) $entry['beta_sha256'] ) : null,
+			'beta_version'     => $beta_version,
+			'beta_url'         => ( null !== $beta_version && ! empty( $entry['beta_url'] ) ) ? (string) $entry['beta_url'] : null,
+			'beta_sha256'      => $beta_sha256,
 			// Missing means "no requirement", never a default: a default of 6.9 would mark every plugin as needing it.
 			'requires_wp'      => self::clean_version( isset( $entry['requires_wp'] ) ? $entry['requires_wp'] : null ),
 			'requires_php'     => self::clean_version( isset( $entry['requires_php'] ) ? $entry['requires_php'] : null ),
@@ -664,7 +693,11 @@ class CatalogData {
 			$normalized['license_option']        = isset( $entry['license_option'] ) ? (string) $entry['license_option'] : '';
 			$normalized['license_key_field']     = isset( $entry['license_key_field'] ) ? (string) $entry['license_key_field'] : 'license_key';
 			$normalized['license_status_option'] = isset( $entry['license_status_option'] ) ? (string) $entry['license_status_option'] : '';
-			$normalized['store_url']             = isset( $entry['store_url'] ) ? (string) $entry['store_url'] : 'https://shapedplugin.com';
+			$store_url                           = self::clean_store_url( isset( $entry['store_url'] ) ? $entry['store_url'] : 'https://shapedplugin.com' );
+			if ( null === $store_url ) {
+				return null;
+			}
+			$normalized['store_url'] = $store_url;
 		}
 
 		return $normalized;

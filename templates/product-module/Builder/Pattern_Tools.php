@@ -177,6 +177,10 @@ class Pattern_Tools {
 		// Target: New Draft.
 		if ( $has_draft ) {
 			$key = isset( $input['idempotency_key'] ) && is_string( $input['idempotency_key'] ) ? $input['idempotency_key'] : '';
+			$bound_input = self::bound_input( $input, $record );
+			if ( is_wp_error( $bound_input ) ) {
+				return $bound_input;
+			}
 
 			return WriteGuard::idempotent(
 				Module::SLUG . '/insert-ready-pattern',
@@ -192,7 +196,9 @@ class Pattern_Tools {
 					$post_id = Builder_Tools::create_draft( $target['new_draft'], $content );
 
 					return is_wp_error( $post_id ) ? $post_id : self::result( $post_id, $record, $tops, $content, 'new_draft' );
-				}
+				},
+				0,
+				$bound_input
 			);
 		}
 
@@ -202,6 +208,10 @@ class Pattern_Tools {
 			return $post;
 		}
 
+		$bound_input = self::bound_input( $input, $record );
+		if ( is_wp_error( $bound_input ) ) {
+			return $bound_input;
+		}
 		$taken = BlockInserter::unique_ids( parse_blocks( (string) $post->post_content ) );
 		$tops  = self::prepared( $record, $taken );
 		if ( is_wp_error( $tops ) ) {
@@ -218,7 +228,7 @@ class Pattern_Tools {
 			Module::SLUG . '/insert-ready-pattern',
 			$post,
 			$new_content,
-			$input,
+			$bound_input,
 			array(
 				/* translators: 1: pattern name, 2: position, 3: post title, 4: post status */
 				'summary' => sprintf( __( 'Adds the "%1$s" pattern at position %2$s of "%3$s" (%4$s).', 'template-domain' ), $record['name'], (string) $position, $post->post_title, $post->post_status ),
@@ -237,6 +247,27 @@ class Pattern_Tools {
 		}
 
 		return self::result( $post->ID, $record, $tops, $new_content, 'insert' );
+	}
+
+	/**
+	 * The call's arguments plus a hash of the pattern markup the call will insert.
+	 *
+	 * A preview and its confirmation, and an idempotent replay, are bound to these arguments, so markup that
+	 * changed upstream in between is refused instead of being inserted unseen.
+	 *
+	 * @param array $input  Tool input.
+	 * @param array $record Pattern record.
+	 * @return array|WP_Error
+	 */
+	private static function bound_input( array $input, $record ) {
+		$markup = PatternLibrary::markup( $record['id'] );
+		if ( is_wp_error( $markup ) ) {
+			return $markup;
+		}
+
+		$input['markup_hash'] = hash( 'sha256', (string) $markup );
+
+		return $input;
 	}
 
 	/**

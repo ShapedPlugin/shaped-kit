@@ -283,4 +283,23 @@ class EddBridgeIntegrationTest extends WP_UnitTestCase {
 		$this->assertSame( 'license_key_required', $result->get_error_code() );
 		$this->assertCount( 0, $this->calls );
 	}
+
+	/**
+	 * A catalog entry naming another store host never receives the licence key; nothing is sent.
+	 */
+	public function test_a_store_url_outside_the_allowlist_gets_no_request() {
+		$this->stand_in_store( new \WP_Error( 'unexpected_request', 'No request was expected.' ) );
+
+		foreach ( array( 'https://evil.example.net', 'https://shapedplugin.com.evil.example.net', 'http://shapedplugin.com', 'https://user@shapedplugin.com' ) as $url ) {
+			$entry              = $this->pro_entry();
+			$entry['store_url'] = $url;
+
+			$result = EddBridge::get_version( $entry, self::KEY );
+
+			$this->assertWPError( $result, $url );
+			$this->assertSame( 'unauthorized_store_host', $result->get_error_code(), $url );
+		}
+
+		$this->assertSame( array(), $this->calls );
+	}
 }

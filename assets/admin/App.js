@@ -208,6 +208,7 @@ const App = () => {
 				<div className="shaped-kit-body" data-loaded="true">
 					<nav
 						className="nav-tab-wrapper shaped-kit-nav-tabs"
+						role="tablist"
 						aria-label={ __(
 							'Dashboard navigation',
 							'shaped-kit'
@@ -215,6 +216,16 @@ const App = () => {
 					>
 						<button
 							type="button"
+							role="tab"
+							aria-selected={ activeTab === 'products' }
+							onKeyDown={ ( event ) => {
+								if ( ! [ 'ArrowRight', 'ArrowLeft', 'Home', 'End' ].includes( event.key ) ) return;
+								event.preventDefault();
+								const tabs = [ ...event.currentTarget.parentElement.querySelectorAll( '[role="tab"]' ) ];
+								const index = tabs.indexOf( event.currentTarget );
+								const next = 'Home' === event.key ? 0 : 'End' === event.key ? tabs.length - 1 : ( index + ( 'ArrowRight' === event.key ? 1 : -1 ) + tabs.length ) % tabs.length;
+								tabs[ next ].focus(); tabs[ next ].click();
+							} }
 							className={ `nav-tab ${
 								activeTab === 'products' ? 'nav-tab-active' : ''
 							}` }
@@ -225,6 +236,8 @@ const App = () => {
 						{ storeLive && (
 							<button
 								type="button"
+								role="tab"
+								aria-selected={ activeTab === 'store' }
 								className={ `nav-tab ${
 									activeTab === 'store'
 										? 'nav-tab-active'
@@ -237,6 +250,8 @@ const App = () => {
 						) }
 						<button
 							type="button"
+							role="tab"
+							aria-selected={ activeTab === 'diagnostics' }
 							className={ `nav-tab ${
 								activeTab === 'diagnostics'
 									? 'nav-tab-active'
@@ -248,6 +263,8 @@ const App = () => {
 						</button>
 						<button
 							type="button"
+							role="tab"
+							aria-selected={ activeTab === 'logs' }
 							className={ `nav-tab ${
 								activeTab === 'logs' ? 'nav-tab-active' : ''
 							}` }

@@ -214,15 +214,15 @@ $check( 'no file (internal class)', AdapterBootstrap::classify_source( '', $bund
 echo "-- is_outdated (the dashboard's older-copy note)\n";
 define( 'WP_PLUGIN_DIR', $plugins );
 $none = $exists_in( array() );
-$check( 'another plugin bundles an older copy', AdapterBootstrap::is_outdated( 'plugin', 'some-seo-plugin', '0.4.1', '0.7.1', $none ), true );
-$check( 'a copy outside the plugins folder is older', AdapterBootstrap::is_outdated( 'unknown', '', '0.5.0', '0.7.1', $none ), true );
-$check( 'the same version is not older', AdapterBootstrap::is_outdated( 'plugin', 'some-seo-plugin', '0.7.1', '0.7.1', $none ), false );
-$check( 'a newer copy is not older', AdapterBootstrap::is_outdated( 'plugin', 'some-seo-plugin', '0.10.0', '0.7.1', $none ), false );
-$check( 'the standalone adapter plugin is never reported', AdapterBootstrap::is_outdated( 'plugin', 'mcp-adapter', '0.6.1', '0.7.1', $exists_in( array( $standalone_marker ) ) ), false );
-$check( 'a renamed standalone adapter plugin is never reported', AdapterBootstrap::is_outdated( 'plugin', 'wp-mcp-adapter', '0.6.1', '0.7.1', $exists_in( array( $renamed_marker ) ) ), false );
-$check( 'the Kit\'s own copy is never reported', AdapterBootstrap::is_outdated( 'shaped-kit', 'shaped-kit', '0.7.0', '0.7.1', $none ), false );
-$check( 'nothing loaded is not reported', AdapterBootstrap::is_outdated( 'none', '', null, '0.7.1', $none ), false );
-$check( 'a copy that reports no version is left to the compatibility notice', AdapterBootstrap::is_outdated( 'plugin', 'some-seo-plugin', null, '0.7.1', $none ), false );
+	$check( 'another plugin bundles an older copy', AdapterBootstrap::is_outdated( 'plugin', 'some-seo-plugin', '0.4.1', '0.7.2', $none ), true );
+	$check( 'a copy outside the plugins folder is older', AdapterBootstrap::is_outdated( 'unknown', '', '0.5.0', '0.7.2', $none ), true );
+	$check( 'the same version is not older', AdapterBootstrap::is_outdated( 'plugin', 'some-seo-plugin', '0.7.2', '0.7.2', $none ), false );
+	$check( 'a newer copy is not older', AdapterBootstrap::is_outdated( 'plugin', 'some-seo-plugin', '0.10.0', '0.7.2', $none ), false );
+	$check( 'the standalone adapter plugin is never reported', AdapterBootstrap::is_outdated( 'plugin', 'mcp-adapter', '0.6.1', '0.7.2', $exists_in( array( $standalone_marker ) ) ), false );
+	$check( 'a renamed standalone adapter plugin is never reported', AdapterBootstrap::is_outdated( 'plugin', 'wp-mcp-adapter', '0.6.1', '0.7.2', $exists_in( array( $renamed_marker ) ) ), false );
+	$check( 'the Kit\'s own copy is never reported', AdapterBootstrap::is_outdated( 'shaped-kit', 'shaped-kit', '0.7.0', '0.7.2', $none ), false );
+	$check( 'nothing loaded is not reported', AdapterBootstrap::is_outdated( 'none', '', null, '0.7.2', $none ), false );
+	$check( 'a copy that reports no version is left to the compatibility notice', AdapterBootstrap::is_outdated( 'plugin', 'some-seo-plugin', null, '0.7.2', $none ), false );
 $check( 'an unreadable bundled version reports nothing', AdapterBootstrap::is_outdated( 'plugin', 'some-seo-plugin', '0.4.1', '', $none ), false );
 
 echo "-- bundled_version\n";

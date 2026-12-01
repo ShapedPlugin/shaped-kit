@@ -268,6 +268,37 @@ class CatalogDataTest extends TestCase {
 	}
 
 	/**
+	 * Store URLs are restricted to the HTTPS licensing hosts used by the catalog.
+	 *
+	 * @return array<string, array{0: mixed, 1: string|null}>
+	 */
+	public function store_urls() {
+		return array(
+			'the main host'     => array( 'https://shapedplugin.com', 'https://shapedplugin.com' ),
+			'the www host'      => array( 'https://www.shapedplugin.com/edd', 'https://www.shapedplugin.com/edd' ),
+			'the account host'  => array( 'https://account.shapedplugin.com/', 'https://account.shapedplugin.com' ),
+			'plain http'        => array( 'http://shapedplugin.com', null ),
+			'another host'      => array( 'https://evil.example/edd', null ),
+			'a look-alike host' => array( 'https://shapedplugin.com.evil.example/edd', null ),
+			'user info'         => array( 'https://shapedplugin.com@evil.example/edd', null ),
+			'a port'            => array( 'https://shapedplugin.com:8443/edd', null ),
+			'not a string'      => array( array( 'https://shapedplugin.com' ), null ),
+		);
+	}
+
+	/**
+	 * A catalog store URL is kept only when it is an allowlisted HTTPS host.
+	 *
+	 * @dataProvider store_urls
+	 *
+	 * @param mixed       $value    Candidate URL.
+	 * @param string|null $expected Normalized URL, or null.
+	 */
+	public function test_a_store_url_is_kept_only_on_an_allowlisted_https_host( $value, $expected ) {
+		$this->assertSame( $expected, CatalogData::clean_store_url( $value ) );
+	}
+
+	/**
 	 * Only plain, unique plugin slugs survive in `requires_plugins`.
 	 */
 	public function test_a_list_of_required_plugins_keeps_only_plain_slugs() {
