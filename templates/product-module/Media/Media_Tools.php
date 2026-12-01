@@ -257,7 +257,9 @@ class Media_Tools {
 			$key,
 			static function () use ( $images ) {
 				return self::run_import( $images, false );
-			}
+			},
+			0,
+			$input
 		);
 	}
 

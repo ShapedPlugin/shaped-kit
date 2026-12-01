@@ -223,7 +223,6 @@ final class ProductModuleMediaTest extends WP_UnitTestCase {
 	 */
 	private function call_private( $class_name, $method, array $args ) {
 		$reflection = new ReflectionMethod( $class_name, $method );
-		$reflection->setAccessible( true );
 
 		return $reflection->invokeArgs( null, $args );
 	}

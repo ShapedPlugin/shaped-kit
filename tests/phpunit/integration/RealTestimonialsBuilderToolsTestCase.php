@@ -9,7 +9,7 @@
  * Covers BL2 (custom code and ids never pass), BL9 (catalog read live from the
  * registered block), BL16 (every dropped key has a reason), BL17 (a block that
  * is not registered is refused), BL18 (drops inside objects reported by path)
- * and BL19 (single-layer gradients only).
+ * and single-layer gradients only.
  *
  * @package ShapedKit
  */
@@ -290,7 +290,7 @@ abstract class RealTestimonialsBuilderToolsTestCase extends WP_UnitTestCase {
 	}
 
 	/**
-	 * BL19 / EXISTING_PLUGIN_BUGS B8: a gradient carrying a second layer (an outside url()) never reaches
+	 * A gradient carrying a second layer (an outside url()) never reaches
 	 * the clean attributes, which the front end prints into the page CSS; a normal gradient still does.
 	 */
 	public function test_gradient_with_an_extra_layer_is_dropped() {
@@ -1018,6 +1018,46 @@ abstract class RealTestimonialsBuilderToolsTestCase extends WP_UnitTestCase {
 		if ( file_exists( $path ) ) {
 			wp_delete_file( $path );
 		}
+		$index = trailingslashit( dirname( $path ) ) . 'index.php';
+		if ( file_exists( $index ) ) {
+			wp_delete_file( $index );
+		}
+	}
+
+	/**
+	 * A stale list cache is refreshed instead of being trusted forever.
+	 */
+	public function test_stale_pattern_list_cache_is_refreshed() {
+		$this->admin();
+		$this->with_library();
+		$path = $this->library()::cache_path();
+		touch( $path, time() - constant( $this->library() . '::LIST_TTL' ) - 1 );
+		$this->http = array();
+
+		$this->library()::load();
+
+		$this->assertSame( constant( $this->library() . '::LIST_URL' ), $this->http[0]['url'] );
+		$this->without_library();
+	}
+
+	/**
+	 * A fresh list cache is reused and the cache directory receives an index guard.
+	 */
+	public function test_fresh_pattern_list_cache_is_reused_and_guarded() {
+		$this->admin();
+		$this->without_library();
+		$this->list_body = $this->list_json();
+		add_filter( 'pre_http_request', array( $this, 'fake_library' ), 10, 3 );
+
+		$this->library()::load();
+		$first_request_count = count( $this->http );
+		$this->library()::load();
+
+		$path = $this->library()::cache_path();
+		$this->assertSame( 1, $first_request_count );
+		$this->assertCount( 1, $this->http );
+		$this->assertFileExists( trailingslashit( dirname( $path ) ) . 'index.php' );
+		$this->without_library();
 	}
 
 	/**
@@ -1299,5 +1339,101 @@ abstract class RealTestimonialsBuilderToolsTestCase extends WP_UnitTestCase {
 		$this->assertStringContainsString( 'real-testimonials-validate-block-attributes', $text );
 		$this->assertStringContainsString( 'real-testimonials-insert-block', $text );
 		$this->assertStringContainsString( 'target.new_draft', $text );
+	}
+
+	/**
+	 * The preview is bound to the pattern markup. Markup that changes upstream between the preview and
+	 * the confirmation is refused, and the page keeps its content.
+	 */
+	public function test_confirm_is_refused_when_the_pattern_markup_changed_after_the_preview() {
+		$this->admin();
+		$post_id = $this->post_with( '<!-- wp:paragraph --><p>Keep me</p><!-- /wp:paragraph -->' );
+		$before  = get_post_field( 'post_content', $post_id );
+		$this->with_library();
+		$args    = array(
+			'pattern_id' => 4311,
+			'target'     => array( 'post_id' => $post_id ),
+		);
+		$preview = $this->patterns()::insert_ready_pattern( $args );
+
+		$this->markups[4311] .= "\n";
+		delete_transient( 'sp_real_mcp_pattern_4311' );
+		$saved = $this->patterns()::insert_ready_pattern( $args + array( 'confirmation_token' => $preview['confirmation_token'] ) );
+		$this->without_library();
+
+		$this->assertSame( 'confirmation_required', $preview['status'] );
+		$this->assertWPError( $saved );
+		$this->assertSame( 'confirmation_invalid', $saved->get_error_code() );
+		$this->assertSame( $before, get_post_field( 'post_content', $post_id ) );
+	}
+
+	/**
+	 * Insert one paragraph pattern holding `$html` into a new draft, as a user with or without unfiltered_html.
+	 *
+	 * @param string $html     Paragraph HTML.
+	 * @param bool   $unfiltered Whether the user has unfiltered_html.
+	 * @return array|\WP_Error
+	 */
+	private function insert_paragraph_pattern( $html, $unfiltered ) {
+		$this->admin();
+		$this->with_library();
+		$this->markups[4311] = "<!-- wp:paragraph -->\n" . $html . "\n<!-- /wp:paragraph -->";
+		if ( $unfiltered && is_multisite() ) {
+			// Only a super admin has unfiltered_html on a network. Core chose the kses save filters when the user
+			// was set (kses_init on set_current_user, default-filters.php:607), so choose them again (kses.php:2621).
+			grant_super_admin( get_current_user_id() );
+			kses_init();
+		}
+		$filter = $unfiltered ? null : 'no_unfiltered_html';
+		if ( $filter ) {
+			add_filter( 'map_meta_cap', array( $this, $filter ), 10, 2 );
+		}
+		$result = $this->patterns()::insert_ready_pattern(
+			array(
+				'pattern_id' => 4311,
+				'target'     => array( 'new_draft' => 'Script check' ),
+			)
+		);
+		if ( $filter ) {
+			remove_filter( 'map_meta_cap', array( $this, $filter ), 10 );
+		}
+		$this->without_library();
+
+		return $result;
+	}
+
+	/**
+	 * An account with unfiltered_html is still refused library markup that can run script; no page is made.
+	 */
+	public function test_markup_that_runs_script_is_refused_even_with_unfiltered_html() {
+		foreach ( array(
+			'<p onclick="steal()">Hi</p>',
+			'<p>Hi</p><script>steal()</script>',
+			'<p><a href="java&#x09;script:steal()">Hi</a></p>',
+			'<p><img src="data:image/svg+xml;base64,PHN2Zz4=" alt=""></p>',
+		) as $html ) {
+			$result = $this->insert_paragraph_pattern( $html, true );
+
+			$this->assertWPError( $result, $html );
+			$this->assertSame( 'pattern_content_unsafe', $result->get_error_code(), $html );
+		}
+		$this->assertNull( get_page_by_path( 'script-check', OBJECT, 'page' ) );
+	}
+
+	/**
+	 * Markup kses would only rewrite (a search input, as in the library's search patterns) is inserted for an
+	 * account with unfiltered_html and still refused for one without it.
+	 */
+	public function test_markup_kses_only_rewrites_is_inserted_with_unfiltered_html_only() {
+		$html = '<p><input type="search" class="sp-real-ajax-search__input" placeholder="Search"></p>';
+
+		$with    = $this->insert_paragraph_pattern( $html, true );
+		$without = $this->insert_paragraph_pattern( $html, false );
+
+		$this->assertIsArray( $with );
+		$this->assertSame( 'saved', $with['status'] );
+		$this->assertStringContainsString( '<input type="search"', get_post_field( 'post_content', $with['post_id'] ) );
+		$this->assertWPError( $without );
+		$this->assertSame( 'pattern_content_filtered', $without->get_error_code() );
 	}
 }

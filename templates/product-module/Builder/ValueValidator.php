@@ -222,7 +222,7 @@ class ValueValidator {
 				continue;
 			}
 
-			// Validate gradients (BL19).
+			// Validate gradients.
 			if ( 'gradient' === $sub_key ) {
 				$gradient = self::sanitize_gradient( $sub_val );
 				if ( null !== $gradient ) {
@@ -273,7 +273,17 @@ class ValueValidator {
 	}
 
 	/**
-	 * Sanitize a CSS gradient (BL19: ensures single gradient layer, no url() injections).
+	 * Longest gradient string accepted.
+	 */
+	const GRADIENT_MAX = 500;
+
+	/**
+	 * Sanitize a CSS gradient: one linear- or radial-gradient layer and nothing else.
+	 *
+	 * Allowlist: characters [0-9a-zA-Z#%.,()\s_-]; escapes, braces, comments, at-rules and url() are
+	 * refused. The outer function must close on the last character and every inner function must be in
+	 * GRADIENT_FUNCTIONS (var() only with a custom property), so a second layer such as
+	 * `, url(//host/x.png)` or `, linear-gradient(...)` cannot ride along.
 	 *
 	 * @param mixed $gradient Gradient string.
 	 * @return string|null
@@ -283,17 +293,68 @@ class ValueValidator {
 			return null;
 		}
 		$gradient = trim( $gradient );
-
-		// Deny dangerous characters or outside URLs.
-		if ( false !== strpos( strtolower( $gradient ), 'url(' ) || false !== strpos( $gradient, ';' ) ) {
+		if ( '' === $gradient || strlen( $gradient ) > self::GRADIENT_MAX ) {
 			return null;
 		}
 
-		// Must start with valid linear-gradient or radial-gradient.
+		// Escapes, rule breakout, comments, at-rules, and url() are refused.
+		if ( preg_match( '/[\\\\{};@]|\/\*|\burl\s*\(/i', $gradient ) ) {
+			return null;
+		}
+
+		// Only an allowlisted character set (no quotes, no colons).
+		if ( ! preg_match( '/^[0-9a-zA-Z#%.,()\s_-]+$/', $gradient ) ) {
+			return null;
+		}
+
 		if ( ! preg_match( '/^(linear-gradient|radial-gradient)\(/i', $gradient ) ) {
 			return null;
 		}
 
-		return sanitize_text_field( $gradient );
+		return self::is_single_gradient( $gradient ) ? $gradient : null;
+	}
+
+	/**
+	 * Whether a gradient is one layer and nothing else.
+	 *
+	 * The outer function must close on the last character, and every function inside it must be in
+	 * GRADIENT_FUNCTIONS; var() must name a custom property.
+	 *
+	 * @param string $value Gradient that already passed the character check.
+	 * @return bool
+	 */
+	private static function is_single_gradient( $value ) {
+		$depth = 0;
+		$last  = strlen( $value ) - 1;
+
+		for ( $i = 0; $i <= $last; $i++ ) {
+			if ( '(' === $value[ $i ] ) {
+				++$depth;
+			} elseif ( ')' === $value[ $i ] ) {
+				--$depth;
+				if ( $depth < 0 || ( 0 === $depth && $i !== $last ) ) {
+					return false;
+				}
+			}
+		}
+
+		if ( 0 !== $depth ) {
+			return false;
+		}
+
+		preg_match_all( '/([a-z-]*)\(\s*(--)?/i', $value, $calls, PREG_SET_ORDER );
+		array_shift( $calls ); // The outer linear-/radial-gradient.
+
+		foreach ( $calls as $call ) {
+			$name = strtolower( $call[1] );
+			if ( ! in_array( $name, self::GRADIENT_FUNCTIONS, true ) ) {
+				return false;
+			}
+			if ( 'var' === $name && empty( $call[2] ) ) {
+				return false;
+			}
+		}
+
+		return true;
 	}
 }

@@ -725,4 +725,119 @@ final class ProductModuleTemplateTest extends WP_UnitTestCase {
 		$this->assertStringStartsWith( 'template_prefix_mcp_cf_', WriteGuard::confirm_key( 1, 'a', 'b' ) );
 		$this->assertStringStartsWith( 'template_prefix_mcp_id_', WriteGuard::idem_key( 1, 'a', 'b', 'c' ) );
 	}
+
+	/**
+	 * Gradient allowlist rejects url/escapes/braces; accepts a normal linear-gradient.
+	 */
+	public function test_sanitize_gradient_allowlist(): void {
+		$validator = \ShapedPlugin\Template\Mcp\Builder\ValueValidator::class;
+
+		$this->assertSame(
+			'linear-gradient(to right, #fff, #000)',
+			$validator::sanitize_gradient( 'linear-gradient(to right, #fff, #000)' )
+		);
+		$this->assertSame(
+			'linear-gradient(90deg, rgba(0, 0, 0, 0.5), #fff)',
+			$validator::sanitize_gradient( 'linear-gradient(90deg, rgba(0, 0, 0, 0.5), #fff)' )
+		);
+		$this->assertNull( $validator::sanitize_gradient( 'linear-gradient(red,blue),url(//evil/x)' ) );
+		$this->assertNull( $validator::sanitize_gradient( "linear-gradient(red,blue),u\\72l(//evil/x)" ) );
+		$this->assertNull( $validator::sanitize_gradient( 'linear-gradient(red,blue)} body{display:none' ) );
+		$this->assertNull( $validator::sanitize_gradient( 'linear-gradient(red,blue);color:red' ) );
+		$this->assertNull( $validator::sanitize_gradient( 'expression(alert(1))' ) );
+		// One layer and nothing else: a second gradient, trailing text, or var() without a custom property is refused.
+		$this->assertNull( $validator::sanitize_gradient( 'linear-gradient(red,blue), radial-gradient(red,blue)' ) );
+		$this->assertNull( $validator::sanitize_gradient( 'linear-gradient(red,blue)x' ) );
+		$this->assertNull( $validator::sanitize_gradient( 'linear-gradient(red, var(x))' ) );
+		$this->assertSame( 'linear-gradient(red, var(--wp--preset--color--primary))', $validator::sanitize_gradient( 'linear-gradient(red, var(--wp--preset--color--primary))' ) );
+	}
+
+	/**
+	 * create_draft requires page create_posts (edit_pages), not edit_posts alone.
+	 */
+	public function test_create_draft_requires_page_capability(): void {
+		$contributor = self::factory()->user->create( array( 'role' => 'contributor' ) );
+		wp_set_current_user( $contributor );
+
+		$result = \ShapedPlugin\Template\Mcp\Builder\Builder_Tools::create_draft( 'MCP draft', '<!-- wp:paragraph --><p>x</p><!-- /wp:paragraph -->' );
+		$this->assertWPError( $result );
+		$this->assertSame( 'forbidden', $result->get_error_code() );
+
+		$admin = self::factory()->user->create( array( 'role' => 'administrator' ) );
+		wp_set_current_user( $admin );
+		$post_id = \ShapedPlugin\Template\Mcp\Builder\Builder_Tools::create_draft( 'MCP draft', '<!-- wp:paragraph --><p>x</p><!-- /wp:paragraph -->' );
+		$this->assertIsInt( $post_id );
+		$this->assertSame( 'page', get_post_type( $post_id ) );
+		$this->assertSame( 'draft', get_post_status( $post_id ) );
+	}
+
+	/**
+	 * Nested dry_run remains in the template WriteGuard hash.
+	 */
+	public function test_template_writeguard_keeps_nested_dry_run_in_hash(): void {
+		$hash_a = WriteGuard::canonical_arg_hash( array( 'meta' => array( 'dry_run' => 0 ) ) );
+		$hash_b = WriteGuard::canonical_arg_hash( array( 'meta' => array( 'dry_run' => 1 ) ) );
+		$this->assertNotSame( $hash_a, $hash_b );
+	}
+
+	/**
+	 * The script check for unfiltered_html accounts refuses code and keeps plain markup kses would rewrite.
+	 */
+	public function test_pattern_script_check(): void {
+		$library = \ShapedPlugin\Template\Mcp\Builder\PatternLibrary::class;
+
+		foreach ( array(
+			'<script>x()</script>',
+			'<svg><script>x()</script></svg>',
+			'<img src=x ONERROR=x()>',
+			'<a href=" JaVa&#x09;Script:x()">a</a>',
+			'<a href="vbscript:x">a</a>',
+			'<iframe srcdoc="x"></iframe>',
+			'<base href="https://elsewhere.example/">',
+			'<a href="data:text/html;base64,PHNjcmlwdD4=">a</a>',
+			'<svg><set attributeName="href" to="javascript:x()"/></svg>',
+			'<img src="x" alt="unclosed',
+		) as $bad ) {
+			$this->assertTrue( $library::runs_script( $bad ), $bad );
+		}
+
+		foreach ( array(
+			'<p>Hi <a href="https://example.com/?a=1&amp;b=2">link</a></p>',
+			'<input type="search" placeholder="Search">',
+			'<img src="data:image/png;base64,iVBOR" alt="">',
+			'<p>javascript: as plain text</p>',
+		) as $good ) {
+			$this->assertFalse( $library::runs_script( $good ), $good );
+		}
+	}
+
+	/**
+	 * prepare() applies the two rules: script refused even with unfiltered_html, kses rewrites refused
+	 * only without it.
+	 */
+	public function test_pattern_prepare_applies_the_script_and_kses_rules(): void {
+		$library = \ShapedPlugin\Template\Mcp\Builder\PatternLibrary::class;
+		$admin   = self::factory()->user->create( array( 'role' => 'administrator' ) );
+		wp_set_current_user( $admin );
+		if ( is_multisite() ) {
+			grant_super_admin( $admin );
+		}
+		$this->assertTrue( current_user_can( 'unfiltered_html' ) );
+
+		$script = "<!-- wp:paragraph -->\n<p onclick=\"x()\">Hi</p>\n<!-- /wp:paragraph -->";
+		$input  = "<!-- wp:paragraph -->\n<p><input type=\"search\"></p>\n<!-- /wp:paragraph -->";
+		$taken  = array();
+
+		$this->assertSame( 'pattern_content_unsafe', $library::prepare( $script, $taken )->get_error_code() );
+		$this->assertIsArray( $library::prepare( $input, $taken ) );
+
+		$deny = static function ( $caps, $cap ) {
+			return 'unfiltered_html' === $cap ? array( 'do_not_allow' ) : $caps;
+		};
+		add_filter( 'map_meta_cap', $deny, 10, 2 );
+		$refused = $library::prepare( $input, $taken );
+		remove_filter( 'map_meta_cap', $deny, 10 );
+
+		$this->assertSame( 'pattern_content_filtered', $refused->get_error_code() );
+	}
 }

@@ -172,35 +172,111 @@ class WriteGuard {
 	}
 
 	/**
-	 * Run a mutation at most once per idempotency key (per user + ability + entity).
+	 * Idempotency lock TTL in seconds.
+	 *
+	 * @var int
+	 */
+	const IDEM_LOCK_TTL = 30;
+
+	/**
+	 * Run a mutation at most once per idempotency key (per user + ability + entity + arg hash).
+	 *
+	 * Records wrap the result so a boolean false can replay. A reused key with different
+	 * canonical arguments returns `idempotency_key_reused`. Concurrent callers take a short
+	 * WP_Upgrader lock (create_lock / release_lock — wp-admin/includes/class-wp-upgrader.php).
 	 *
 	 * @param string   $ability         Ability name.
 	 * @param string   $entity_key      Target entity key.
 	 * @param string   $idempotency_key Optional idempotency key from caller.
 	 * @param callable $callback        Mutating callable to execute.
 	 * @param int      $user_id         Optional user ID. Defaults to get_current_user_id().
-	 * @return mixed Cached or executed result.
+	 * @param array    $arguments       Arguments bound into the cache record (control keys stripped).
+	 * @return mixed Cached or executed result, or WP_Error on key reuse / lock failure.
 	 */
-	public static function idempotent( $ability, $entity_key, $idempotency_key, callable $callback, $user_id = 0 ) {
+	public static function idempotent( $ability, $entity_key, $idempotency_key, callable $callback, $user_id = 0, array $arguments = array() ) {
 		if ( empty( $idempotency_key ) ) {
 			return $callback();
 		}
 
 		$uid       = $user_id ? (int) $user_id : (int) get_current_user_id();
 		$cache_key = self::idem_key( $uid, $ability, $entity_key, $idempotency_key );
+		$arg_hash  = self::canonical_arg_hash( $arguments );
 		$cached    = get_transient( $cache_key );
 
 		if ( false !== $cached ) {
+			return self::replay_idempotent_record( $cached, $arg_hash );
+		}
+
+		$lock_name = 'template_prefix_mcp_idlk_' . md5( $cache_key );
+		if ( ! class_exists( '\WP_Upgrader', false ) ) {
+			require_once ABSPATH . 'wp-admin/includes/class-wp-upgrader.php';
+		}
+
+		if ( ! \WP_Upgrader::create_lock( $lock_name, self::IDEM_LOCK_TTL ) ) {
+			$cached = get_transient( $cache_key );
+			if ( false !== $cached ) {
+				return self::replay_idempotent_record( $cached, $arg_hash );
+			}
+
+			return new \WP_Error(
+				'idempotency_in_progress',
+				__( 'This change is already running. Retry with the same idempotency key in a moment.', 'template-domain' ),
+				array( 'status' => 409 )
+			);
+		}
+
+		try {
+			$cached = get_transient( $cache_key );
+			if ( false !== $cached ) {
+				return self::replay_idempotent_record( $cached, $arg_hash );
+			}
+
+			$result = $callback();
+
+			if ( ! is_wp_error( $result ) ) {
+				set_transient(
+					$cache_key,
+					array(
+						'arg_hash' => $arg_hash,
+						'result'   => $result,
+					),
+					self::IDEM_TTL
+				);
+			}
+
+			return $result;
+		} finally {
+			\WP_Upgrader::release_lock( $lock_name );
+		}
+	}
+
+	/**
+	 * Replay a stored idempotency record, or refuse when the argument hash does not match.
+	 *
+	 * @param mixed  $cached   Transient value.
+	 * @param string $arg_hash Canonical argument hash for this call.
+	 * @return mixed
+	 */
+	private static function replay_idempotent_record( $cached, $arg_hash ) {
+		if ( ! is_array( $cached ) || ! array_key_exists( 'result', $cached ) ) {
 			if ( is_array( $cached ) ) {
 				$cached['idempotent_replay'] = true;
 			}
 			return $cached;
 		}
 
-		$result = $callback();
+		$stored_hash = isset( $cached['arg_hash'] ) ? (string) $cached['arg_hash'] : '';
+		if ( '' !== $stored_hash && ! hash_equals( $stored_hash, (string) $arg_hash ) ) {
+			return new \WP_Error(
+				'idempotency_key_reused',
+				__( 'This idempotency key was already used with different arguments.', 'template-domain' ),
+				array( 'status' => 409 )
+			);
+		}
 
-		if ( ! is_wp_error( $result ) ) {
-			set_transient( $cache_key, $result, self::IDEM_TTL );
+		$result = $cached['result'];
+		if ( is_array( $result ) ) {
+			$result['idempotent_replay'] = true;
 		}
 
 		return $result;
@@ -294,32 +370,18 @@ class WriteGuard {
 	}
 
 	/**
-	 * Recursively remove control parameters.
+	 * Remove top-level WriteGuard control parameters only.
+	 *
+	 * Nested keys named dry_run / confirmation_token stay in the hash so a preview and
+	 * confirm cannot disagree on nested payload meaning.
 	 *
 	 * @param array $data Input array.
 	 * @return array Cleaned array.
 	 */
 	private static function strip_control_keys( array $data ) {
-		$ignored = array(
-			'confirmation_token' => true,
-			'confirm_token'      => true,
-			'idempotency_key'    => true,
-			'dry_run'            => true,
-		);
+		unset( $data['confirmation_token'], $data['confirm_token'], $data['idempotency_key'], $data['dry_run'] );
 
-		$cleaned = array();
-		foreach ( $data as $k => $v ) {
-			if ( isset( $ignored[ $k ] ) ) {
-				continue;
-			}
-			if ( is_array( $v ) ) {
-				$cleaned[ $k ] = self::strip_control_keys( $v );
-			} else {
-				$cleaned[ $k ] = $v;
-			}
-		}
-
-		return $cleaned;
+		return $data;
 	}
 
 	/**
