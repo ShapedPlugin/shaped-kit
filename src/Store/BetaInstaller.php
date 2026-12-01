@@ -40,6 +40,16 @@ class BetaInstaller {
 	public static function install_beta( $slug, $license_key = null, $activate = true ) {
 		$start_time = microtime( true );
 
+		// Never overwrite running Kit code mid-request with a beta package.
+		if ( 'shaped-kit' === $slug ) {
+			self::log_telemetry( $slug, 'error', $start_time, 'kit_beta_forbidden' );
+			return new \WP_Error(
+				'kit_beta_forbidden',
+				__( 'Shaped Kit cannot install a beta of itself. Update the Kit through the normal Store update path.', 'shaped-kit' ),
+				array( 'status' => 400 )
+			);
+		}
+
 		// Capability and file modification checks (SE01, SE13).
 		$permission_check = Installer::can_install();
 		if ( is_wp_error( $permission_check ) ) {
@@ -49,6 +59,12 @@ class BetaInstaller {
 
 		// Ensure catalog contains the product and offers a beta.
 		$catalog = CatalogClient::get_catalog();
+		$builtin = Installer::refuse_builtin_catalog_install();
+		if ( is_wp_error( $builtin ) ) {
+			self::log_telemetry( $slug, 'error', $start_time, $builtin->get_error_code() );
+			return $builtin;
+		}
+
 		$matched = null;
 		foreach ( $catalog['products'] as $item ) {
 			if ( $item['slug'] === $slug ) {
@@ -86,6 +102,11 @@ class BetaInstaller {
 			if ( is_wp_error( $version_info ) ) {
 				self::log_telemetry( $slug, 'error', $start_time, $version_info->get_error_code() );
 				return $version_info;
+			}
+			$version_mismatch = Installer::refuse_version_mismatch( $version_info['new_version'], $beta_version );
+			if ( is_wp_error( $version_mismatch ) ) {
+				self::log_telemetry( $slug, 'error', $start_time, $version_mismatch->get_error_code() );
+				return $version_mismatch;
 			}
 			$package_url = $version_info['package_url'];
 		}
@@ -145,8 +166,14 @@ class BetaInstaller {
 			 * Core clears the destination folder when the package may overwrite (class-wp-upgrader.php:646-650). That is
 			 * right for the product being upgraded and wrong for a folder that only has the same name: another vendor's
 			 * plugin, or a half install. So a package overwrites only when this product is installed (E48).
+				 * Deactivate first when overwriting so a failed copy does not leave a broken active plugin.
 			 */
-			$failure = Installer::install_package_file( $temp_file, (bool) Installer::find_plugin_file( $slug ), $slug );
+			$existing = Installer::find_plugin_file( $slug );
+			if ( $existing && function_exists( 'is_plugin_active' ) && is_plugin_active( $existing ) ) {
+				deactivate_plugins( $existing, true );
+			}
+
+			$failure = Installer::install_package_file( $temp_file, (bool) $existing, $slug );
 
 			if ( file_exists( $temp_file ) ) {
 				wp_delete_file( $temp_file );
@@ -194,7 +221,7 @@ class BetaInstaller {
 			self::log_telemetry( $slug, 'error', $start_time, 'exception' );
 			return new \WP_Error(
 				'beta_install_exception',
-				$e->getMessage(),
+				__( 'The beta could not be installed because an unexpected error occurred.', 'shaped-kit' ),
 				array( 'status' => 500 )
 			);
 		}
@@ -237,19 +264,6 @@ class BetaInstaller {
 				'next_step' => 'Wait for the next stable release to update.',
 			)
 		);
-	}
-
-	/**
-	 * Guarantees that beta versions are never injected into core's update_plugins transient (SE14).
-	 *
-	 * Filter hook: site_transient_update_plugins.
-	 *
-	 * @param mixed $transient Transient data object.
-	 * @return mixed Untainted transient data.
-	 */
-	public static function filter_update_plugins( $transient ) {
-		// Pure pass-through: Shaped Kit deliberately NEVER injects beta versions into update_plugins.
-		return $transient;
 	}
 
 	/**

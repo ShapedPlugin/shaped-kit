@@ -11,7 +11,7 @@
  * - Safe masking of license keys for UI display (`••••••••••••1a2b`).
  *
  * Source citations:
- * - wp_remote_post(): wp-includes/http.php:218
+ * - wp_safe_remote_post(): wp-includes/http.php:218 (safe redirect/host handling)
  * - wp_remote_retrieve_body(): wp-includes/http.php:403
  * - wp_remote_retrieve_response_code(): wp-includes/http.php:387
  * - is_multisite(): wp-includes/load.php:1438
@@ -58,9 +58,19 @@ class EddBridge {
 			);
 		}
 
-		$store_url = ! empty( $product_entry['store_url'] ) ? $product_entry['store_url'] : self::DEFAULT_STORE_URL;
-		$item_id   = ! empty( $product_entry['item_id'] ) ? (int) $product_entry['item_id'] : 0;
-		$slug      = ! empty( $product_entry['slug'] ) ? $product_entry['slug'] : '';
+		$store_url = CatalogData::clean_store_url(
+			! empty( $product_entry['store_url'] ) ? $product_entry['store_url'] : self::DEFAULT_STORE_URL
+		);
+		if ( null === $store_url ) {
+			return new \WP_Error(
+				'unauthorized_store_host',
+				__( 'The license store URL is not allowlisted.', 'shaped-kit' ),
+				array( 'status' => 403 )
+			);
+		}
+
+		$item_id = ! empty( $product_entry['item_id'] ) ? (int) $product_entry['item_id'] : 0;
+		$slug    = ! empty( $product_entry['slug'] ) ? $product_entry['slug'] : '';
 
 		$api_params = array(
 			'edd_action' => 'get_version',
@@ -71,7 +81,8 @@ class EddBridge {
 			'beta'       => $beta ? 1 : 0,
 		);
 
-		$response = wp_remote_post(
+		// Never POST a license key to a catalog-supplied host outside the allowlist.
+		$response = wp_safe_remote_post(
 			trailingslashit( $store_url ),
 			array(
 				'timeout'   => 15,

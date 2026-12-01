@@ -88,6 +88,7 @@ class StoreInstallEdgeCasesIntegrationTest extends WP_UnitTestCase {
 		remove_all_filters( 'pre_transient_shaped_kit_catalog_cache' );
 		remove_all_filters( 'pre_update_option_' . Installer::LOCK_NAME . '.lock' );
 		remove_all_filters( 'filesystem_method' );
+		require_once ABSPATH . 'wp-admin/includes/class-wp-upgrader.php'; // A test that stops before any install never loads it.
 		WP_Upgrader::release_lock( Installer::LOCK_NAME );
 
 		foreach ( $this->paths as $path ) {
@@ -293,7 +294,7 @@ class StoreInstallEdgeCasesIntegrationTest extends WP_UnitTestCase {
 	 */
 	private function store_accepts( $host = 'account.shapedplugin.com' ) {
 		return array(
-			'new_version' => '9.9.9',
+			'new_version' => '2.8.0',
 			'package'     => 'https://' . $host . '/edd-sl/package_download/abc123/location-weather-pro.zip',
 		);
 	}
@@ -579,5 +580,79 @@ class StoreInstallEdgeCasesIntegrationTest extends WP_UnitTestCase {
 
 		$this->assertNull( $result );
 		$this->assertFalse( get_option( CatalogClient::OPTION_LAST_SERIAL, false ), 'A refused catalog leaves no trace.' );
+	}
+
+	/**
+	 * The Kit never installs a beta of itself (it would replace the code that is running); nothing is fetched.
+	 */
+	public function test_a_beta_of_the_kit_itself_is_refused() {
+		$this->catalog( array( $this->free_entry( array( 'slug' => 'shaped-kit' ) ) ) );
+		$this->serve( null );
+
+		$result = BetaInstaller::install_beta( 'shaped-kit', null, false );
+
+		$this->assertWPError( $result );
+		$this->assertSame( 'kit_beta_forbidden', $result->get_error_code() );
+		$this->assertSame( 0, $this->downloads );
+	}
+
+	/**
+	 * When the remote catalog cannot be had, the bundled (unsigned) catalog is served for reading, but
+	 * no free, Pro or beta install runs from it, and nothing is downloaded.
+	 */
+	public function test_no_install_runs_from_the_bundled_catalog() {
+		delete_transient( CatalogClient::TRANSIENT_CATALOG_CACHE );
+		delete_transient( CatalogClient::TRANSIENT_THROTTLE );
+		$this->serve( null );
+
+		CatalogClient::get_catalog();
+		$this->assertSame( 'builtin', CatalogClient::sync_state()['source'] );
+
+		$free = Installer::install_free_plugin( 'location-weather', false );
+		$pro  = Installer::install_pro_plugin( 'location-weather-pro', self::KEY, false );
+		$beta = BetaInstaller::install_beta( 'location-weather', null, false );
+
+		foreach ( array( $free, $pro, $beta ) as $result ) {
+			$this->assertWPError( $result );
+			$this->assertSame( 'catalog_not_live', $result->get_error_code(), $result->get_error_message() );
+			$this->assertSame( 503, $result->get_error_data()['status'] );
+		}
+		$this->assertSame( 0, $this->downloads );
+		$this->assertDirectoryDoesNotExist( WP_PLUGIN_DIR . '/location-weather' );
+	}
+
+	/**
+	 * The licensing store offers a release the signed catalog does not pin. The install stops before any
+	 * download, and the answer does not carry the licence key.
+	 */
+	public function test_a_pro_install_refuses_a_store_release_the_catalog_does_not_pin() {
+		$served = $this->make_zip( 'location-weather-pro', 'Location Weather Pro', '2.9.0' );
+		$this->catalog( array( $this->pro_entry( array( 'stable_sha256' => $served['sha'] ) ) ) );
+		$this->serve( $served['path'], array( 'new_version' => '2.9.0' ) + $this->store_accepts() );
+
+		$result = Installer::install_pro_plugin( 'location-weather-pro', self::KEY, false );
+
+		$this->assertWPError( $result );
+		$this->assertSame( 'catalog_version_mismatch', $result->get_error_code(), $result->get_error_message() );
+		$this->assertSame( 409, $result->get_error_data()['status'] );
+		$this->assertSame( 0, $this->downloads );
+		$this->assertDirectoryDoesNotExist( WP_PLUGIN_DIR . '/location-weather-pro' );
+		$this->assertStringNotContainsString( self::KEY, (string) wp_json_encode( $result->get_error_data() ) );
+		$this->assertStringNotContainsString( self::KEY, $result->get_error_message() );
+	}
+
+	/**
+	 * The Store activates only products of its catalog, never another installed plugin.
+	 */
+	public function test_activation_is_refused_for_a_plugin_outside_the_catalog() {
+		$this->catalog( array( $this->free_entry() ) );
+		$this->make_plugin_dir( 'some-other-plugin', array( 'some-other-plugin.php' => $this->plugin_file( 'Some Other Plugin', '1.0.0' ) ) );
+
+		$result = Installer::activate( 'some-other-plugin' );
+
+		$this->assertWPError( $result );
+		$this->assertSame( 'product_not_in_catalog', $result->get_error_code() );
+		require_once ABSPATH . 'wp-admin/includes/plugin.php';
+		$this->assertFalse( is_plugin_active( 'some-other-plugin/some-other-plugin.php' ) );
 	}
 }

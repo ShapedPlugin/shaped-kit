@@ -127,6 +127,20 @@ class StoreTrackIntegrationTest extends WP_UnitTestCase {
 	 */
 	public function test_concurrent_install_lock_rejection() {
 		require_once ABSPATH . 'wp-admin/includes/class-wp-upgrader.php';
+		set_transient(
+			\ShapedKit\Store\CatalogClient::TRANSIENT_CATALOG_CACHE,
+			array(
+				'products' => array(
+					array(
+						'slug'           => 'location-weather',
+						'edition'        => 'free',
+						'stable_version' => '3.0.7',
+						'stable_sha256'  => str_repeat( '0', 64 ),
+					),
+				),
+			),
+			3600
+		);
 
 		// Simulate another process holding the lock.
 		$locked = WP_Upgrader::create_lock( Installer::LOCK_NAME, 300 );
@@ -141,6 +155,7 @@ class StoreTrackIntegrationTest extends WP_UnitTestCase {
 
 		// Release lock.
 		WP_Upgrader::release_lock( Installer::LOCK_NAME );
+		delete_transient( \ShapedKit\Store\CatalogClient::TRANSIENT_CATALOG_CACHE );
 	}
 
 	/**
@@ -357,6 +372,60 @@ class StoreTrackIntegrationTest extends WP_UnitTestCase {
 			array( 'plugin' => 'other/other.php' )
 		);
 		$this->assertFalse( $reply );
+	}
+
+	/**
+	 * While the Store is off, Kit updates must pass through so a placeholder catalog hash cannot strand sites.
+	 */
+	public function test_self_updater_pre_download_passes_through_when_store_off() {
+		$kit_file = defined( 'SHAPED_KIT_FILE' ) ? plugin_basename( SHAPED_KIT_FILE ) : 'shaped-kit/shaped-kit.php';
+
+		add_filter( 'shaped_kit/store_live', '__return_false', 100 );
+
+		$reply = \ShapedKit\Store\SelfUpdater::filter_upgrader_pre_download(
+			false,
+			'https://example.com/shaped-kit-1.0.1.zip',
+			new \stdClass(),
+			array( 'plugin' => $kit_file )
+		);
+
+		remove_filter( 'shaped_kit/store_live', '__return_false', 100 );
+
+		$this->assertFalse( $reply );
+	}
+
+	/**
+	 * When the Store is live and the catalog pins package_url, a different URL is refused.
+	 */
+	public function test_self_updater_pre_download_refuses_url_not_in_catalog() {
+		$kit_file = defined( 'SHAPED_KIT_FILE' ) ? plugin_basename( SHAPED_KIT_FILE ) : 'shaped-kit/shaped-kit.php';
+
+		add_filter(
+			'pre_transient_shaped_kit_catalog_cache',
+			function () {
+				return array(
+					'products' => array(
+						array(
+							'slug'          => 'shaped-kit',
+							'stable_sha256' => str_repeat( 'a', 64 ),
+							'package_url'   => 'https://api.shapedplugin.com/kit/v1/releases/shaped-kit.zip',
+						),
+					),
+				);
+			}
+		);
+
+		$result = \ShapedKit\Store\SelfUpdater::filter_upgrader_pre_download(
+			false,
+			'https://api.shapedplugin.com/kit/v1/releases/other-kit.zip',
+			new \stdClass(),
+			array( 'plugin' => $kit_file )
+		);
+
+		remove_all_filters( 'pre_transient_shaped_kit_catalog_cache' );
+
+		$this->assertWPError( $result );
+		$this->assertSame( 'unauthorized_download_host', $result->get_error_code() );
 	}
 
 	/**
