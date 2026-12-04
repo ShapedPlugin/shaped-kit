@@ -3,7 +3,8 @@
 # Uploads a release to the feed host. Used by .github/workflows/release.yml.
 #
 # Usage:
-#   tools/release-deploy.sh check  <version>   Fails when releases/shaped-kit-<version>.zip already exists.
+#   tools/release-deploy.sh check  <version>   Fails unless the folder is the feed (catalog.json and releases/)
+#                                              and releases/shaped-kit-<version>.zip does not exist yet.
 #   tools/release-deploy.sh upload <version>   Uploads the zip, then catalog.json.sig and catalog.json, from release-work/.
 #
 # Method: RELEASE_DEPLOY_METHOD = ftp (default) or sftp.
@@ -62,6 +63,14 @@ case "$method" in
 		ftp=(curl --silent --show-error --fail --ssl-reqd --netrc-file "${work}/ftp.netrc" --connect-timeout 30 --max-time 600)
 
 		if [[ "$action" == "check" ]]; then
+			# The folder must be the live feed: it holds catalog.json and releases/. A wrong RELEASE_FTP_PATH
+			# stops here, before anything is uploaded.
+			top="$("${ftp[@]}" --list-only "${base}/")" || fail "Could not log in or list '${path}/' over FTPS (check RELEASE_FTP_HOST, USER, PASSWORD, PATH)."
+			top="$(tr -d '\r' <<< "$top")"
+			grep -qxF "catalog.json" <<< "$top" && grep -qxF "releases" <<< "$top" \
+				|| fail "'${path}/' is not the feed folder: it has no catalog.json and releases/. It holds: $(tr '\n' ' ' <<< "$top")"
+			echo "Feed folder found: ${path}/ holds catalog.json and releases/."
+
 			# List the releases folder and look for the exact name: a missing file and a refused login give
 			# different answers here, unlike a size probe.
 			listing="$("${ftp[@]}" --list-only "${base}/releases/")" || fail "Could not list ${path}/releases/ over FTPS."
@@ -92,6 +101,8 @@ case "$method" in
 		q() { printf '%q' "$1"; }
 
 		if [[ "$action" == "check" ]]; then
+			ssh "${opts[@]}" -p "$port" "$target" "test -f $(q "${remote}/catalog.json") && test -d $(q "${remote}/releases")" \
+				|| fail "'${remote}/' is not the feed folder (no catalog.json and releases/), or the host could not be reached."
 			ssh "${opts[@]}" -p "$port" "$target" "test ! -e $(q "${remote}/releases/${zip}")" \
 				|| fail "${remote}/releases/${zip} already exists, or the host could not be reached."
 			echo "No ${zip} on the feed yet."

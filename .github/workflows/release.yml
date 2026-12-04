@@ -4,6 +4,12 @@ on:
   push:
     tags:
       - 'v*.*.*'
+  # Dry run: log in to the feed host and check the folder, nothing built or uploaded.
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - '.github/workflows/release.yml'
+      - 'tools/release-deploy.sh'
 
 permissions:
   contents: write
@@ -13,7 +19,38 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  check-feed:
+    name: Check the feed folder (dry run)
+    if: github.event_name != 'push' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)
+    runs-on: ubuntu-latest
+    env:
+      RELEASE_DEPLOY_METHOD: ${{ vars.RELEASE_DEPLOY_METHOD || 'ftp' }}
+    steps:
+      - name: Check out
+        uses: actions/checkout@v4
+
+      - name: Log in and check the feed folder
+        shell: bash
+        env:
+          RELEASE_FTP_HOST: ${{ secrets.RELEASE_FTP_HOST }}
+          RELEASE_FTP_PORT: ${{ secrets.RELEASE_FTP_PORT }}
+          RELEASE_FTP_USER: ${{ secrets.RELEASE_FTP_USER }}
+          RELEASE_FTP_PASSWORD: ${{ secrets.RELEASE_FTP_PASSWORD }}
+          RELEASE_FTP_PATH: ${{ secrets.RELEASE_FTP_PATH }}
+          RELEASE_SFTP_HOST: ${{ secrets.RELEASE_SFTP_HOST }}
+          RELEASE_SFTP_PORT: ${{ secrets.RELEASE_SFTP_PORT }}
+          RELEASE_SFTP_USER: ${{ secrets.RELEASE_SFTP_USER }}
+          RELEASE_SFTP_PATH: ${{ secrets.RELEASE_SFTP_PATH }}
+          RELEASE_SFTP_KNOWN_HOSTS: ${{ secrets.RELEASE_SFTP_KNOWN_HOSTS }}
+          RELEASE_SFTP_PRIVATE_KEY: ${{ secrets.RELEASE_SFTP_PRIVATE_KEY }}
+        run: |
+          set -euo pipefail
+          mkdir -p release-work
+          version="$(sed -n 's/^ \* Version: *//p' shaped-kit.php | head -n 1)"
+          tools/release-deploy.sh check "$version"
+
   release:
+    if: github.event_name == 'push'
     name: Build, sign, publish, and verify
     runs-on: ubuntu-latest
     environment: production
