@@ -105,8 +105,13 @@ Put the new public key in the next Kit release and save only the new private key
 
 `tools/release-deploy.sh` uploads the release. The repository variable `RELEASE_DEPLOY_METHOD` picks the method:
 `ftp` (the default when the variable is not set) or `sftp`. Both upload every file under a `.part` name and rename
-it when complete, so the feed never serves a half-written file, and both refuse to overwrite an existing
-`releases/shaped-kit-<version>.zip`.
+it when complete, so the feed never serves a half-written file. A `releases/shaped-kit-<version>.zip` that the live
+catalog already lists is never overwritten; one no catalog lists was left by an unfinished run and is replaced, so a
+failed release can simply be run again (E252).
+
+**Dry run:** the `check-feed` job logs in and checks the folder (`tools/release-deploy.sh probe`) without building or
+uploading. Run it from the Actions tab (Release Shaped Kit → Run workflow); it also runs on pull requests that change
+the workflow or the deploy script.
 
 ### FTP deployment values (current method)
 
@@ -119,7 +124,7 @@ RELEASE_FTP_HOST=<the host name on the FTP server's TLS certificate>
 RELEASE_FTP_PORT=21
 RELEASE_FTP_USER=<FTP account user name>
 RELEASE_FTP_PASSWORD=<FTP account password>
-RELEASE_FTP_PATH=<feed folder relative to the FTP login folder, for example public_html/api/shaped-kit/v1>
+RELEASE_FTP_PATH=<feed folder relative to the FTP login folder, for example api/shaped-kit/v1>
 ```
 
 `RELEASE_FTP_HOST` must be the name the certificate is issued to. On shared hosting that is often the server's own

@@ -8,7 +8,7 @@
  * - Safe file cleanup on checksum failure.
  *
  * Source citations:
- * - wp_parse_url(): wp-includes/http.php:549
+ * - wp_parse_url(): wp-includes/http.php:761 (returns parse_url() parts, :774)
  * - hash_file(): PHP standard library
  * - unlink(): PHP standard library
  *
@@ -61,7 +61,7 @@ class PackageVerifier {
 	 * Validates whether a download URL originates from an allowlisted host.
 	 *
 	 * @param string $url Target download URL.
-	 * @return bool True if host is permitted over HTTPS.
+	 * @return bool True if host is permitted over HTTPS on the default port, with no credentials in the URL.
 	 */
 	public static function is_allowed_host( $url ) {
 		if ( empty( $url ) || ! is_string( $url ) ) {
@@ -79,6 +79,11 @@ class PackageVerifier {
 		}
 
 		if ( empty( $parsed['host'] ) ) {
+			return false;
+		}
+
+		// No other port and no credentials in the address: the allowlist names a host on the standard HTTPS port.
+		if ( isset( $parsed['port'] ) || isset( $parsed['user'] ) || isset( $parsed['pass'] ) ) {
 			return false;
 		}
 
