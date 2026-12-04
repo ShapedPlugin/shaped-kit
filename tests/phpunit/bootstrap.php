@@ -103,6 +103,17 @@ if ( $shaped_kit_wp_tests_dir ) {
 	);
 
 	require_once $shaped_kit_wp_tests_dir . '/includes/bootstrap.php';
+
+	/*
+	 * The plugin creates its OAuth tables on `plugins_loaded`, so the test database now holds real ones.
+	 * A test builds its own temporary tables (the test case turns CREATE TABLE into CREATE TEMPORARY
+	 * TABLE), and a real table of the same name would stop dbDelta from creating them and would survive
+	 * the test's DROP TEMPORARY TABLE. Remove the real ones once, before any test runs.
+	 */
+	if ( class_exists( '\ShapedKit\Oauth\Schema' ) ) {
+		\ShapedKit\Oauth\Schema::drop();
+	}
+
 	return;
 }
 

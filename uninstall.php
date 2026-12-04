@@ -4,6 +4,8 @@
  *
  * Implements PRD FR-K8 & §19 E37 (multisite clean uninstall):
  * - Drops {$wpdb->prefix}shaped_kit_mcp_log across all network sites on multisite installations.
+ * - Drops the OAuth tables ({$wpdb->prefix}shaped_kit_oauth_grants and _tokens), their schema version and the
+ *   OAuth switch on every site, so no connection or token outlives the plugin.
  * - Deletes Shaped Kit internal options and schema version records.
  * - Clears scheduled cron events.
  * - Revokes application passwords minted by the Kit (AppPasswords::APP_ID) so MCP Basic auth
@@ -18,6 +20,7 @@
  * - switch_to_blog() / restore_current_blog() in wp-includes/ms-blogs.php:500 and :563
  * - LogTable::drop() in src/Audit/LogTable.php:148
  * - LogPruner::unregister() in src/Audit/LogPruner.php:70
+ * - Schema::drop() in src/Oauth/Schema.php:161; Endpoint::OPTION_ENABLED in src/Oauth/Endpoint.php:40
  * - WP_Application_Passwords::delete_application_password in wp-includes/class-wp-application-passwords.php:374
  *
  * @package ShapedKit
@@ -60,6 +63,9 @@ if ( ! function_exists( 'shaped_kit_uninstall_site' ) ) {
 		$wpdb->query( $wpdb->prepare( "DELETE FROM {$wpdb->options} WHERE option_name LIKE %s OR option_name LIKE %s", $like, $timeout_like ) );
 		// Clear prune cron on this blog (each site in the loop).
 		\ShapedKit\Audit\LogPruner::unregister();
+		// OAuth: both tables (every connection and token), their schema version and the switch.
+		\ShapedKit\Oauth\Schema::drop();
+		delete_option( \ShapedKit\Oauth\Endpoint::OPTION_ENABLED );
 	}
 }
 

@@ -48,6 +48,11 @@ spl_autoload_register(
 \ShapedKit\Rest\StoreController::register();
 \ShapedKit\Store\SelfUpdater::register();
 
+// OAuth sign-in for AI apps. Off until the owner turns it on; while off, a Bearer token is ignored and the
+// metadata route answers 404.
+\ShapedKit\Oauth\BearerAuth::register();
+\ShapedKit\Rest\OauthController::register();
+
 // The Kit is not served from wordpress.org, so its translations live in its own languages folder. Core
 // registers the Domain Path header for site-activated plugins (wp-settings.php:586-592) but not for
 // network-activated ones (:524-539), so the path is set here as well. Core only records it and loads
@@ -63,6 +68,11 @@ add_action(
 register_activation_hook( SHAPED_KIT_FILE, array( \ShapedKit\Audit\LogTable::class, 'install' ) );
 register_deactivation_hook( SHAPED_KIT_FILE, array( \ShapedKit\Audit\LogPruner::class, 'unregister' ) );
 add_action( 'plugins_loaded', array( \ShapedKit\Audit\LogTable::class, 'maybe_upgrade' ) );
+
+// OAuth tables, created the same way: on activation, and on each site's first load after activation or
+// upgrade (network activation runs the activation hook on one site only).
+register_activation_hook( SHAPED_KIT_FILE, array( \ShapedKit\Oauth\Schema::class, 'install' ) );
+add_action( 'plugins_loaded', array( \ShapedKit\Oauth\Schema::class, 'maybe_upgrade' ) );
 \ShapedKit\Audit\LogListener::register();
 \ShapedKit\Audit\LogPruner::register();
 
