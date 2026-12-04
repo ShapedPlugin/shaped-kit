@@ -40,7 +40,7 @@ class CatalogData {
 	 *
 	 * @var string
 	 */
-	const PUBLIC_KEY_BASE64 = 'R+EIn0Pgp9V/X39EXxt2+OkvHi6ejOARtlufbVSXw58=';
+	const PUBLIC_KEY_BASE64 = 'xCN2GB/H3s8twnMZFAL8hNQG14S2iiSNg9kABXoW+xI=';
 
 	/**
 	 * Secondary transition public key for seamless key rotation (PRD §14).

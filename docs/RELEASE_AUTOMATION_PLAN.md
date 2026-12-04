@@ -61,7 +61,7 @@ in `PackageVerifier::ALLOWED_HOSTS`; `tools/build-release-catalog.php` refuses a
 
 There is no public-key variable. The release tools trust only the keys pinned in `CatalogData`
 (`PUBLIC_KEY_BASE64`, `NEXT_PUBLIC_KEY_BASE64`) of the commit being released, so CI can never pass a catalog the
-installed sites would refuse (E247). The current pinned key is `R+EIn0Pgp9V/X39EXxt2+OkvHi6ejOARtlufbVSXw58=`.
+installed sites would refuse (E247). The current pinned key is `xCN2GB/H3s8twnMZFAL8hNQG14S2iiSNg9kABXoW+xI=` (rotated 2026-12-04; the earlier demo key was exposed and is no longer trusted).
 
 The workflow also verifies the downloaded current catalog against that pinned key before building on it (E245),
 renews `expires_at` to 180 days ahead (E246), and publishes only stable `vX.Y.Z` tags (E248).
@@ -92,7 +92,8 @@ This is the private key used by `tools/sign-catalog.php`. It is not:
 The `.sig` file is generated output. The workflow signs the exact catalog bytes, verifies the signature, and then
 publishes the signature beside the catalog. A catalog edit after signing invalidates the signature.
 
-The demo private key was exposed during setup and must be replaced before production. Generate a replacement with:
+The demo key exposed during setup was replaced on 2026-12-04, before any release that trusts a catalog key
+(1.0.1 shipped with the Store off and a placeholder key). To rotate again, generate a pair with:
 
 ```bash
 php tools/sign-catalog.php keygen
