@@ -32,12 +32,244 @@ Installed WordPress sites detect the update
 
 ## Current state
 
-The existing CI workflow builds and verifies the package through `npm run package`, and runs the PHP, integration,
-JavaScript, and lint suites. The release workflow in `.github/workflows/release.yml` now performs the publishing
-steps from an approved version tag. Production deployment is still blocked until the hosting credentials, remote
-path, and signing key are configured in GitHub Actions.
+Live since 1.0.2 (2026-12-04); 1.0.3 was the first release cut entirely by the steps below. Pushing a stable
+`vX.Y.Z` tag runs `.github/workflows/release.yml`, which tests, builds, signs and publishes the release to the feed
+at `CatalogData::API_BASE` (`https://mahbubs.thdevs.com/api/shaped-kit/v1` until the production host is chosen).
+Installed sites update from that feed through `src/Store/SelfUpdater.php`. All variables and secrets are
+configured; the sections from "Phase 1" on record how they were set up.
 
-The consumer-side updater is already implemented in `src/Store/SelfUpdater.php`. The production infrastructure requirements are documented in `docs/PRODUCTION_READINESS.md`.
+## Releasing a new version (developer runbook)
+
+Follow these steps for every release. A release is one stable version number, one tag and one workflow run. Nothing
+is uploaded by hand.
+
+### At a glance
+
+```text
+1. Branch, bump the version in four files, commit "chore(release): prepare X.Y.Z"
+2. Run the local gate
+3. Open a PR, wait for CI, merge (merge commit)
+4. Tag vX.Y.Z on the merge commit and push the tag
+5. Watch the "Release Shaped Kit" workflow
+6. Verify the live feed
+```
+
+### Before you start
+
+- **Pick the version.** Semantic versioning, stable only: `1.0.4`, `1.1.0`, `2.0.0`. Pre-release tags
+  (`v1.1.0-beta.1`) are refused by the workflow and the tools, because the catalog has one stable channel and a
+  pre-release would be offered to every site as a normal update (PRD §19 E248). Betas go through a product's
+  `beta_version`, not this workflow.
+- **The version must be higher than the live one.** Sites compare versions; a lower or equal number is never
+  offered. Check the live version with:
+
+  ```bash
+  curl -s https://mahbubs.thdevs.com/api/shaped-kit/v1/catalog.json | grep -A6 '"shaped-kit"' | grep stable_version
+  ```
+
+- **`main` holds exactly what should ship**, and its CI is green.
+- **Nothing to set up.** The repository already has the variables `RELEASE_BASE_URL` and `RELEASE_CATALOG_URL` and
+  the secrets `CATALOG_SIGNING_PRIVATE_KEY` and `RELEASE_FTP_HOST`, `_USER`, `_PASSWORD`, `_PATH`. If you are unsure
+  they still work, run the dry run first (see "Dry run" below).
+
+### Step 1: bump the version
+
+The workflow refuses to run unless the tag, the plugin header, `SHAPED_KIT_VERSION` and `package.json` all say the
+same version.
+
+```bash
+git checkout main && git pull --ff-only
+git checkout -b chore/release-X.Y.Z
+
+# package.json and package-lock.json (only the project's own two entries change)
+npm version X.Y.Z --no-git-tag-version
+
+# shaped-kit.php: the header line and the constant
+sed -i '' 's/^ \* Version:           .*/ * Version:           X.Y.Z/' shaped-kit.php            # macOS sed; on Linux drop ''
+sed -i '' "s/define( 'SHAPED_KIT_VERSION', '[^']*' );/define( 'SHAPED_KIT_VERSION', 'X.Y.Z' );/" shaped-kit.php
+```
+
+Then update the status line near the top of `README.md` (version and release link). Check the four files:
+
+```bash
+git diff --stat     # README.md, package-lock.json, package.json, shaped-kit.php, nothing else
+git diff package-lock.json | grep '^[-+]'    # exactly two "version" lines change
+```
+
+The lock file has many `"version"` lines; the ones that belong to dependencies must not change. `npm version` only
+touches the project's own entries; never search and replace the lock file.
+
+Commit with the message `chore(release): prepare X.Y.Z`. No other change goes into this commit.
+
+### Step 2: run the local gate
+
+```bash
+composer lint
+composer test:scripts
+composer test:unit
+npm run test:js
+npm run package        # builds, zips and verifies shaped-kit.zip against the allow/denylist
+```
+
+Run the same check the workflow runs first, so a mismatch fails here and not after the tag is pushed:
+
+```bash
+v=X.Y.Z
+h="$(sed -n 's/^ \* Version: *//p' shaped-kit.php | head -n 1)"
+c="$(sed -n "s/.*SHAPED_KIT_VERSION'.*, '\([^']*\)'.*/\1/p" shaped-kit.php)"
+p="$(node -p "require('./package.json').version")"
+[ "$v" = "$h" ] && [ "$v" = "$c" ] && [ "$v" = "$p" ] && echo "versions match"
+```
+
+### Step 3: pull request and merge
+
+```bash
+git push -u origin chore/release-X.Y.Z
+gh pr create --base main --title "Release X.Y.Z" --body "Version X.Y.Z. Ships: <what changed since the last release>."
+gh pr checks <number> --watch
+```
+
+All CI jobs must pass. Merge with a merge commit (`gh pr merge <number> --merge`, or the button) and note the merge
+commit's full SHA (`gh pr view <number> --json mergeCommit --jq .mergeCommit.oid`).
+
+Merging does not release anything. Only the tag does.
+
+### Step 4: tag the merge commit
+
+```bash
+git checkout main && git pull --ff-only
+git rev-parse HEAD                      # must be the merge commit from step 3
+grep -n "Version:" shaped-kit.php       # must say X.Y.Z
+git tag vX.Y.Z <merge-commit-sha>
+git push origin vX.Y.Z
+```
+
+The tag is public and starts the release at once. Never move or reuse a tag: if a release must change, release the
+next version.
+
+### Step 5: watch the workflow
+
+```bash
+id=$(gh run list --workflow release.yml --event push --limit 1 --json databaseId --jq '.[0].databaseId')
+gh run watch "$id"
+```
+
+Or open **Actions → Release Shaped Kit** on GitHub. The run takes about five minutes. It runs these steps in order,
+and stops at the first failure:
+
+| Step | What it does |
+|---|---|
+| Validate tag and plugin versions | Tag is a stable `vX.Y.Z` and matches the header, the constant and `package.json` |
+| Lint, unit, integration (single and multisite), Jest | The same suites as CI |
+| Build and verify the package | `npm run package`, renamed to `shaped-kit-X.Y.Z.zip`, SHA-256 taken |
+| Download and verify the current catalog | The live `catalog.json` must carry a valid signature from a key pinned in `CatalogData` (E245); a missing catalog stops the run (E253) |
+| Build the next catalog | `tools/build-release-catalog.php`: serial + 1, the Kit entry set to X.Y.Z with the zip's SHA-256 and download address, `expires_at` 180 days ahead (E246), checked by the plugin's own validator |
+| Sign and verify the catalog | Signs with `CATALOG_SIGNING_PRIVATE_KEY`, then `tools/verify-release.php` checks it against the pinned keys of the tagged code (E247) |
+| Confirm the versioned package does not already exist | `tools/release-deploy.sh check`: the FTP folder must be the feed; a zip of this version that the live catalog already lists stops the run (E252) |
+| Upload package, signature, and catalog | FTPS, certificate verified; each file uploaded as `.part` and renamed when complete; zip first, catalog last |
+| Smoke-test the public feed | Downloads the live catalog, signature and zip past any cache and verifies them again |
+| Create the GitHub release | Release `vX.Y.Z` with `shaped-kit-X.Y.Z.zip` and `package.sha256`, notes generated from the merged PRs |
+
+The signing key and FTP credentials only exist inside the run, in files removed when their step ends.
+
+### Step 6: verify the live feed
+
+```bash
+B=https://mahbubs.thdevs.com/api/shaped-kit/v1
+mkdir -p /tmp/kit-check && cd /tmp/kit-check
+curl -sf "$B/catalog.json" -o catalog.json
+curl -sf "$B/catalog.json.sig" -o catalog.json.sig
+curl -sf "$B/releases/shaped-kit-X.Y.Z.zip" -o kit.zip
+php <path to shaped-kit>/tools/verify-release.php catalog.json catalog.json.sig kit.zip X.Y.Z
+gh release view vX.Y.Z
+```
+
+Expected: "Release signature is valid (serial N, …)" with N one higher than before, "Release package hash is valid",
+and a GitHub release that is not marked pre-release.
+
+### How installed sites get the update
+
+- The Kit keeps a verified catalog for up to 12 hours, and WordPress checks for updates about twice a day, so
+  "There is a new version of Shaped Kit available" appears on the Plugins screen within about 12 hours.
+- **Check for update** on the Shaped Kit row of the Plugins screen fetches the catalog at once.
+- **Update now** downloads only the address in the signed catalog and checks its SHA-256 before WordPress unpacks
+  it. A mismatch is refused and the installed plugin stays as it was.
+- Auto-updates, when the site owner turned them on, use the same path.
+
+### Dry run
+
+To test the FTP login and folder without building or uploading anything: **Actions → Release Shaped Kit → Run
+workflow** (or `gh workflow run release.yml --ref main`). Its only job, "Check the feed folder (dry run)", logs in
+and confirms the folder holds `catalog.json` and `releases/`. It also runs on every pull request that changes the
+workflow or `tools/release-deploy.sh`.
+
+### When the workflow fails
+
+Read the first `##[error]` line of the failed step. A failure before "Upload package, signature, and catalog"
+changed nothing on the feed: fix the cause and rerun (**Re-run all jobs**, or `gh run rerun <id>`). The table lists
+the failures seen so far.
+
+| Failed step | Message | Cause and fix |
+|---|---|---|
+| Validate tag and plugin versions | `test` fails, or "not a stable vX.Y.Z release" | Version files disagree with the tag, or a pre-release tag. Delete the tag (`git push origin :refs/tags/vX.Y.Z`, `git tag -d vX.Y.Z`; nothing was published), fix the files through a PR, tag again |
+| Download and verify the current catalog | "No catalog at …" | The feed has no catalog. Never start a new one: copy the current signed `catalog.json` and `.sig` there first (E244, E253) |
+| Download and verify the current catalog | "Catalog signature is not valid under any key pinned in CatalogData" | The live catalog was edited on the server, or the pinned key changed without the transition below. Restore the last signed catalog and signature; never edit `catalog.json` by hand |
+| Build the next catalog | "Package URL must be HTTPS on an allowlisted host" | `RELEASE_BASE_URL` points to a host missing from `PackageVerifier::ALLOWED_HOSTS` |
+| Sign and verify the catalog | "Catalog signature is not valid …" | `CATALOG_SIGNING_PRIVATE_KEY` does not match `CatalogData::PUBLIC_KEY_BASE64` |
+| Confirm … / Upload … | "contains a space or line break", "must be a bare host name" | A secret was pasted with extra characters. Set it again with `gh secret set NAME --body 'value'` |
+| Confirm … / Upload … | "Could not log in or list …", followed by "The FTP login folder holds: …" | Wrong user, password or path. `RELEASE_FTP_PATH` is relative to the FTP login folder the message lists (currently `api/shaped-kit/v1`). `RELEASE_FTP_HOST` must be the name on the server's TLS certificate |
+| Confirm the versioned package does not already exist | "already exists and the live catalog lists X.Y.Z" | This version is already released. Release the next version instead |
+| Confirm the versioned package does not already exist | warning "left by an unfinished run and will be replaced" | Not an error: an earlier run uploaded the zip but not the catalog. The run continues |
+| Smoke-test the public feed | any | The files are live. Run step 6 by hand. If they verify, finish with the step below; if not, release the next version with a fix |
+| Create the GitHub release | any | The feed is already updated; a rerun would stop at "already released". Create the release by hand from the live zip: `curl -sfo shaped-kit-X.Y.Z.zip <feed>/releases/shaped-kit-X.Y.Z.zip`, `sha256sum shaped-kit-X.Y.Z.zip \| cut -c1-64 > package.sha256`, `gh release create vX.Y.Z shaped-kit-X.Y.Z.zip package.sha256 --verify-tag --generate-notes` |
+
+### Rules
+
+- Never upload, edit or delete feed files by hand. A changed `catalog.json` no longer matches its signature and every
+  site falls back to the bundled catalog. A deleted zip breaks updates for sites that already read the catalog.
+- Never lower the catalog serial or start a new catalog. Sites refuse a serial below the highest they have seen.
+- Never move, reuse or delete a pushed release tag. Release the next version instead.
+- Never commit a private key, and never put one in an issue, a PR or a chat. GitHub secrets cannot be read back,
+  so keep the offline copy of the signing key in a password manager.
+- Never type the FTP password into a terminal command. Set `RELEASE_FTP_PASSWORD` in the GitHub web UI.
+
+### Rotating the signing key
+
+Installed sites trust only the keys pinned in the version they run, and every release checks the current catalog
+against the keys pinned in the tagged code. A planned rotation therefore takes three releases, and nothing on the
+feed is edited by hand:
+
+1. **Announce the new key.** Generate a pair (`php tools/sign-catalog.php keygen`). Put the new public key in
+   `CatalogData::NEXT_PUBLIC_KEY_BASE64` and release as usual. This release is still signed with the old key; sites
+   that install it trust both keys.
+2. **Switch the signer.** When most sites run that release, swap the two constants (new key in
+   `PUBLIC_KEY_BASE64`, old key in `NEXT_PUBLIC_KEY_BASE64`), replace the `CATALOG_SIGNING_PRIVATE_KEY` secret with
+   the new private key, and release. The current catalog, signed with the old key, still passes the check because
+   the old key is still pinned; the new catalog is signed with the new key.
+3. **Retire the old key.** In the next release, clear `NEXT_PUBLIC_KEY_BASE64`.
+
+Sites that skip the first release cannot read catalogs signed with the new key and stay on their version until they
+are updated by hand (upload the release zip, "Replace current with uploaded").
+
+**If the private key leaks**, rotate at once: pin a new key, re-sign the current `catalog.json` bytes with it
+(`php tools/sign-catalog.php sign catalog.json new.key catalog.json.sig`) and replace only `catalog.json.sig` on the
+feed, set the new secret, and release. Sites that trust only the leaked key need the manual update above. This is
+what happened on 2026-12-04, before any release trusted the leaked key (PRD §19 E255).
+
+### Moving the feed to another host
+
+Sites learn about a new host only from a release they read on the old one, so the order matters:
+
+1. Change `CatalogData::API_BASE` to the new host and add the host to `PackageVerifier::ALLOWED_HOSTS` (keep the old
+   host there for now).
+2. Release that version **to the old feed**: leave `RELEASE_BASE_URL`, `RELEASE_CATALOG_URL` and the FTP secrets as
+   they are.
+3. Right after the run, copy the old feed's `catalog.json`, `catalog.json.sig` and `releases/` to the new host, so
+   the serial continues (sites refuse a lower serial, E244) and updated sites find a catalog there.
+4. Point `RELEASE_BASE_URL`, `RELEASE_CATALOG_URL` and the FTP secrets at the new host and run the dry run. From now
+   on releases go to the new host.
+5. Keep the old feed unchanged until the sites you care about run the release from step 2; old versions read only the
+   old host. Then delete it, and remove the old host from `ALLOWED_HOSTS` in a later release.
 
 ## Phase 1: Production infrastructure setup
 
@@ -563,35 +795,30 @@ The installed plugin already contains the update consumer side:
 
 The main implementation is in [src/Store/SelfUpdater.php](../src/Store/SelfUpdater.php), with catalog fetching in [src/Store/CatalogClient.php](../src/Store/CatalogClient.php).
 
-### Not yet implemented in production
+### Publishing side (live since 1.0.2)
 
-The publishing side is still required:
-
-- Build a release ZIP for every approved version tag.
-- Upload the ZIP to the production package host.
-- Generate the matching catalog version and SHA-256 value.
-- Sign the catalog with the production Ed25519 key.
-- Publish `catalog.json` and `catalog.json.sig`.
-- Enable `StoreGate::LIVE` after the production endpoints are verified.
-
-Until those publishing steps are live, the installed Kit has the ability to receive and safely install an update, but there is no production release feed that can announce new code to customer sites.
+`.github/workflows/release.yml` does all of it from a `vX.Y.Z` tag: builds the release ZIP, uploads it to the feed,
+writes the matching catalog version and SHA-256, signs the catalog with the production Ed25519 key, publishes
+`catalog.json` and `catalog.json.sig`, and verifies the live result. `StoreGate::LIVE` is true. The runbook is
+"Releasing a new version" above.
 
 ### Simple explanation for stakeholders
 
-> Shaped Kit already knows how to receive updates safely through the normal WordPress dashboard. When a new version is published, WordPress will show an update notice and the administrator can click **Update Now**. The remaining work is to automate the release pipeline that builds the new ZIP, publishes it, updates and signs the catalog, and makes the release visible to installed sites. Merging code into the public GitHub repository alone does not update customer websites.
+> Shaped Kit updates itself through the normal WordPress dashboard. When a developer tags a new version, GitHub builds it, signs it and publishes it to ShapedPlugin's release feed; within about 12 hours every site shows an update notice, and the administrator clicks **Update Now**. Merging code into the GitHub repository alone does not update any website; only a release tag does.
 
 ## Rollback and recovery
 
-If a release is defective:
+If a release is defective, release a corrected **higher** version through the normal runbook (for example `1.0.4`
+after a bad `1.0.3`). The workflow moves the catalog's stable version to it, and sites update forward.
 
-- Do not overwrite the published ZIP.
-- Remove the defective version from the catalog's current stable pointer.
-- Publish a corrected higher version, such as `v1.0.2`.
-- Recalculate and sign the catalog.
-- Keep the defective package available for audit if required.
-- Never publish a lower version as a normal update.
+- Do not edit, overwrite or delete the published ZIP or the catalog by hand. A hand-edited catalog no longer matches
+  its signature and every site falls back to the bundled catalog.
+- Never publish a lower version: sites only update to a higher one, and the catalog serial only goes up.
+- Sites that already installed the defective version stay on it until the fix is released; there is no remote
+  rollback.
 
-If catalog publication fails, the previous signed catalog must remain available so existing sites continue using the last known-good release data.
+If a release run fails, the previous signed catalog stays in place, so sites keep the last good release data. See
+"When the workflow fails" for each step.
 
 ## Proposed implementation files
 
