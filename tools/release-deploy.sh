@@ -72,7 +72,12 @@ case "$method" in
 		if [[ "$action" == "check" ]]; then
 			# The folder must be the live feed: it holds catalog.json and releases/. A wrong RELEASE_FTP_PATH
 			# stops here, before anything is uploaded.
-			top="$("${ftp[@]}" --list-only "${base}/")" || fail "Could not log in or list '${path}/' over FTPS (check RELEASE_FTP_HOST, USER, PASSWORD, PATH)."
+			if ! top="$("${ftp[@]}" --list-only "${base}/")"; then
+				# Show what the account sees where it logs in, so the right RELEASE_FTP_PATH can be read off.
+				root="$("${ftp[@]}" --list-only "ftp://${RELEASE_FTP_HOST}:${RELEASE_FTP_PORT:-21}/" 2>/dev/null | tr -d '\r' | tr '\n' ' ')" || root=""
+				[[ -n "$root" ]] && echo "The FTP login folder holds: ${root}" >&2
+				fail "Could not log in or list '${path}/' over FTPS (check RELEASE_FTP_HOST, USER, PASSWORD, PATH)."
+			fi
 			top="$(tr -d '\r' <<< "$top")"
 			grep -qxF "catalog.json" <<< "$top" && grep -qxF "releases" <<< "$top" \
 				|| fail "'${path}/' is not the feed folder: it has no catalog.json and releases/. It holds: $(tr '\n' ' ' <<< "$top")"
