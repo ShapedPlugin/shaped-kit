@@ -59,6 +59,13 @@ case "$method" in
 
 		path="${RELEASE_FTP_PATH#/}"
 		path="${path%/}"
+		# A pasted secret often carries a newline or a space, which makes an invalid URL (curl exit 3).
+		for name in RELEASE_FTP_HOST RELEASE_FTP_PATH RELEASE_FTP_PORT; do
+			value="${!name:-}"
+			[[ "$value" != *[[:space:]]* ]] || fail "${name} contains a space or line break (${#value} characters); set it again without it."
+		done
+		[[ -z "${RELEASE_FTP_PORT:-}" || "$RELEASE_FTP_PORT" =~ ^[0-9]+$ ]] || fail "RELEASE_FTP_PORT must be a number."
+		[[ "$RELEASE_FTP_HOST" =~ ^[A-Za-z0-9.-]+$ ]] || fail "RELEASE_FTP_HOST must be a bare host name (no ftp://, no path, no port); it is ${#RELEASE_FTP_HOST} characters long."
 		base="ftp://${RELEASE_FTP_HOST}:${RELEASE_FTP_PORT:-21}/${path}"
 		ftp=(curl --silent --show-error --fail --ssl-reqd --netrc-file "${work}/ftp.netrc" --connect-timeout 30 --max-time 600)
 
