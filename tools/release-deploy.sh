@@ -3,8 +3,12 @@
 # Uploads a release to the feed host. Used by .github/workflows/release.yml.
 #
 # Usage:
-#   tools/release-deploy.sh check  <version>   Fails unless the folder is the feed (catalog.json and releases/)
-#                                              and releases/shaped-kit-<version>.zip does not exist yet.
+#   tools/release-deploy.sh probe  <version>   Dry run: fails unless the folder is the feed (catalog.json and
+#                                              releases/); reports whether the version's zip is there.
+#   tools/release-deploy.sh check  <version>   The probe, and fails when the version is already released: its zip
+#                                              is on the feed and the current catalog (release-work/catalog.previous.json,
+#                                              verified by the workflow) lists it. A zip no catalog lists was left by an
+#                                              unfinished run and is replaced, so a failed release can be run again.
 #   tools/release-deploy.sh upload <version>   Uploads the zip, then catalog.json.sig and catalog.json, from release-work/.
 #
 # Method: RELEASE_DEPLOY_METHOD = ftp (default) or sftp.
@@ -12,7 +16,7 @@
 # ftp  - FTP over explicit TLS (FTPS). The certificate is always verified, so RELEASE_FTP_HOST must be the
 #        name on the server's certificate (on shared hosting often the server's own name, not the site's).
 #        RELEASE_FTP_HOST, RELEASE_FTP_USER, RELEASE_FTP_PASSWORD, RELEASE_FTP_PATH (relative to the FTP login
-#        folder, for example public_html/api/shaped-kit/v1), optional RELEASE_FTP_PORT (21).
+#        folder, for example api/shaped-kit/v1), optional RELEASE_FTP_PORT (21).
 #        The password goes to curl through a 0600 netrc file, never on the command line.
 # sftp - SSH key login with a pinned host key.
 #        RELEASE_SFTP_HOST, RELEASE_SFTP_USER, RELEASE_SFTP_PATH, RELEASE_SFTP_KNOWN_HOSTS,
@@ -34,7 +38,7 @@ fail() {
 	exit 1
 }
 
-[[ "$action" == "check" || "$action" == "upload" ]] || fail "Usage: tools/release-deploy.sh <check|upload> <version>"
+[[ "$action" == "probe" || "$action" == "check" || "$action" == "upload" ]] || fail "Usage: tools/release-deploy.sh <probe|check|upload> <version>"
 [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || fail "Not a stable version: ${version}"
 
 need() {
@@ -42,6 +46,24 @@ need() {
 	for name in "$@"; do
 		[[ -n "${!name:-}" ]] || fail "Missing secret or variable: ${name} (method ${method})"
 	done
+}
+
+# Called when releases/<zip> is already on the feed. Ends the script: success when the run may go on.
+zip_exists() {
+	local where="$1" listed
+	if [[ "$action" == "probe" ]]; then
+		echo "${where} is on the feed."
+		exit 0
+	fi
+
+	[[ -r "${work}/catalog.previous.json" ]] || fail "${where} already exists and there is no verified current catalog to compare with."
+	listed="$(php -r '$c = json_decode( (string) file_get_contents( $argv[1] ), true ); foreach ( (array) ( $c["products"] ?? array() ) as $p ) { if ( is_array( $p ) && "shaped-kit" === ( $p["slug"] ?? "" ) ) { echo (string) ( $p["stable_version"] ?? "" ); } }' "${work}/catalog.previous.json")"
+	if [[ "$listed" == "$version" ]]; then
+		fail "${where} already exists and the live catalog lists ${version}: this version is released. Releases are never overwritten."
+	fi
+
+	echo "::warning::${where} is on the feed but the live catalog lists '${listed}', not ${version}: it was left by an unfinished run and will be replaced."
+	exit 0
 }
 
 cleanup() {
@@ -69,7 +91,7 @@ case "$method" in
 		base="ftp://${RELEASE_FTP_HOST}:${RELEASE_FTP_PORT:-21}/${path}"
 		ftp=(curl --silent --show-error --fail --ssl-reqd --netrc-file "${work}/ftp.netrc" --connect-timeout 30 --max-time 600)
 
-		if [[ "$action" == "check" ]]; then
+		if [[ "$action" != "upload" ]]; then
 			# The folder must be the live feed: it holds catalog.json and releases/. A wrong RELEASE_FTP_PATH
 			# stops here, before anything is uploaded.
 			if ! top="$("${ftp[@]}" --list-only "${base}/")"; then
@@ -87,7 +109,7 @@ case "$method" in
 			# different answers here, unlike a size probe.
 			listing="$("${ftp[@]}" --list-only "${base}/releases/")" || fail "Could not list ${path}/releases/ over FTPS."
 			if grep -qxF "$zip" <<< "$(tr -d '\r' <<< "$listing")"; then
-				fail "${path}/releases/${zip} already exists. Releases are never overwritten."
+				zip_exists "${path}/releases/${zip}"
 			fi
 			echo "No ${zip} on the feed yet."
 			exit 0
@@ -112,11 +134,12 @@ case "$method" in
 		remote="${RELEASE_SFTP_PATH%/}"
 		q() { printf '%q' "$1"; }
 
-		if [[ "$action" == "check" ]]; then
+		if [[ "$action" != "upload" ]]; then
 			ssh "${opts[@]}" -p "$port" "$target" "test -f $(q "${remote}/catalog.json") && test -d $(q "${remote}/releases")" \
 				|| fail "'${remote}/' is not the feed folder (no catalog.json and releases/), or the host could not be reached."
-			ssh "${opts[@]}" -p "$port" "$target" "test ! -e $(q "${remote}/releases/${zip}")" \
-				|| fail "${remote}/releases/${zip} already exists, or the host could not be reached."
+			if ssh "${opts[@]}" -p "$port" "$target" "test -e $(q "${remote}/releases/${zip}")"; then
+				zip_exists "${remote}/releases/${zip}"
+			fi
 			echo "No ${zip} on the feed yet."
 			exit 0
 		fi

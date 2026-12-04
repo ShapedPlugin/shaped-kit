@@ -47,7 +47,7 @@ jobs:
           set -euo pipefail
           mkdir -p release-work
           version="$(sed -n 's/^ \* Version: *//p' shaped-kit.php | head -n 1)"
-          tools/release-deploy.sh check "$version"
+          tools/release-deploy.sh probe "$version"
 
   release:
     if: github.event_name == 'push'
@@ -152,7 +152,12 @@ jobs:
           set -euo pipefail
           test -n "$RELEASE_CATALOG_URL"
           test -n "$RELEASE_BASE_URL"
-          curl --fail --silent --show-error --location --max-time 30 "$RELEASE_CATALOG_URL" -o release-work/catalog.previous.json
+          code="$(curl --silent --show-error --location --max-time 30 -o release-work/catalog.previous.json -w '%{http_code}' "$RELEASE_CATALOG_URL")"
+          if [[ "$code" == "404" ]]; then
+            echo "::error::No catalog at $RELEASE_CATALOG_URL. A release continues the live catalog and never starts a new one: sites refuse a lower serial (PRD E244). For a new feed host, copy the current signed catalog.json and catalog.json.sig there first."
+            exit 1
+          fi
+          test "$code" = "200" || { echo "::error::Catalog download answered HTTP $code."; exit 1; }
           curl --fail --silent --show-error --location --max-time 30 "${RELEASE_CATALOG_URL}.sig" -o release-work/catalog.previous.json.sig
           # The release re-signs this catalog with the real key, so it must already carry a valid signature
           # from a key pinned in CatalogData: an edit made on the feed host is never signed over.
@@ -218,10 +223,14 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          curl --fail --silent --show-error --location --max-time 30 "$RELEASE_CATALOG_URL" -o release-work/catalog.live.json
-          curl --fail --silent --show-error --location --max-time 30 "${RELEASE_CATALOG_URL}.sig" -o release-work/catalog.live.json.sig
-          curl --fail --silent --show-error --location --max-time 30 \
-            "${RELEASE_BASE_URL}/shaped-kit-${version}.zip" \
+          # A query string and no-cache header get past a cache in front of the feed, which would otherwise
+          # serve the previous catalog and fail a release that is already live.
+          bust="nocache=${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
+          fetch=(curl --fail --silent --show-error --location --max-time 30 -H 'Cache-Control: no-cache')
+          "${fetch[@]}" "${RELEASE_CATALOG_URL}?${bust}" -o release-work/catalog.live.json
+          "${fetch[@]}" "${RELEASE_CATALOG_URL}.sig?${bust}" -o release-work/catalog.live.json.sig
+          "${fetch[@]}" \
+            "${RELEASE_BASE_URL}/shaped-kit-${version}.zip?${bust}" \
             -o "release-work/shaped-kit-${version}.live.zip"
           php tools/verify-release.php \
             release-work/catalog.live.json \

@@ -100,6 +100,13 @@ class StoreTrackIntegrationTest extends WP_UnitTestCase {
 		$this->assertFalse( PackageVerifier::is_allowed_host( 'https://evil-attacker.com/malicious.zip' ) );
 		$this->assertFalse( PackageVerifier::is_allowed_host( 'https://github.com/downloads/package.zip' ) );
 		$this->assertFalse( PackageVerifier::is_allowed_host( 'https://sub.downloads.wordpress.org.evil.com/fake.zip' ) );
+
+		// An allowlisted host on another port, or with credentials in the address, is refused (E251).
+		$host = wp_parse_url( CatalogData::API_BASE, PHP_URL_HOST );
+		$this->assertFalse( PackageVerifier::is_allowed_host( "https://{$host}:8443/shaped-kit.zip" ), 'Another port is another service.' );
+		$this->assertFalse( PackageVerifier::is_allowed_host( "https://{$host}:443/shaped-kit.zip" ), 'Even the default port written out: the catalog never needs it.' );
+		$this->assertFalse( PackageVerifier::is_allowed_host( "https://user:secret@{$host}/shaped-kit.zip" ), 'No credentials in a download address.' );
+		$this->assertFalse( PackageVerifier::is_allowed_host( "https://user@{$host}/shaped-kit.zip" ) );
 	}
 
 	/**
