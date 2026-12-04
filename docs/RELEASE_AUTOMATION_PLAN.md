@@ -32,26 +32,288 @@ Installed WordPress sites detect the update
 
 ## Current state
 
-The existing CI workflow already builds and verifies the package through `npm run package`, and runs the PHP, integration, JavaScript, and lint suites.
-
-The following release-publishing pieces are not yet automated:
-
-- Creating a GitHub release from a version tag.
-- Publishing the release ZIP to the ShapedPlugin download host.
-- Generating or updating the remote `catalog.json`.
-- Signing `catalog.json`.
-- Publishing `catalog.json` and `catalog.json.sig` atomically.
-- Verifying the public production endpoints after deployment.
+The existing CI workflow builds and verifies the package through `npm run package`, and runs the PHP, integration,
+JavaScript, and lint suites. The release workflow in `.github/workflows/release.yml` now performs the publishing
+steps from an approved version tag. Production deployment is still blocked until the hosting credentials, remote
+path, and signing key are configured in GitHub Actions.
 
 The consumer-side updater is already implemented in `src/Store/SelfUpdater.php`. The production infrastructure requirements are documented in `docs/PRODUCTION_READINESS.md`.
 
 ## Phase 1: Production infrastructure setup
 
+### Deployment Configuration Reference
+
+This section records the values and credential types needed for the current demo feed at
+`mahbubs.thdevs.com`. URLs and public keys are safe configuration values. Private keys and passwords must stay in
+GitHub Actions secrets and must never be committed to this repository or written into this document.
+
+### Public feed variables
+
+Configure these as GitHub Actions **Variables** or environment-level variables:
+
+```text
+RELEASE_BASE_URL=https://mahbubs.thdevs.com/api/shaped-kit/v1/releases
+RELEASE_CATALOG_URL=https://mahbubs.thdevs.com/api/shaped-kit/v1/catalog.json
+```
+
+`RELEASE_CATALOG_URL` must equal `CatalogData::API_BASE . '/catalog.json'` and the host of `RELEASE_BASE_URL` must be
+in `PackageVerifier::ALLOWED_HOSTS`; `tools/build-release-catalog.php` refuses any other package host (PRD §19 E249).
+
+There is no public-key variable. The release tools trust only the keys pinned in `CatalogData`
+(`PUBLIC_KEY_BASE64`, `NEXT_PUBLIC_KEY_BASE64`) of the commit being released, so CI can never pass a catalog the
+installed sites would refuse (E247). The current pinned key is `R+EIn0Pgp9V/X39EXxt2+OkvHi6ejOARtlufbVSXw58=`.
+
+The workflow also verifies the downloaded current catalog against that pinned key before building on it (E245),
+renews `expires_at` to 180 days ahead (E246), and publishes only stable `vX.Y.Z` tags (E248).
+
+**Moving the feed to another host** (for example `api.shapedplugin.com` in production): copy the live signed
+`catalog.json` and `.sig` to the new host first, change `CatalogData::API_BASE` and `PackageVerifier::ALLOWED_HOSTS`
+together, then release. Sites refuse a catalog whose serial is below the highest they have seen, so a new feed must
+continue the old serial, never restart it (E244).
+
+When the signing key is rotated, update this public key in the Kit release before publishing a catalog signed by the
+new private key. Existing installations continue trusting the old key until they receive that release.
+
+### Catalog signing secret
+
+Configure this as the protected GitHub Actions secret:
+
+```text
+CATALOG_SIGNING_PRIVATE_KEY=<base64 Ed25519 private key matching CatalogData::PUBLIC_KEY_BASE64>
+```
+
+This is the private key used by `tools/sign-catalog.php`. It is not:
+
+- `catalog.json`;
+- `catalog.json.sig`;
+- the public key; or
+- an FTP/SFTP login key.
+
+The `.sig` file is generated output. The workflow signs the exact catalog bytes, verifies the signature, and then
+publishes the signature beside the catalog. A catalog edit after signing invalidates the signature.
+
+The demo private key was exposed during setup and must be replaced before production. Generate a replacement with:
+
+```bash
+php tools/sign-catalog.php keygen
+```
+
+Put the new public key in the next Kit release and save only the new private key in the protected GitHub secret.
+
+### Upload method
+
+`tools/release-deploy.sh` uploads the release. The repository variable `RELEASE_DEPLOY_METHOD` picks the method:
+`ftp` (the default when the variable is not set) or `sftp`. Both upload every file under a `.part` name and rename
+it when complete, so the feed never serves a half-written file, and both refuse to overwrite an existing
+`releases/shaped-kit-<version>.zip`.
+
+### FTP deployment values (current method)
+
+FTP runs over explicit TLS (FTPS). The server certificate is always verified, and the release never falls back to
+plain FTP, because plain FTP would send the password in clear text. Repository or `production` environment
+**Secrets**:
+
+```text
+RELEASE_FTP_HOST=<the host name on the FTP server's TLS certificate>
+RELEASE_FTP_PORT=21
+RELEASE_FTP_USER=<FTP account user name>
+RELEASE_FTP_PASSWORD=<FTP account password>
+RELEASE_FTP_PATH=<feed folder relative to the FTP login folder, for example public_html/api/shaped-kit/v1>
+```
+
+`RELEASE_FTP_HOST` must be the name the certificate is issued to. On shared hosting that is often the server's own
+name, not the site's FTP alias: checked 2026-12-04, the site's FTP alias fails verification (curl exit 60) while
+the server's certificate name passes TLS and reaches the login. Find the name with:
+
+```bash
+curl -v --ssl-reqd ftp://<ftp alias>/ 2>&1 | grep subject
+```
+
+Use a dedicated FTP account limited to the feed folder if the host allows it. The password reaches curl through a
+temporary `0600` netrc file, never the command line, and the file is removed when the step ends. A password or user
+name containing whitespace is refused (netrc cannot carry it).
+
+### SFTP deployment values (option)
+
+Set the variable `RELEASE_DEPLOY_METHOD=sftp` to upload over SSH instead:
+
+```text
+RELEASE_SFTP_HOST=<SSH host>
+RELEASE_SFTP_PORT=22
+RELEASE_SFTP_USER=<hosting SSH/SFTP username>
+RELEASE_SFTP_PATH=<remote feed directory>
+RELEASE_SFTP_PRIVATE_KEY=<SSH private key for the deployment account>
+RELEASE_SFTP_KNOWN_HOSTS=<verified SSH host key line>
+```
+
+The username shown in the hosting panel may be an FTP-only username and may not work with SSH/SFTP. Confirm that the
+hosting account has SSH access and that its public key is installed in the account's authorized keys.
+
+Do not use the catalog signing private key as the SFTP private key.
+
+### Creating the SFTP deployment key
+
+Use a dedicated deployment key for GitHub Actions. Do not reuse the catalog signing key.
+
+Recommended options:
+
+1. Generate an Ed25519 key with `ssh-keygen`; or
+2. Generate an Ed25519 key with PuTTYgen and export the private key in OpenSSH format before adding it to GitHub
+   Actions.
+
+Install the matching public key in the hosting account's SSH authorized keys. Store the OpenSSH private key as the
+`RELEASE_SFTP_PRIVATE_KEY` GitHub secret. The private key must never be committed to the repository or added to the
+GitHub repository's source files.
+
+The GitHub account's **SSH and GPG keys** page is normally for authenticating Git operations against GitHub. A key
+listed there does not automatically grant access to the hosting server. It can be used for deployment only when all of
+the following are true:
+
+- the matching private key is available to the GitHub Actions job;
+- the matching public key is installed on the hosting server; and
+- the key is dedicated and authorized for the release account.
+
+Using a dedicated deployment key is preferred over reusing a personal GitHub key. PuTTY `.ppk` files are not the
+format expected by the workflow's `ssh` and `scp` commands; export or convert the key to OpenSSH format first.
+
+This key setup applies only to the SFTP option. The default FTP method (FTPS on port 21) uses the `RELEASE_FTP_*`
+password secrets instead; SSH keys do not authenticate FTP.
+
+#### macOS key generation
+
+PuTTYgen is not built into macOS. Use the macOS Terminal and the built-in OpenSSH tools instead:
+
+```bash
+ssh-keygen -t ed25519 -C "shaped-kit-release"
+```
+
+When prompted, save the key as:
+
+```text
+~/.ssh/shaped-kit-release
+```
+
+This creates:
+
+```text
+~/.ssh/shaped-kit-release       # private key; keep secret
+~/.ssh/shaped-kit-release.pub   # public key; install on the hosting server
+```
+
+Install the `.pub` contents in the hosting account's SSH authorized keys. Copy the contents of the private key file
+into the GitHub Actions `RELEASE_SFTP_PRIVATE_KEY` secret. Do not upload the private key to GitHub as a repository
+file, commit it, or paste it into this plan.
+
+### Complete GitHub Actions configuration
+
+Create the configuration in the repository's **Settings → Secrets and variables → Actions** page. Prefer an
+environment named `production` with required reviewers for the release workflow.
+
+Repository or `production` environment **Variables**:
+
+```text
+RELEASE_BASE_URL=https://mahbubs.thdevs.com/api/shaped-kit/v1/releases
+RELEASE_CATALOG_URL=https://mahbubs.thdevs.com/api/shaped-kit/v1/catalog.json
+```
+
+The trusted public key is not a variable: it is read from `CatalogData` in the released commit.
+
+Repository or `production` environment **Secrets**:
+
+```text
+CATALOG_SIGNING_PRIVATE_KEY=<base64 private key matching CatalogData::PUBLIC_KEY_BASE64>
+RELEASE_FTP_HOST, RELEASE_FTP_PORT, RELEASE_FTP_USER, RELEASE_FTP_PASSWORD, RELEASE_FTP_PATH   (ftp, default)
+RELEASE_SFTP_HOST, RELEASE_SFTP_PORT, RELEASE_SFTP_USER, RELEASE_SFTP_PATH,
+RELEASE_SFTP_PRIVATE_KEY, RELEASE_SFTP_KNOWN_HOSTS                                          (sftp option)
+```
+
+The two key pairs have different purposes:
+
+| Credential | Used for | Where it belongs |
+|---|---|---|
+| Catalog signing private/public key | Signing and verifying `catalog.json` | Private key in Actions secret; public key in the Kit and Actions variable |
+| SFTP deployment private/public key | Uploading ZIP/catalog files to the hosting server | Private key in Actions secret; public key in hosting SSH authorized keys |
+
+The GitHub account's SSH key page is not a replacement for the hosting server's authorized-key configuration. A
+GitHub key can be used only if its matching private key is available to Actions and the same public key is installed
+on the hosting server. A dedicated deployment key is safer.
+
+For `RELEASE_SFTP_KNOWN_HOSTS`, retrieve candidate host keys with:
+
+```bash
+ssh-keyscan -p 22 <SSH host>
+```
+
+Verify the fingerprint with the hosting provider before saving the result as a secret. The workflow uses strict host
+checking and should stop if the server identity changes.
+
+### Finding the remote path
+
+`RELEASE_SFTP_PATH` must be the directory whose contents are arranged like this:
+
+```text
+<RELEASE_SFTP_PATH>/catalog.json
+<RELEASE_SFTP_PATH>/catalog.json.sig
+<RELEASE_SFTP_PATH>/releases/shaped-kit-1.0.2.zip
+```
+
+Find the path in the hosting file manager or with the SFTP client. A common layout is
+`/home/<account>/public_html/api/shaped-kit/v1`, but this value is host-specific and must not be guessed.
+
+### Finding and verifying known hosts
+
+Obtain the SSH host key from a trusted hosting source, then save the verified line as the
+`RELEASE_SFTP_KNOWN_HOSTS` secret. The command below retrieves candidates but does not independently prove their
+identity:
+
+```bash
+ssh-keyscan -p 22 <SSH host>
+```
+
+Compare the fingerprint with the hosting provider before using it. The workflow uses strict host-key checking so a
+changed or untrusted server key stops the release rather than uploading packages to an unknown host.
+
+### GitHub configuration checklist
+
+Variables:
+
+```text
+RELEASE_BASE_URL
+RELEASE_CATALOG_URL
+RELEASE_DEPLOY_METHOD   (optional: ftp, the default, or sftp)
+```
+
+Secrets:
+
+```text
+CATALOG_SIGNING_PRIVATE_KEY
+
+# ftp (default)
+RELEASE_FTP_HOST
+RELEASE_FTP_PORT        (optional, 21)
+RELEASE_FTP_USER
+RELEASE_FTP_PASSWORD
+RELEASE_FTP_PATH
+
+# sftp (only with RELEASE_DEPLOY_METHOD=sftp)
+RELEASE_SFTP_HOST
+RELEASE_SFTP_PORT       (optional, 22)
+RELEASE_SFTP_USER
+RELEASE_SFTP_PATH
+RELEASE_SFTP_PRIVATE_KEY
+RELEASE_SFTP_KNOWN_HOSTS
+```
+
+Before enabling the workflow, verify that the account can upload a test file to the release directory, that the
+versioned ZIP directory already exists, and that the public URLs return the same bytes after upload. The workflow
+uploads the immutable ZIP first, then the signature and the catalog, each under a `.part` name renamed when complete.
+
 ### 1. Select the deployment transport
 
 Choose one secure deployment method for the release workflow:
 
-- Restricted SFTP/SSH deployment account.
+- FTPS account restricted to the feed folder (current, `RELEASE_DEPLOY_METHOD=ftp`).
+- Restricted SFTP/SSH deployment account (`RELEASE_DEPLOY_METHOD=sftp`).
 - Authenticated upload API.
 - Object storage or CDN deployment with a short-lived token.
 

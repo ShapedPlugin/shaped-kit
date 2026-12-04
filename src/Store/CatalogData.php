@@ -24,18 +24,30 @@ defined( 'ABSPATH' ) || exit;
 class CatalogData {
 
 	/**
+	 * Base address of the release feed: the signed catalog, its signature, release zips and betas.
+	 *
+	 * The host must also be in `PackageVerifier::ALLOWED_HOSTS`. Moving the feed to another host: copy the live
+	 * `catalog.json` there first, so its `serial` keeps counting up. Every site remembers the highest serial it has
+	 * accepted (`CatalogClient::OPTION_LAST_SERIAL`) and refuses any catalog below it, so a new feed that starts
+	 * from a lower serial is refused by every site that read the old one (PRD §19 E244).
+	 *
+	 * @var string
+	 */
+	const API_BASE = 'https://mahbubs.thdevs.com/api/shaped-kit/v1';
+
+	/**
 	 * Pinned production public key for catalog Ed25519 signature verification (base64).
 	 *
 	 * @var string
 	 */
-	const PUBLIC_KEY_BASE64 = 'k58Wn58xZ0f16k1w4t8m7B+e9R0a5s9F8c7d6e5a4b3=';
+	const PUBLIC_KEY_BASE64 = 'R+EIn0Pgp9V/X39EXxt2+OkvHi6ejOARtlufbVSXw58=';
 
 	/**
 	 * Secondary transition public key for seamless key rotation (PRD §14).
 	 *
 	 * @var string
 	 */
-	const NEXT_PUBLIC_KEY_BASE64 = 'u89Wn58xZ0f16k1w4t8m7B+e9R0a5s9F8c7d6e5a4b4=';
+	const NEXT_PUBLIC_KEY_BASE64 = '';
 
 	/**
 	 * Monotonic catalog schema version.
@@ -70,7 +82,7 @@ class CatalogData {
 					'stable_version' => '3.0.7',
 					'stable_sha256'  => '3abe08d6da50505910fd694a915bcbe7bfdcc48ab8e6f7bab38ba7ab580af7df',
 					'beta_version'   => '3.1.0-beta1',
-					'beta_url'       => 'https://api.shapedplugin.com/kit/v1/betas/location-weather/3.1.0-beta1.zip',
+					'beta_url'       => self::API_BASE . '/betas/location-weather/3.1.0-beta1.zip',
 					'beta_sha256'    => 'ca978112ca1bbdcafac231b39a23dc4da786eff8147c4e72b9807785afee48bb',
 					'requires_wp'    => '5.9',
 					'requires_php'   => '7.4',
@@ -440,7 +452,7 @@ class CatalogData {
 					'priority'       => 900,
 					'stable_version' => defined( 'SHAPED_KIT_VERSION' ) ? SHAPED_KIT_VERSION : '0.1.0',
 					'stable_sha256'  => 'a1b2c3d4e5f67890123456789abcdef0123456789abcdef0123456789abcdef0',
-					'package_url'    => 'https://api.shapedplugin.com/kit/v1/releases/shaped-kit.zip',
+					'package_url'    => self::API_BASE . '/releases/shaped-kit.zip',
 					'beta_version'   => null,
 					'beta_url'       => null,
 					'beta_sha256'    => null,

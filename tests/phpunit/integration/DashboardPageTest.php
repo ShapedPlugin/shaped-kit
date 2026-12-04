@@ -9,6 +9,7 @@
  */
 
 use ShapedKit\Admin\DashboardPage;
+use ShapedKit\Store\StoreGate;
 
 /**
  * Real WordPress: the menu is registered and the script queue is read back.
@@ -159,7 +160,7 @@ final class DashboardPageTest extends WP_UnitTestCase {
 		$this->assertStringNotContainsString( wp_create_nonce( 'wp_rest' ), $data );
 	}
 
-	public function test_the_page_is_told_the_store_is_off_unless_it_is_switched_on(): void {
+	public function test_the_page_is_told_whether_the_store_is_on(): void {
 		$flag = function () {
 			DashboardPage::enqueue( $this->page_hook(), $this->asset_file );
 			$data = wp_scripts()->get_data( DashboardPage::SCRIPT_HANDLE, 'data' );
@@ -170,7 +171,11 @@ final class DashboardPageTest extends WP_UnitTestCase {
 			return json_decode( $match[1], true )['storeLive'];
 		};
 
-		$this->assertSame( '0', $flag(), 'Off by default: the page hides the Store tab.' );
+		$this->assertSame( StoreGate::LIVE ? '1' : '0', $flag(), 'With no filter the page follows the default.' );
+
+		add_filter( 'shaped_kit/store_live', '__return_false' );
+		$this->assertSame( '0', $flag(), 'A site that turns the Store off: the page hides the Store tab.' );
+		remove_all_filters( 'shaped_kit/store_live' );
 
 		add_filter( 'shaped_kit/store_live', '__return_true' );
 		$this->assertSame( '1', $flag() );

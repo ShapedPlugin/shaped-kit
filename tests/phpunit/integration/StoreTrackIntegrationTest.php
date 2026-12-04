@@ -89,7 +89,9 @@ class StoreTrackIntegrationTest extends WP_UnitTestCase {
 		// Valid allowlisted hosts.
 		$this->assertTrue( PackageVerifier::is_allowed_host( 'https://downloads.wordpress.org/plugin/location-weather.3.0.7.zip' ) );
 		$this->assertTrue( PackageVerifier::is_allowed_host( 'https://account.shapedplugin.com/edd-sl/package.zip' ) );
-		$this->assertTrue( PackageVerifier::is_allowed_host( 'https://api.shapedplugin.com/kit/v1/betas/package.zip' ) );
+		$this->assertTrue( PackageVerifier::is_allowed_host( CatalogData::API_BASE . '/betas/package.zip' ) );
+		$this->assertTrue( PackageVerifier::is_allowed_host( CatalogClient::REMOTE_CATALOG_URL ), 'The feed host serves the catalog and the zips.' );
+		$this->assertFalse( PackageVerifier::is_allowed_host( 'https://api.shapedplugin.com/kit/v1/betas/package.zip' ), 'The future production host is not trusted until it is switched to.' );
 
 		// Non-HTTPS schemes rejected.
 		$this->assertFalse( PackageVerifier::is_allowed_host( 'http://downloads.wordpress.org/plugin/test.zip' ) );
@@ -328,7 +330,7 @@ class StoreTrackIntegrationTest extends WP_UnitTestCase {
 				foreach ( $cat['products'] as &$item ) {
 					if ( 'shaped-kit' === $item['slug'] ) {
 						$item['stable_version'] = '9.9.9';
-						$item['package_url']    = 'https://api.shapedplugin.com/kit/v1/releases/shaped-kit-9.9.9.zip';
+						$item['package_url']    = CatalogData::API_BASE . '/releases/shaped-kit-9.9.9.zip';
 					}
 				}
 				return $cat;
@@ -344,7 +346,7 @@ class StoreTrackIntegrationTest extends WP_UnitTestCase {
 		$file = defined( 'SHAPED_KIT_FILE' ) ? plugin_basename( SHAPED_KIT_FILE ) : 'shaped-kit/shaped-kit.php';
 		$this->assertArrayHasKey( $file, $filtered->response );
 		$this->assertSame( '9.9.9', $filtered->response[ $file ]->new_version );
-		$this->assertSame( 'https://api.shapedplugin.com/kit/v1/releases/shaped-kit-9.9.9.zip', $filtered->response[ $file ]->package );
+		$this->assertSame( CatalogData::API_BASE . '/releases/shaped-kit-9.9.9.zip', $filtered->response[ $file ]->package );
 
 		remove_all_filters( 'pre_transient_shaped_kit_catalog_cache' );
 	}
@@ -408,7 +410,7 @@ class StoreTrackIntegrationTest extends WP_UnitTestCase {
 						array(
 							'slug'          => 'shaped-kit',
 							'stable_sha256' => str_repeat( 'a', 64 ),
-							'package_url'   => 'https://api.shapedplugin.com/kit/v1/releases/shaped-kit.zip',
+							'package_url'   => CatalogData::API_BASE . '/releases/shaped-kit.zip',
 						),
 					),
 				);
@@ -417,7 +419,7 @@ class StoreTrackIntegrationTest extends WP_UnitTestCase {
 
 		$result = \ShapedKit\Store\SelfUpdater::filter_upgrader_pre_download(
 			false,
-			'https://api.shapedplugin.com/kit/v1/releases/other-kit.zip',
+			CatalogData::API_BASE . '/releases/other-kit.zip',
 			new \stdClass(),
 			array( 'plugin' => $kit_file )
 		);
@@ -451,7 +453,7 @@ class StoreTrackIntegrationTest extends WP_UnitTestCase {
 
 		$result = \ShapedKit\Store\SelfUpdater::filter_upgrader_pre_download(
 			false,
-			'https://api.shapedplugin.com/kit/v1/releases/shaped-kit.zip',
+			CatalogData::API_BASE . '/releases/shaped-kit.zip',
 			new \stdClass(),
 			array( 'plugin' => $kit_file )
 		);
@@ -534,7 +536,7 @@ class StoreTrackIntegrationTest extends WP_UnitTestCase {
 
 		$result = \ShapedKit\Store\SelfUpdater::filter_upgrader_pre_download(
 			false,
-			'https://api.shapedplugin.com/kit/v1/releases/shaped-kit.zip',
+			CatalogData::API_BASE . '/releases/shaped-kit.zip',
 			new \stdClass(),
 			array( 'plugin' => $kit_file )
 		);
@@ -590,7 +592,7 @@ class StoreTrackIntegrationTest extends WP_UnitTestCase {
 
 		$result = \ShapedKit\Store\SelfUpdater::filter_upgrader_pre_download(
 			false,
-			'https://api.shapedplugin.com/kit/v1/releases/shaped-kit.zip',
+			CatalogData::API_BASE . '/releases/shaped-kit.zip',
 			new \stdClass(),
 			array( 'plugin' => $kit_file )
 		);
@@ -795,7 +797,7 @@ class StoreTrackIntegrationTest extends WP_UnitTestCase {
 	}
 
 	/**
-	 * Store off (the default): an administrator gets 503 from every Store route; anyone else gets the refusal
+	 * Store off (a site that turned it off with the filter): an administrator gets 503 from every Store route; anyone else gets the refusal
 	 * they would have had anyway, so a stranger learns nothing about the Store.
 	 *
 	 * @dataProvider store_routes
@@ -806,6 +808,7 @@ class StoreTrackIntegrationTest extends WP_UnitTestCase {
 	 */
 	public function test_store_routes_answer_503_while_the_store_is_off( $method, $path, $body ) {
 		remove_all_filters( 'shaped_kit/store_live' );
+		add_filter( 'shaped_kit/store_live', '__return_false' );
 		$GLOBALS['wp_rest_server'] = null;
 
 		$send = function () use ( $method, $path, $body ) {
@@ -831,6 +834,7 @@ class StoreTrackIntegrationTest extends WP_UnitTestCase {
 	 */
 	public function test_self_updater_does_nothing_while_the_store_is_off() {
 		remove_all_filters( 'shaped_kit/store_live' );
+		add_filter( 'shaped_kit/store_live', '__return_false' );
 
 		$requested = array();
 		add_filter(
@@ -948,7 +952,7 @@ class StoreTrackIntegrationTest extends WP_UnitTestCase {
 
 		return SelfUpdater::filter_upgrader_pre_download(
 			$reply,
-			'https://api.shapedplugin.com/kit/v1/releases/shaped-kit.zip',
+			CatalogData::API_BASE . '/releases/shaped-kit.zip',
 			new \stdClass(),
 			array( 'plugin' => $kit_file )
 		);
@@ -1060,6 +1064,7 @@ class StoreTrackIntegrationTest extends WP_UnitTestCase {
 
 		wp_set_current_user( $this->admin_id );
 		remove_all_filters( 'shaped_kit/store_live' );
+		add_filter( 'shaped_kit/store_live', '__return_false' );
 		$this->assertArrayNotHasKey( 'shaped_kit_check_update', $this->row_links(), 'Not while the Store is off: it would do nothing.' );
 	}
 

@@ -123,6 +123,20 @@ class CatalogDataTest extends TestCase {
 	}
 
 	/**
+	 * The feed host must be on the download allowlist, and the catalog addresses must sit under the feed base:
+	 * a host changed in one place only would make every site refuse the catalog or its zips (E243).
+	 */
+	public function test_the_feed_host_is_the_one_the_allowlist_trusts() {
+		$parts = parse_url( CatalogData::API_BASE );
+
+		$this->assertSame( 'https', $parts['scheme'] );
+		$this->assertArrayNotHasKey( 'port', $parts );
+		$this->assertContains( $parts['host'], \ShapedKit\Store\PackageVerifier::ALLOWED_HOSTS );
+		$this->assertSame( CatalogData::API_BASE . '/catalog.json', \ShapedKit\Store\CatalogClient::REMOTE_CATALOG_URL );
+		$this->assertSame( CatalogData::API_BASE . '/catalog.json.sig', \ShapedKit\Store\CatalogClient::REMOTE_SIGNATURE_URL );
+	}
+
+	/**
 	 * Test that validate_product_entry preserves package_url for self-updates (Bug 1).
 	 */
 	public function test_validate_product_entry_preserves_package_url() {
@@ -133,13 +147,13 @@ class CatalogDataTest extends TestCase {
 			'product_family' => 'shaped-kit',
 			'stable_version' => '1.0.0',
 			'stable_sha256'  => str_repeat( 'a', 64 ),
-			'package_url'    => 'https://api.shapedplugin.com/kit/v1/releases/shaped-kit-1.0.0.zip',
+			'package_url'    => CatalogData::API_BASE . '/releases/shaped-kit-1.0.0.zip',
 		);
 
 		$validated = CatalogData::validate_product_entry( $entry );
 		$this->assertNotNull( $validated );
 		$this->assertArrayHasKey( 'package_url', $validated );
-		$this->assertSame( 'https://api.shapedplugin.com/kit/v1/releases/shaped-kit-1.0.0.zip', $validated['package_url'] );
+		$this->assertSame( CatalogData::API_BASE . '/releases/shaped-kit-1.0.0.zip', $validated['package_url'] );
 
 		// Bundled catalog check: shaped-kit entry retains package_url after catalog validation.
 		$catalog = CatalogData::validate_catalog( CatalogData::get_bundled_catalog() );
@@ -152,7 +166,7 @@ class CatalogDataTest extends TestCase {
 			}
 		}
 		$this->assertNotNull( $kit );
-		$this->assertSame( 'https://api.shapedplugin.com/kit/v1/releases/shaped-kit.zip', $kit['package_url'] );
+		$this->assertSame( CatalogData::API_BASE . '/releases/shaped-kit.zip', $kit['package_url'] );
 	}
 
 	/**
