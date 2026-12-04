@@ -2,11 +2,10 @@
 /**
  * Whether the Shaped Kit Store is switched on.
  *
- * The Store needs things that live outside this plugin: a signed catalog on the ShapedPlugin API, release zips
- * with their hashes, the Kit's own licence-store item, and real signing keys (docs/PRODUCTION_READINESS.md).
- * Until they exist the bundled catalog is placeholder data and every install or update button would lead
- * nowhere, so the Store stays off: no tab, no Store routes, no update checks. Flip `LIVE` to true in the
- * release that ships the pipeline. Developers can turn it on for one site with the `shaped_kit/store_live` filter.
+ * The Store needs things that live outside this plugin: a signed catalog on the release feed
+ * (`CatalogData::API_BASE`), release zips with their hashes, and the signing key. The release pipeline
+ * (`.github/workflows/release.yml`) publishes them, so the Store is on by default. A site can turn it off,
+ * or a developer turn it on, with the `shaped_kit/store_live` filter.
  *
  * @package ShapedKit
  */
@@ -21,11 +20,11 @@ defined( 'ABSPATH' ) || exit;
 class StoreGate {
 
 	/**
-	 * Default for every site. False until the release pipeline is live.
+	 * Default for every site. On since the release pipeline publishes a signed catalog.
 	 *
 	 * @var bool
 	 */
-	const LIVE = false;
+	const LIVE = true;
 
 	/**
 	 * Whether the Store is on for this site.

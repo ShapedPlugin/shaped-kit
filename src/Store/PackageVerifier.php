@@ -27,13 +27,35 @@ class PackageVerifier {
 	/**
 	 * Allowlisted download domains permitted to serve plugin archives.
 	 *
+	 * Includes the release feed host (`CatalogData::API_BASE`); keep the two in step.
+	 *
 	 * @var string[]
 	 */
 	const ALLOWED_HOSTS = array(
 		'downloads.wordpress.org',
 		'account.shapedplugin.com',
-		'api.shapedplugin.com',
+		'mahbubs.thdevs.com',
 	);
+
+	/**
+	 * Returns the download hosts trusted by this site.
+	 *
+	 * A controlled demo or staging site may add its own HTTPS host without changing the production defaults.
+	 *
+	 * @return string[]
+	 */
+	public static function allowed_hosts() {
+		$hosts = function_exists( 'apply_filters' )
+			? apply_filters( 'shaped_kit/package_allowed_hosts', self::ALLOWED_HOSTS )
+			: self::ALLOWED_HOSTS;
+		if ( ! is_array( $hosts ) ) {
+			$hosts = self::ALLOWED_HOSTS;
+		}
+
+		$hosts = array_map( 'strtolower', array_filter( $hosts, 'is_string' ) );
+
+		return array_values( array_unique( $hosts ) );
+	}
 
 	/**
 	 * Validates whether a download URL originates from an allowlisted host.
@@ -61,7 +83,7 @@ class PackageVerifier {
 		}
 
 		$host = strtolower( $parsed['host'] );
-		return in_array( $host, self::ALLOWED_HOSTS, true );
+		return in_array( $host, self::allowed_hosts(), true );
 	}
 
 	/**

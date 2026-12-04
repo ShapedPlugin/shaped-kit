@@ -11,7 +11,7 @@ Shaped Kit is the free companion plugin for ShapedPlugin products. It lets AI cl
 
 The Kit bundles the official WordPress MCP Adapter and hosts the **AI & MCP** dashboard in WordPress Admin. From there it switches each product's MCP server on or off, sets up AI clients, and keeps an audit log of every tool call. Each product serves its own tools at its own address. The Kit runs no AI model and has no chat: your AI client does the thinking, and the site answers tool calls.
 
-> **Status:** 1.0.1. The latest release is [1.0.1](https://github.com/ShapedPlugin/shaped-kit/releases/tag/v1.0.1). The Products & Store tab stays off until ShapedPlugin's signed catalog and release pipeline are live.
+> **Status:** 1.0.2. The latest release is [1.0.2](https://github.com/ShapedPlugin/shaped-kit/releases/tag/v1.0.2). The Products & Store tab stays off until ShapedPlugin's signed catalog and release pipeline are live.
 
 ---
 
@@ -210,7 +210,7 @@ Some integration tests load the sibling product plugins. They run on a developer
 
 - **No telemetry.** The Kit sends no usage data anywhere.
 - **MCP stays on your site.** Tool calls go between your WordPress site and your own AI client.
-- **Store calls only when the Store is on.** Then the Kit fetches the signed catalog from `api.shapedplugin.com` and checks for its own updates. The request adds no site data of its own; WordPress adds its usual User-Agent, which includes the site address. While the Store is off, nothing is fetched.
+- **Store calls only when the Store is on.** Then the Kit fetches the signed catalog from the release feed (`CatalogData::API_BASE`, `mahbubs.thdevs.com` for now) and checks for its own updates. The request adds no site data of its own; WordPress adds its usual User-Agent, which includes the site address. While the Store is off, nothing is fetched.
 - **Application Passwords:** WordPress stores only a hash. The dashboard keeps the plain text in your browser for up to 8 hours, never on the server, and removes it on expiry, on **Clear** and when you revoke.
 - **Audit log:** argument names only, never values.
 

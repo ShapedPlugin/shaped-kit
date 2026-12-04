@@ -3,7 +3,7 @@
  * Catalog Client for fetching, verifying, and caching the remote ShapedPlugin product catalog (Phase S1).
  *
  * Implements:
- * - Remote fetching over HTTPS from api.shapedplugin.com with 15s timeout.
+ * - Remote fetching over HTTPS from the release feed (`CatalogData::API_BASE`) with 15s timeout.
  * - Detached Ed25519 signature verification (SE03).
  * - Monotonic serial enforcement (SE02) and 24h clock skew tolerance (SE17).
  * - 12h persistent cache (`shaped_kit_catalog_cache`) with 6h throttle on error.
@@ -35,14 +35,14 @@ class CatalogClient {
 	 *
 	 * @var string
 	 */
-	const REMOTE_CATALOG_URL = 'https://api.shapedplugin.com/kit/v1/catalog.json';
+	const REMOTE_CATALOG_URL = CatalogData::API_BASE . '/catalog.json';
 
 	/**
 	 * Remote detached signature URL.
 	 *
 	 * @var string
 	 */
-	const REMOTE_SIGNATURE_URL = 'https://api.shapedplugin.com/kit/v1/catalog.json.sig';
+	const REMOTE_SIGNATURE_URL = CatalogData::API_BASE . '/catalog.json.sig';
 
 	/**
 	 * Option key storing last successfully verified monotonic serial.
@@ -104,6 +104,32 @@ class CatalogClient {
 
 	/** Maximum response body accepted for either catalog document. */
 	const MAX_RESPONSE_BYTES = 1048576;
+
+	/**
+	 * Returns the catalog endpoint after applying an optional site-local override.
+	 *
+	 * @return string
+	 */
+	public static function remote_catalog_url() {
+		$url = function_exists( 'apply_filters' )
+			? apply_filters( 'shaped_kit/catalog_url', self::REMOTE_CATALOG_URL )
+			: self::REMOTE_CATALOG_URL;
+
+		return is_string( $url ) && PackageVerifier::is_allowed_host( $url ) ? $url : self::REMOTE_CATALOG_URL;
+	}
+
+	/**
+	 * Returns the detached signature endpoint after applying an optional site-local override.
+	 *
+	 * @return string
+	 */
+	public static function remote_signature_url() {
+		$url = function_exists( 'apply_filters' )
+			? apply_filters( 'shaped_kit/catalog_signature_url', self::REMOTE_SIGNATURE_URL )
+			: self::REMOTE_SIGNATURE_URL;
+
+		return is_string( $url ) && PackageVerifier::is_allowed_host( $url ) ? $url : self::REMOTE_SIGNATURE_URL;
+	}
 
 	/**
 	 * Retrieves the verified catalog, falling back to cache or bundled data.
@@ -191,7 +217,7 @@ class CatalogClient {
 		}
 
 		$catalog_response = wp_safe_remote_get(
-			self::REMOTE_CATALOG_URL,
+			self::remote_catalog_url(),
 			array(
 				'timeout'   => 15,
 				'sslverify' => true,
@@ -208,7 +234,7 @@ class CatalogClient {
 		}
 
 		$sig_response = wp_safe_remote_get(
-			self::REMOTE_SIGNATURE_URL,
+			self::remote_signature_url(),
 			array(
 				'timeout'   => 15,
 				'sslverify' => true,
@@ -265,7 +291,12 @@ class CatalogClient {
 	 * @return string[] Base64 public keys.
 	 */
 	public static function trusted_public_keys() {
-		return array_values( array_filter( array( CatalogData::PUBLIC_KEY_BASE64, CatalogData::NEXT_PUBLIC_KEY_BASE64 ) ) );
+		$defaults = array( CatalogData::PUBLIC_KEY_BASE64, CatalogData::NEXT_PUBLIC_KEY_BASE64 );
+		$keys     = function_exists( 'apply_filters' )
+			? apply_filters( 'shaped_kit/catalog_public_keys', $defaults )
+			: $defaults;
+
+		return is_array( $keys ) ? array_values( array_filter( $keys, 'is_string' ) ) : array();
 	}
 
 	/**

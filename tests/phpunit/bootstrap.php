@@ -48,6 +48,16 @@ if ( $shaped_kit_wp_tests_dir ) {
 	require_once $shaped_kit_wp_tests_dir . '/includes/functions.php';
 
 	/*
+	 * No real outbound HTTP from the integration suite. A test that needs a response stubs it on
+	 * `pre_http_request`, which core applies before this block (`class-wp-http.php`: the filter, then
+	 * `block_request()`). Without it, a Store test that forgot its stub read the live release feed and
+	 * passed or failed with whatever the feed held that day (PRD §19 E250).
+	 */
+	if ( 'integration' === $shaped_kit_mode && ! defined( 'WP_HTTP_BLOCK_EXTERNAL' ) ) {
+		define( 'WP_HTTP_BLOCK_EXTERNAL', true );
+	}
+
+	/*
 	 * Normally the plugin under test is this checkout. `composer test:package` points
 	 * SHAPED_KIT_PLUGIN_DIR at the unzipped release package instead, so the same tests prove
 	 * the package works on its own. A wrong path is an error, never a quiet fall back to the

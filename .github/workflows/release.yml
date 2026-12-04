@@ -1,0 +1,240 @@
+name: Release Shaped Kit
+
+on:
+  push:
+    tags:
+      - 'v*.*.*'
+  # Dry run: log in to the feed host and check the folder, nothing built or uploaded.
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - '.github/workflows/release.yml'
+      - 'tools/release-deploy.sh'
+
+permissions:
+  contents: write
+
+concurrency:
+  group: shaped-kit-release
+  cancel-in-progress: false
+
+jobs:
+  check-feed:
+    name: Check the feed folder (dry run)
+    if: github.event_name != 'push' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)
+    runs-on: ubuntu-latest
+    env:
+      RELEASE_DEPLOY_METHOD: ${{ vars.RELEASE_DEPLOY_METHOD || 'ftp' }}
+    steps:
+      - name: Check out
+        uses: actions/checkout@v4
+
+      - name: Log in and check the feed folder
+        shell: bash
+        env:
+          RELEASE_FTP_HOST: ${{ secrets.RELEASE_FTP_HOST }}
+          RELEASE_FTP_PORT: ${{ secrets.RELEASE_FTP_PORT }}
+          RELEASE_FTP_USER: ${{ secrets.RELEASE_FTP_USER }}
+          RELEASE_FTP_PASSWORD: ${{ secrets.RELEASE_FTP_PASSWORD }}
+          RELEASE_FTP_PATH: ${{ secrets.RELEASE_FTP_PATH }}
+          RELEASE_SFTP_HOST: ${{ secrets.RELEASE_SFTP_HOST }}
+          RELEASE_SFTP_PORT: ${{ secrets.RELEASE_SFTP_PORT }}
+          RELEASE_SFTP_USER: ${{ secrets.RELEASE_SFTP_USER }}
+          RELEASE_SFTP_PATH: ${{ secrets.RELEASE_SFTP_PATH }}
+          RELEASE_SFTP_KNOWN_HOSTS: ${{ secrets.RELEASE_SFTP_KNOWN_HOSTS }}
+          RELEASE_SFTP_PRIVATE_KEY: ${{ secrets.RELEASE_SFTP_PRIVATE_KEY }}
+        run: |
+          set -euo pipefail
+          mkdir -p release-work
+          version="$(sed -n 's/^ \* Version: *//p' shaped-kit.php | head -n 1)"
+          tools/release-deploy.sh check "$version"
+
+  release:
+    if: github.event_name == 'push'
+    name: Build, sign, publish, and verify
+    runs-on: ubuntu-latest
+    environment: production
+    services:
+      mysql:
+        image: mysql:8.0
+        env:
+          MYSQL_ROOT_PASSWORD: root
+          MYSQL_DATABASE: shaped_kit_tests
+        ports:
+          - 3306:3306
+        options: >-
+          --health-cmd="mysqladmin ping -h 127.0.0.1 -proot"
+          --health-interval=10s
+          --health-timeout=5s
+          --health-retries=10
+    env:
+      DB_NAME: shaped_kit_tests
+      DB_USER: root
+      DB_PASS: root
+      DB_HOST: 127.0.0.1:3306
+      RELEASE_BASE_URL: ${{ vars.RELEASE_BASE_URL }}
+      RELEASE_CATALOG_URL: ${{ vars.RELEASE_CATALOG_URL }}
+      # Upload method: ftp (FTPS, the default) or sftp. See tools/release-deploy.sh.
+      RELEASE_DEPLOY_METHOD: ${{ vars.RELEASE_DEPLOY_METHOD || 'ftp' }}
+    steps:
+      - name: Check out the tagged release
+        uses: actions/checkout@v4
+
+      - name: Set up PHP
+        uses: shivammathur/setup-php@v2
+        with:
+          php-version: '8.3'
+          extensions: mysqli, zip
+          coverage: none
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+
+      - name: Validate tag and plugin versions
+        shell: bash
+        run: |
+          set -euo pipefail
+          version="${GITHUB_REF_NAME#v}"
+          # Only stable X.Y.Z tags publish: the catalog has one stable channel, so a pre-release tag
+          # would be offered to every site as a normal update.
+          if ! [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "::error::Tag $GITHUB_REF_NAME is not a stable vX.Y.Z release; pre-releases are not published to the catalog."
+            exit 1
+          fi
+          header_version="$(sed -n 's/^ \* Version: *//p' shaped-kit.php | head -n 1)"
+          constant_version="$(sed -n "s/.*SHAPED_KIT_VERSION'.*, '\([^']*\)'.*/\1/p" shaped-kit.php)"
+          package_version="$(node -p "require('./package.json').version")"
+          test "$version" = "$header_version"
+          test "$version" = "$constant_version"
+          test "$version" = "$package_version"
+          echo "version=$version" >> "$GITHUB_ENV"
+
+      - name: Install isolated PHP tools
+        run: composer tools:install
+
+      - name: Install JavaScript dependencies
+        run: npm ci
+
+      - name: Run PHP lint and tests
+        run: |
+          composer lint
+          composer test:scripts
+          composer test:unit
+
+      - name: Install WordPress test environment
+        run: tools/install-wp-tests.sh
+
+      - name: Run integration tests
+        run: |
+          composer test:integration:ci
+          composer test:multisite:ci
+
+      - name: Run JavaScript tests
+        run: npm run test:js
+
+      - name: Build and verify the package
+        run: npm run package
+
+      - name: Rename and hash release package
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p release-work
+          cp shaped-kit.zip "release-work/shaped-kit-${version}.zip"
+          sha256sum "release-work/shaped-kit-${version}.zip" | awk '{print $1}' > release-work/package.sha256
+
+      - name: Download and verify the current catalog
+        shell: bash
+        run: |
+          set -euo pipefail
+          test -n "$RELEASE_CATALOG_URL"
+          test -n "$RELEASE_BASE_URL"
+          curl --fail --silent --show-error --location --max-time 30 "$RELEASE_CATALOG_URL" -o release-work/catalog.previous.json
+          curl --fail --silent --show-error --location --max-time 30 "${RELEASE_CATALOG_URL}.sig" -o release-work/catalog.previous.json.sig
+          # The release re-signs this catalog with the real key, so it must already carry a valid signature
+          # from a key pinned in CatalogData: an edit made on the feed host is never signed over.
+          php tools/verify-release.php release-work/catalog.previous.json release-work/catalog.previous.json.sig
+
+      - name: Build the next catalog
+        shell: bash
+        run: |
+          set -euo pipefail
+          hash="$(cat release-work/package.sha256)"
+          package_url="${RELEASE_BASE_URL}/shaped-kit-${version}.zip"
+          php tools/build-release-catalog.php \
+            release-work/catalog.previous.json \
+            "$version" \
+            "$hash" \
+            "$package_url" \
+            release-work/catalog.json
+
+      - name: Sign and verify the catalog
+        shell: bash
+        env:
+          CATALOG_SIGNING_PRIVATE_KEY: ${{ secrets.CATALOG_SIGNING_PRIVATE_KEY }}
+        run: |
+          set -euo pipefail
+          test -n "$CATALOG_SIGNING_PRIVATE_KEY"
+          umask 077
+          trap 'rm -f release-work/catalog.private.key' EXIT
+          printf '%s' "$CATALOG_SIGNING_PRIVATE_KEY" > release-work/catalog.private.key
+          php tools/sign-catalog.php sign release-work/catalog.json release-work/catalog.private.key release-work/catalog.json.sig
+          php tools/verify-release.php release-work/catalog.json release-work/catalog.json.sig "release-work/shaped-kit-${version}.zip" "$version"
+
+      - name: Confirm the versioned package does not already exist
+        env:
+          RELEASE_FTP_HOST: ${{ secrets.RELEASE_FTP_HOST }}
+          RELEASE_FTP_PORT: ${{ secrets.RELEASE_FTP_PORT }}
+          RELEASE_FTP_USER: ${{ secrets.RELEASE_FTP_USER }}
+          RELEASE_FTP_PASSWORD: ${{ secrets.RELEASE_FTP_PASSWORD }}
+          RELEASE_FTP_PATH: ${{ secrets.RELEASE_FTP_PATH }}
+          RELEASE_SFTP_HOST: ${{ secrets.RELEASE_SFTP_HOST }}
+          RELEASE_SFTP_PORT: ${{ secrets.RELEASE_SFTP_PORT }}
+          RELEASE_SFTP_USER: ${{ secrets.RELEASE_SFTP_USER }}
+          RELEASE_SFTP_PATH: ${{ secrets.RELEASE_SFTP_PATH }}
+          RELEASE_SFTP_KNOWN_HOSTS: ${{ secrets.RELEASE_SFTP_KNOWN_HOSTS }}
+          RELEASE_SFTP_PRIVATE_KEY: ${{ secrets.RELEASE_SFTP_PRIVATE_KEY }}
+        run: tools/release-deploy.sh check "$version"
+
+      - name: Upload package, signature, and catalog
+        env:
+          RELEASE_FTP_HOST: ${{ secrets.RELEASE_FTP_HOST }}
+          RELEASE_FTP_PORT: ${{ secrets.RELEASE_FTP_PORT }}
+          RELEASE_FTP_USER: ${{ secrets.RELEASE_FTP_USER }}
+          RELEASE_FTP_PASSWORD: ${{ secrets.RELEASE_FTP_PASSWORD }}
+          RELEASE_FTP_PATH: ${{ secrets.RELEASE_FTP_PATH }}
+          RELEASE_SFTP_HOST: ${{ secrets.RELEASE_SFTP_HOST }}
+          RELEASE_SFTP_PORT: ${{ secrets.RELEASE_SFTP_PORT }}
+          RELEASE_SFTP_USER: ${{ secrets.RELEASE_SFTP_USER }}
+          RELEASE_SFTP_PATH: ${{ secrets.RELEASE_SFTP_PATH }}
+          RELEASE_SFTP_KNOWN_HOSTS: ${{ secrets.RELEASE_SFTP_KNOWN_HOSTS }}
+          RELEASE_SFTP_PRIVATE_KEY: ${{ secrets.RELEASE_SFTP_PRIVATE_KEY }}
+        run: tools/release-deploy.sh upload "$version"
+
+      - name: Smoke-test the public feed
+        shell: bash
+        run: |
+          set -euo pipefail
+          curl --fail --silent --show-error --location --max-time 30 "$RELEASE_CATALOG_URL" -o release-work/catalog.live.json
+          curl --fail --silent --show-error --location --max-time 30 "${RELEASE_CATALOG_URL}.sig" -o release-work/catalog.live.json.sig
+          curl --fail --silent --show-error --location --max-time 30 \
+            "${RELEASE_BASE_URL}/shaped-kit-${version}.zip" \
+            -o "release-work/shaped-kit-${version}.live.zip"
+          php tools/verify-release.php \
+            release-work/catalog.live.json \
+            release-work/catalog.live.json.sig \
+            "release-work/shaped-kit-${version}.live.zip" \
+            "$version"
+
+      - name: Create the GitHub release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "$GITHUB_REF_NAME" \
+            "release-work/shaped-kit-${version}.zip" \
+            "release-work/package.sha256" \
+            --verify-tag \
+            --generate-notes

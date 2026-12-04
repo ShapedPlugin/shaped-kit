@@ -260,7 +260,7 @@ class StoreInstallEdgeCasesIntegrationTest extends WP_UnitTestCase {
 			'stable_version' => '3.0.7',
 			'stable_sha256'  => str_repeat( '0', 64 ),
 			'beta_version'   => '3.1.0-beta1',
-			'beta_url'       => 'https://api.shapedplugin.com/kit/v1/betas/location-weather/3.1.0-beta1.zip',
+			'beta_url'       => CatalogData::API_BASE . '/betas/location-weather/3.1.0-beta1.zip',
 			'beta_sha256'    => str_repeat( '0', 64 ),
 		);
 	}
@@ -493,7 +493,7 @@ class StoreInstallEdgeCasesIntegrationTest extends WP_UnitTestCase {
 		foreach ( $catalog['products'] as &$item ) {
 			if ( 'shaped-kit' === $item['slug'] ) {
 				$item['stable_version'] = '9.9.9';
-				$item['package_url']    = 'https://api.shapedplugin.com/kit/v1/releases/shaped-kit-9.9.9.zip';
+				$item['package_url']    = CatalogData::API_BASE . '/releases/shaped-kit-9.9.9.zip';
 				$item['beta_version']   = '10.0.0-beta1';
 				$item['beta_sha256']    = str_repeat( 'b', 64 );
 			}

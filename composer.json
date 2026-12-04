@@ -17,7 +17,8 @@
         "test:scripts": [
             "@php tests/unit/AdapterBootstrapTest.php",
             "@php tests/unit/AdapterLoadTest.php",
-            "@php tests/unit/PackageCheckTest.php"
+            "@php tests/unit/PackageCheckTest.php",
+            "@php tests/unit/ReleaseToolsTest.php"
         ],
         "test:unit": "tools/phpunit/vendor/bin/phpunit -c phpunit.xml.dist --testsuite unit",
         "test:integration": "SHAPED_KIT_PHPUNIT_BOOTSTRAP=integration tools/phpunit/vendor/bin/phpunit -c phpunit.xml.dist --testsuite integration",
