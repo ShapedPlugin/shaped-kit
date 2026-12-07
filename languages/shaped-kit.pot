@@ -2,14 +2,14 @@
 # This file is distributed under the GPLv2 or later.
 msgid ""
 msgstr ""
-"Project-Id-Version: Shaped Kit 1.0.0\n"
+"Project-Id-Version: Shaped Kit 1.0.3\n"
 "Report-Msgid-Bugs-To: https://github.com/ShapedPlugin/shaped-kit/issues\n"
 "Last-Translator: FULL NAME <EMAIL@ADDRESS>\n"
 "Language-Team: LANGUAGE <LL@li.org>\n"
 "MIME-Version: 1.0\n"
 "Content-Type: text/plain; charset=UTF-8\n"
 "Content-Transfer-Encoding: 8bit\n"
-"POT-Creation-Date: 2026-11-09T05:02:43+00:00\n"
+"POT-Creation-Date: 2026-12-07T06:04:41+00:00\n"
 "PO-Revision-Date: YEAR-MO-DA HO:MI+ZONE\n"
 "X-Generator: WP-CLI 2.12.0\n"
 "X-Domain: shaped-kit\n"
@@ -35,6 +35,21 @@ msgstr ""
 msgid "https://shapedplugin.com/"
 msgstr ""
 
+#: src/Admin/AuthorizePage.php:100
+#: src/Admin/AuthorizePage.php:197
+#: src/Admin/AuthorizePage.php:238
+msgid "Connect an app"
+msgstr ""
+
+#: src/Admin/AuthorizePage.php:129
+msgid "Signing in AI apps is switched off on this site."
+msgstr ""
+
+#: src/Admin/AuthorizePage.php:133
+#: src/Rest/OauthController.php:202
+msgid "Your account cannot connect AI apps on this site."
+msgstr ""
+
 #: src/Admin/DashboardPage.php:128
 #: src/Admin/DashboardPage.php:129
 msgid "ShapedPlugin"
@@ -44,7 +59,7 @@ msgstr ""
 #: src/Admin/DashboardPage.php:140
 #: src/Admin/DashboardPage.php:182
 #: assets/admin/App.js:158
-#: assets/admin/App.js:223
+#: assets/admin/App.js:234
 msgid "AI & MCP"
 msgstr ""
 
@@ -62,22 +77,22 @@ msgstr ""
 msgid "WordPress could not create the application password."
 msgstr ""
 
-#: src/Mcp/AppPasswords.php:276
+#: src/Mcp/AppPasswords.php:327
 #: assets/admin/ConnectPanel.js:48
 msgid "Application passwords are off on this site. WordPress needs HTTPS for them, or on a dev machine set WP_ENVIRONMENT_TYPE=local in wp-config.php or environment variables. If behind a reverse proxy terminating SSL, forward X-Forwarded-Proto and configure wp-config.php."
 msgstr ""
 
-#: src/Mcp/AppPasswords.php:278
+#: src/Mcp/AppPasswords.php:329
 #: assets/admin/ConnectPanel.js:53
 msgid "Application passwords are off for your user account."
 msgstr ""
 
-#: src/Mcp/AppPasswords.php:280
+#: src/Mcp/AppPasswords.php:331
 #: assets/admin/ConnectPanel.js:58
 msgid "This WordPress version does not support application passwords."
 msgstr ""
 
-#: src/Mcp/AppPasswords.php:282
+#: src/Mcp/AppPasswords.php:333
 #: assets/admin/ConnectPanel.js:63
 msgid "Application passwords are not available right now."
 msgstr ""
@@ -94,7 +109,7 @@ msgstr ""
 msgid "The product did not switch. Try again, or use its own settings."
 msgstr ""
 
-#: src/Mcp/TransportGuard.php:236
+#: src/Mcp/TransportGuard.php:247
 msgid "If you sent credentials, your web server may be stripping the Authorization header. In Apache/.htaccess add: \"SetEnvIf Authorization (.*) HTTP_AUTHORIZATION=$1\" or \"RewriteRule .* - [E=HTTP_AUTHORIZATION:%{HTTP:Authorization}]\". In Nginx add: \"fastcgi_param HTTP_AUTHORIZATION $http_authorization;\"."
 msgstr ""
 
@@ -122,8 +137,100 @@ msgstr ""
 msgid "This confirmation token has already been consumed by another concurrent request."
 msgstr ""
 
-#: src/Mcp/WriteGuard.php:306
+#: src/Mcp/WriteGuard.php:236
+msgid "This change is already running. Retry with the same idempotency key in a moment."
+msgstr ""
+
+#: src/Mcp/WriteGuard.php:288
+msgid "This idempotency key was already used with different arguments."
+msgstr ""
+
+#: src/Mcp/WriteGuard.php:385
 msgid "These arguments cannot be confirmed safely (a value is not a finite number, or the data is nested too deeply). Send plain values and try again."
+msgstr ""
+
+#: src/Oauth/Authorization.php:75
+msgid "This app is not registered with this site. Start the connection again from the app."
+msgstr ""
+
+#: src/Oauth/Authorization.php:82
+msgid "The app sent a return address it did not register. Nothing was connected."
+msgstr ""
+
+#: src/Oauth/Authorization.php:125
+msgid "No product on this site has its AI connection switched on."
+msgstr ""
+
+#: src/Oauth/Authorization.php:185
+msgid "This request has expired. Start the connection again from the app."
+msgstr ""
+
+#: src/Oauth/Authorization.php:189
+#: src/Oauth/Authorization.php:354
+msgid "This request was already answered. Start the connection again from the app."
+msgstr ""
+
+#: src/Oauth/Authorization.php:207
+msgid "This product is not available for AI connections. Choose another product or switch it on first."
+msgstr ""
+
+#: src/Oauth/Authorization.php:217
+msgid "This app is no longer registered with this site. Start the connection again from the app."
+msgstr ""
+
+#: src/Oauth/Authorization.php:400
+msgid "This connection is already complete. Go back to the app."
+msgstr ""
+
+#: src/Oauth/Authorization.php:496
+msgid "This request was not found. Start the connection again from the app."
+msgstr ""
+
+#: src/Oauth/Authorization.php:505
+msgid "The site could not save the connection. Try again later."
+msgstr ""
+
+#: src/Oauth/BearerAuth.php:111
+#: src/Oauth/BearerAuth.php:158
+#: src/Oauth/Tokens.php:618
+msgid "The access token is invalid or has expired."
+msgstr ""
+
+#: src/Oauth/BearerAuth.php:116
+msgid "The access token does not allow this request."
+msgstr ""
+
+#: src/Oauth/Clients.php:67
+msgid "The site could not look up the app. Try again later."
+msgstr ""
+
+#: src/Oauth/Tokens.php:220
+#: src/Oauth/Tokens.php:310
+msgid "The request is missing a parameter or has a malformed one."
+msgstr ""
+
+#: src/Oauth/Tokens.php:230
+msgid "The app is not registered on this site."
+msgstr ""
+
+#: src/Oauth/Tokens.php:263
+msgid "The resource does not match the one this code was issued for."
+msgstr ""
+
+#: src/Oauth/Tokens.php:346
+msgid "The resource does not match the one this token was issued for."
+msgstr ""
+
+#: src/Oauth/Tokens.php:639
+msgid "The code or refresh token is invalid, expired or revoked."
+msgstr ""
+
+#: src/Oauth/Tokens.php:648
+msgid "The site could not revoke the token. Try again later."
+msgstr ""
+
+#: src/Oauth/Tokens.php:657
+msgid "The site could not check the access token. Try again later."
 msgstr ""
 
 #. translators: %d: number of application passwords revoked.
@@ -134,51 +241,76 @@ msgid_plural "%d Shaped Kit application passwords revoked."
 msgstr[0] ""
 msgstr[1] ""
 
-#: src/Store/BetaInstaller.php:64
+#: src/Rest/OauthController.php:152
+#: src/Rest/OauthController.php:198
+#: src/Rest/OauthController.php:241
+msgid "No route was found matching the URL and request method."
+msgstr ""
+
+#. translators: 1: product name, 2: site name.
+#: src/Rest/OauthController.php:166
+#, php-format
+msgid "%1$s on %2$s"
+msgstr ""
+
+#: src/Store/BetaInstaller.php:48
+msgid "Shaped Kit cannot install a beta of itself. Update the Kit through the normal Store update path."
+msgstr ""
+
+#: src/Store/BetaInstaller.php:80
 msgid "There is no beta release available for this product in the catalog."
 msgstr ""
 
-#: src/Store/BetaInstaller.php:97
+#: src/Store/BetaInstaller.php:118
 msgid "Could not resolve beta package download URL."
 msgstr ""
 
-#: src/Store/BetaInstaller.php:107
+#: src/Store/BetaInstaller.php:128
 msgid "The beta package host is not allowed."
 msgstr ""
 
-#: src/Store/BetaInstaller.php:118
+#: src/Store/BetaInstaller.php:139
 msgid "Another installation or update is in progress. Please wait and try again."
 msgstr ""
 
 #. translators: %s: activation error message
-#: src/Store/BetaInstaller.php:174
+#: src/Store/BetaInstaller.php:201
 #, php-format
 msgid "Beta installed successfully, but activation failed: %s"
 msgstr ""
 
+#: src/Store/BetaInstaller.php:224
+msgid "The beta could not be installed because an unexpected error occurred."
+msgstr ""
+
 #. translators: 1: current version, 2: target beta version
-#: src/Store/BetaInstaller.php:229
+#: src/Store/BetaInstaller.php:256
 #, php-format
 msgid "Downgrades are not permitted. Installed version (%1$s) is greater than or equal to target beta version (%2$s)."
 msgstr ""
 
 #: src/Store/EddBridge.php:56
+#: src/Store/Installer.php:210
 msgid "A valid license key is required to download and install this Pro product."
 msgstr ""
 
-#: src/Store/EddBridge.php:91
+#: src/Store/EddBridge.php:67
+msgid "The license store URL is not allowlisted."
+msgstr ""
+
+#: src/Store/EddBridge.php:102
 msgid "The license store endpoint is currently unavailable."
 msgstr ""
 
-#: src/Store/EddBridge.php:100
+#: src/Store/EddBridge.php:111
 msgid "Received an invalid response from the licensing store."
 msgstr ""
 
-#: src/Store/EddBridge.php:107
+#: src/Store/EddBridge.php:118
 msgid "The provided license key is invalid or expired for this product."
 msgstr ""
 
-#: src/Store/EddBridge.php:109
+#: src/Store/EddBridge.php:120
 msgid "[license key]"
 msgstr ""
 
@@ -186,93 +318,114 @@ msgstr ""
 msgid "The requested plugin is not available in the ShapedPlugin store catalog."
 msgstr ""
 
-#: src/Store/Installer.php:88
-#: src/Store/Installer.php:224
+#: src/Store/Installer.php:93
+#: src/Store/Installer.php:248
 msgid "Another installation or update is already running. Please wait and try again."
 msgstr ""
 
-#: src/Store/Installer.php:102
+#: src/Store/Installer.php:107
 msgid "The download host is not allowed."
 msgstr ""
 
 #. translators: %s: activation error message
-#: src/Store/Installer.php:141
-#: src/Store/Installer.php:263
+#: src/Store/Installer.php:146
+#: src/Store/Installer.php:287
 #, php-format
 msgid "Plugin installed successfully, but activation failed: %s"
 msgstr ""
 
-#: src/Store/Installer.php:197
+#: src/Store/Installer.php:166
+#: src/Store/Installer.php:307
+msgid "The plugin could not be installed because an unexpected error occurred."
+msgstr ""
+
+#: src/Store/Installer.php:202
 msgid "The requested Pro plugin is not available in the store catalog."
 msgstr ""
 
-#: src/Store/Installer.php:214
+#: src/Store/Installer.php:238
 msgid "The package download host is not allowed."
 msgstr ""
 
-#: src/Store/Installer.php:299
+#: src/Store/Installer.php:323
 msgid "You do not have permission to activate plugins."
 msgstr ""
 
-#: src/Store/Installer.php:308
+#: src/Store/Installer.php:338
+msgid "The requested plugin is not an approved ShapedPlugin product."
+msgstr ""
+
+#: src/Store/Installer.php:347
 msgid "The requested plugin is not installed on this site."
 msgstr ""
 
-#: src/Store/Installer.php:335
+#: src/Store/Installer.php:374
+msgid "Installs require a verified remote catalog. The bundled catalog cannot be used to install packages."
+msgstr ""
+
+#: src/Store/Installer.php:396
+msgid "The store release version does not match the signed catalog. Publish an updated catalog before installing."
+msgstr ""
+
+#: src/Store/Installer.php:418
 msgid "File modifications are disabled on this WordPress installation."
 msgstr ""
 
-#: src/Store/Installer.php:344
+#: src/Store/Installer.php:427
 msgid "Plugin installations must be performed by a Network Administrator."
 msgstr ""
 
-#: src/Store/Installer.php:353
+#: src/Store/Installer.php:436
 msgid "You do not have permission to install plugins."
 msgstr ""
 
 #. translators: %s: plugin folder name
-#: src/Store/Installer.php:449
+#: src/Store/Installer.php:532
 #, php-format
 msgid "A folder named \"%s\" already exists in the plugins folder, so it was not replaced. Remove or rename it, then try again."
 msgstr ""
 
-#: src/Store/Installer.php:467
+#: src/Store/Installer.php:550
 msgid "WordPress cannot write to the plugins folder from here because the server asks for FTP or SSH credentials. Install the plugin from the Plugins screen, or upload it by hand."
 msgstr ""
 
-#: src/Store/Installer.php:472
+#: src/Store/Installer.php:555
 msgid "Installation failed."
 msgstr ""
 
-#: src/Store/PackageVerifier.php:80
+#: src/Store/PackageVerifier.php:107
 msgid "Downloaded package file could not be read."
 msgstr ""
 
-#: src/Store/PackageVerifier.php:89
+#: src/Store/PackageVerifier.php:116
 msgid "Failed to calculate checksum for downloaded package."
 msgstr ""
 
-#: src/Store/PackageVerifier.php:103
+#: src/Store/PackageVerifier.php:130
 msgid "Package checksum verification failed. The downloaded file may be corrupted or tampered with."
 msgstr ""
 
-#: src/Store/SelfUpdater.php:198
+#: src/Store/SelfUpdater.php:200
 msgid "Shaped Kit update package cannot be verified: missing catalog checksum."
 msgstr ""
 
-#: src/Store/SelfUpdater.php:216
+#: src/Store/SelfUpdater.php:219
+msgid "The download URL for Shaped Kit update does not match the signed catalog."
+msgstr ""
+
+#: src/Store/SelfUpdater.php:228
 msgid "The download host for Shaped Kit update is not allowlisted."
 msgstr ""
 
-#: src/Store/SelfUpdater.php:305
+#: src/Store/SelfUpdater.php:317
 msgid "Check for update"
 msgstr ""
 
-#: src/Store/SelfUpdater.php:329
+#: src/Store/SelfUpdater.php:341
 msgid "Checked for a Shaped Kit update. If a newer version is available, it is listed in the Shaped Kit row below."
 msgstr ""
 
-#: src/Store/StoreGate.php:55
+#: src/Store/StoreGate.php:54
 msgid "The Shaped Kit Store is not live yet."
 msgstr ""
 
@@ -411,21 +564,81 @@ msgstr ""
 msgid "Loading…"
 msgstr ""
 
-#: assets/admin/App.js:211
+#: assets/admin/App.js:212
 msgid "Dashboard navigation"
 msgstr ""
 
-#: assets/admin/App.js:235
+#: assets/admin/App.js:248
 #: assets/admin/StorePanel.js:555
 msgid "Products & Store"
 msgstr ""
 
-#: assets/admin/App.js:247
+#: assets/admin/App.js:262
 msgid "Diagnostics"
 msgstr ""
 
-#: assets/admin/App.js:256
+#: assets/admin/App.js:273
 msgid "Activity Log"
+msgstr ""
+
+#: assets/admin/authorize/ConsentScreen.js:49
+msgid "You are no longer signed in. Reload this page to sign in again."
+msgstr ""
+
+#: assets/admin/authorize/ConsentScreen.js:57
+msgid "The site could not record your answer. Try again."
+msgstr ""
+
+#: assets/admin/authorize/ConsentScreen.js:95
+msgid "This connection request cannot be shown. Start the connection again from the app."
+msgstr ""
+
+#. translators: %s: name the app gave itself.
+#: assets/admin/authorize/ConsentScreen.js:145
+#, js-format
+msgid "%s wants to connect to this site"
+msgstr ""
+
+#: assets/admin/authorize/ConsentScreen.js:150
+msgid "The app chose this name itself. The address below is where you will be sent after you answer."
+msgstr ""
+
+#: assets/admin/authorize/ConsentScreen.js:165
+msgid "This app runs on your own computer. Allow it only if you are setting it up yourself, right now."
+msgstr ""
+
+#. translators: %s: product name.
+#: assets/admin/authorize/ConsentScreen.js:177
+#, js-format
+msgid "This app can use %s's AI tools with your permissions until you disconnect it."
+msgstr ""
+
+#: assets/admin/authorize/ConsentScreen.js:187
+msgid "Choose the product this app may use. It can use that product’s AI tools with your permissions until you disconnect it."
+msgstr ""
+
+#. translators: %s: name the app gave itself.
+#: assets/admin/authorize/ConsentScreen.js:216
+#, js-format
+msgid "Only allow this if you started the connection yourself in %s. If someone sent you this link, click Deny."
+msgstr ""
+
+#. translators: 1: user's display name, 2: user's roles.
+#: assets/admin/authorize/ConsentScreen.js:228
+#, js-format
+msgid "Signed in as %1$s (%2$s)."
+msgstr ""
+
+#: assets/admin/authorize/ConsentScreen.js:233
+msgid "Not you? Switch account"
+msgstr ""
+
+#: assets/admin/authorize/ConsentScreen.js:246
+msgid "Allow"
+msgstr ""
+
+#: assets/admin/authorize/ConsentScreen.js:254
+msgid "Deny"
 msgstr ""
 
 #: assets/admin/connectionTest.js:77
@@ -583,254 +796,264 @@ msgstr ""
 msgid "Shaped Kit application passwords revoked."
 msgstr ""
 
-#: assets/admin/ConnectPanel.js:266
+#: assets/admin/ConnectPanel.js:297
 msgid "Connect a client"
 msgstr ""
 
-#: assets/admin/ConnectPanel.js:268
+#: assets/admin/ConnectPanel.js:299
 msgid "Each product runs its own MCP server, so an AI client needs one entry per product. One application password works for all of them. Create one here, or paste one you made on your profile page, and the text below fills itself in. Each password you create stays valid until you revoke it, so clients you already set up keep working. Make one per client."
 msgstr ""
 
-#: assets/admin/ConnectPanel.js:283
+#: assets/admin/ConnectPanel.js:314
 msgid "Creating…"
 msgstr ""
 
-#: assets/admin/ConnectPanel.js:284
+#: assets/admin/ConnectPanel.js:315
 msgid "Create application password"
 msgstr ""
 
-#: assets/admin/ConnectPanel.js:294
+#: assets/admin/ConnectPanel.js:325
 msgid "Delete every password Shaped Kit made for your user, including the one saved in this browser. Passwords you made yourself are not touched."
 msgstr ""
 
-#: assets/admin/ConnectPanel.js:300
+#: assets/admin/ConnectPanel.js:331
 msgid "Revoking…"
 msgstr ""
 
-#: assets/admin/ConnectPanel.js:301
+#: assets/admin/ConnectPanel.js:332
 msgid "Revoke all Shaped Kit passwords"
 msgstr ""
 
-#: assets/admin/ConnectPanel.js:313
+#: assets/admin/ConnectPanel.js:344
 msgid "Manage passwords"
 msgstr ""
 
 #. translators: %s: the name the password was given.
-#: assets/admin/ConnectPanel.js:329
+#: assets/admin/ConnectPanel.js:360
 #, js-format
 msgid "Created \"%s\". WordPress shows this password only once, so copy the text below now."
 msgstr ""
 
-#: assets/admin/ConnectPanel.js:352
+#: assets/admin/ConnectPanel.js:383
 msgid "Username"
 msgstr ""
 
-#: assets/admin/ConnectPanel.js:364
+#: assets/admin/ConnectPanel.js:395
 msgid "Application password"
 msgstr ""
 
-#: assets/admin/ConnectPanel.js:387
+#: assets/admin/ConnectPanel.js:418
 msgid "Hide"
 msgstr ""
 
-#: assets/admin/ConnectPanel.js:388
+#: assets/admin/ConnectPanel.js:419
 msgid "Show"
 msgstr ""
 
-#: assets/admin/ConnectPanel.js:394
+#: assets/admin/ConnectPanel.js:425
 msgid "Remove the password from this page and this browser"
 msgstr ""
 
-#: assets/admin/ConnectPanel.js:400
+#: assets/admin/ConnectPanel.js:431
 msgid "Clear"
 msgstr ""
 
 #. translators: %d: hours the password stays in this browser.
-#: assets/admin/ConnectPanel.js:411
+#: assets/admin/ConnectPanel.js:442
 #, js-format
 msgid "Saved in this browser for up to %d hour, so a refresh keeps it. Clear removes it now."
 msgid_plural "Saved in this browser for up to %d hours, so a refresh keeps it. Clear removes it now."
 msgstr[0] ""
 msgstr[1] ""
 
-#: assets/admin/ConnectPanel.js:445
+#: assets/admin/ConnectPanel.js:476
 msgid "Snippet configuration scope"
 msgstr ""
 
 #. translators: %s: product name
-#: assets/admin/ConnectPanel.js:459
+#: assets/admin/ConnectPanel.js:490
 #, js-format
 msgid "%s only"
 msgstr ""
 
 #. translators: %d: count of enabled products
-#: assets/admin/ConnectPanel.js:472
+#: assets/admin/ConnectPanel.js:503
 #, js-format
 msgid "All enabled (%d)"
 msgstr ""
 
-#: assets/admin/ConnectPanel.js:491
+#: assets/admin/ConnectPanel.js:522
 msgid "Local site with a self-signed certificate (turns off TLS checks for this client)"
 msgstr ""
 
-#: assets/admin/ConnectPanel.js:523
-#: assets/admin/ProductCard.js:123
-#: assets/admin/ProductCard.js:205
-#: assets/admin/ProductCard.js:265
+#: assets/admin/ConnectPanel.js:554
+#: assets/admin/ProductCard.js:131
+#: assets/admin/ProductCard.js:213
+#: assets/admin/ProductCard.js:273
 #: assets/admin/SharedProductSettingsTab.js:290
 #: assets/admin/SharedProductSettingsTab.js:467
 msgid "Copied"
 msgstr ""
 
-#: assets/admin/ConnectPanel.js:524
+#: assets/admin/ConnectPanel.js:555
 msgid "Copy snippet"
 msgstr ""
 
-#: assets/admin/ConnectPanel.js:533
+#: assets/admin/ConnectPanel.js:563
+msgid "Download as file"
+msgstr ""
+
+#: assets/admin/ConnectPanel.js:573
 msgid "Testing…"
 msgstr ""
 
-#: assets/admin/ConnectPanel.js:534
+#: assets/admin/ConnectPanel.js:574
 msgid "Test connection"
 msgstr ""
 
-#: assets/admin/ConnectPanel.js:561
+#. translators: 1: downloaded file name, 2: the client's own configuration file
+#: assets/admin/ConnectPanel.js:581
+#, js-format
+msgid "The file %1$s holds only these servers. Merge them into %2$s; do not replace that file, or its other servers and settings are lost. It contains your application password: delete it once merged."
+msgstr ""
+
+#: assets/admin/ConnectPanel.js:614
 #: assets/admin/DiagnosticsPanel.js:525
 msgid "Fix:"
 msgstr ""
 
-#: assets/admin/ConnectPanel.js:578
+#: assets/admin/ConnectPanel.js:631
 msgid "Turn on a product above to get something to paste."
 msgstr ""
 
-#: assets/admin/ConnectPanel.js:593
+#: assets/admin/ConnectPanel.js:646
 #: assets/admin/DiagnosticsPanel.js:144
 msgid "Environment & Server Diagnostics"
 msgstr ""
 
-#: assets/admin/ConnectPanel.js:600
+#: assets/admin/ConnectPanel.js:653
 #: assets/admin/DiagnosticsPanel.js:151
 msgid "Checks whether your host environment meets core MCP requirements"
 msgstr ""
 
-#: assets/admin/ConnectPanel.js:610
+#: assets/admin/ConnectPanel.js:663
 #: assets/admin/DiagnosticsPanel.js:177
 msgid "Environment Type"
 msgstr ""
 
-#: assets/admin/ConnectPanel.js:623
+#: assets/admin/ConnectPanel.js:676
 #: assets/admin/DiagnosticsPanel.js:190
 msgid "Local environment active (WP_ENVIRONMENT_TYPE=local)."
 msgstr ""
 
-#: assets/admin/ConnectPanel.js:627
+#: assets/admin/ConnectPanel.js:680
 #: assets/admin/DiagnosticsPanel.js:199
 msgid "Non-local environment. Plain HTTP disables app passwords."
 msgstr ""
 
-#: assets/admin/ConnectPanel.js:636
+#: assets/admin/ConnectPanel.js:689
 #: assets/admin/DiagnosticsPanel.js:208
 msgid "SSL / HTTPS"
 msgstr ""
 
-#: assets/admin/ConnectPanel.js:646
+#: assets/admin/ConnectPanel.js:699
 #: assets/admin/DiagnosticsPanel.js:218
 msgid "Active (HTTPS)"
 msgstr ""
 
-#: assets/admin/ConnectPanel.js:647
+#: assets/admin/ConnectPanel.js:700
 #: assets/admin/DiagnosticsPanel.js:219
 msgid "Inactive (HTTP)"
 msgstr ""
 
-#: assets/admin/ConnectPanel.js:651
+#: assets/admin/ConnectPanel.js:704
 #: assets/admin/DiagnosticsPanel.js:223
 msgid "HTTPS is enabled for secure communication."
 msgstr ""
 
-#: assets/admin/ConnectPanel.js:655
+#: assets/admin/ConnectPanel.js:708
 #: assets/admin/DiagnosticsPanel.js:227
 msgid "Plain HTTP. If behind an SSL proxy, forward X-Forwarded-Proto and configure wp-config.php."
 msgstr ""
 
-#: assets/admin/ConnectPanel.js:664
+#: assets/admin/ConnectPanel.js:717
 #: assets/admin/DiagnosticsPanel.js:236
 msgid "Application Passwords"
 msgstr ""
 
-#: assets/admin/ConnectPanel.js:674
+#: assets/admin/ConnectPanel.js:727
 #: assets/admin/DiagnosticsPanel.js:246
 msgid "Available"
 msgstr ""
 
-#: assets/admin/ConnectPanel.js:675
+#: assets/admin/ConnectPanel.js:728
 #: assets/admin/DiagnosticsPanel.js:247
 msgid "Disabled"
 msgstr ""
 
-#: assets/admin/ConnectPanel.js:679
+#: assets/admin/ConnectPanel.js:732
 #: assets/admin/DiagnosticsPanel.js:251
 msgid "Core application passwords are ready."
 msgstr ""
 
-#: assets/admin/ConnectPanel.js:683
+#: assets/admin/ConnectPanel.js:736
 #: assets/admin/DiagnosticsPanel.js:255
 msgid "Disabled by WordPress. Requires HTTPS or WP_ENVIRONMENT_TYPE=local."
 msgstr ""
 
-#: assets/admin/ConnectPanel.js:692
+#: assets/admin/ConnectPanel.js:745
 #: assets/admin/DiagnosticsPanel.js:264
 msgid "Authorization Header"
 msgstr ""
 
-#: assets/admin/ConnectPanel.js:706
+#: assets/admin/ConnectPanel.js:759
 #: assets/admin/DiagnosticsPanel.js:278
 msgid "Passed to PHP"
 msgstr ""
 
-#: assets/admin/ConnectPanel.js:708
+#: assets/admin/ConnectPanel.js:761
 #: assets/admin/DiagnosticsPanel.js:280
 msgid "Blocked by Host"
 msgstr ""
 
-#: assets/admin/ConnectPanel.js:710
+#: assets/admin/ConnectPanel.js:763
 #: assets/admin/DiagnosticsPanel.js:282
 msgid "Blocked Upstream"
 msgstr ""
 
-#: assets/admin/ConnectPanel.js:711
+#: assets/admin/ConnectPanel.js:764
 #: assets/admin/DiagnosticsPanel.js:283
 msgid "Probe via Doctor"
 msgstr ""
 
-#: assets/admin/ConnectPanel.js:715
+#: assets/admin/ConnectPanel.js:768
 #: assets/admin/DiagnosticsPanel.js:287
 msgid "Web server forwarded credentials to PHP successfully."
 msgstr ""
 
-#: assets/admin/ConnectPanel.js:720
+#: assets/admin/ConnectPanel.js:773
 #: assets/admin/DiagnosticsPanel.js:292
 msgid "Host stripped the header. Fix via .htaccess or nginx config."
 msgstr ""
 
-#: assets/admin/ConnectPanel.js:725
+#: assets/admin/ConnectPanel.js:778
 #: assets/admin/DiagnosticsPanel.js:297
 msgid "Blocked before reaching WordPress (e.g. firewall or site-wide basic auth)."
 msgstr ""
 
-#: assets/admin/ConnectPanel.js:729
+#: assets/admin/ConnectPanel.js:782
 msgid "Click \"Test connection\" to probe live header transmission."
 msgstr ""
 
-#: assets/admin/ConnectPanel.js:746
+#: assets/admin/ConnectPanel.js:799
 msgid "Trouble connecting or got a 401 Unauthorized error?"
 msgstr ""
 
-#: assets/admin/ConnectPanel.js:752
+#: assets/admin/ConnectPanel.js:805
 msgid "Review web server configuration recipes, client quirks, and reverse proxy setup in the Diagnostics tab."
 msgstr ""
 
-#: assets/admin/ConnectPanel.js:765
+#: assets/admin/ConnectPanel.js:818
 msgid "View Diagnostics & Troubleshooting"
 msgstr ""
 
@@ -843,8 +1066,8 @@ msgid "Copied!"
 msgstr ""
 
 #: assets/admin/DiagnosticsPanel.js:45
-#: assets/admin/ProductCard.js:124
-#: assets/admin/ProductCard.js:206
+#: assets/admin/ProductCard.js:132
+#: assets/admin/ProductCard.js:214
 msgid "Copy"
 msgstr ""
 
@@ -1198,92 +1421,92 @@ msgstr ""
 msgid "Tools available"
 msgstr ""
 
-#: assets/admin/ProductCard.js:52
-#: assets/admin/ProductCard.js:166
+#: assets/admin/ProductCard.js:60
+#: assets/admin/ProductCard.js:174
 msgid "Pro"
 msgstr ""
 
-#: assets/admin/ProductCard.js:53
+#: assets/admin/ProductCard.js:61
 msgid "Free"
 msgstr ""
 
 #. translators: %s: product name.
-#: assets/admin/ProductCard.js:67
+#: assets/admin/ProductCard.js:75
 #, js-format
 msgid "Let AI agents use %s"
 msgstr ""
 
-#: assets/admin/ProductCard.js:90
+#: assets/admin/ProductCard.js:98
 msgid "Turn this on in the product's own settings."
 msgstr ""
 
-#: assets/admin/ProductCard.js:104
+#: assets/admin/ProductCard.js:112
 msgid "Endpoint"
 msgstr ""
 
-#: assets/admin/ProductCard.js:111
+#: assets/admin/ProductCard.js:119
 msgid "MCP endpoint address"
 msgstr ""
 
-#: assets/admin/ProductCard.js:130
+#: assets/admin/ProductCard.js:138
 msgid "Tools"
 msgstr ""
 
-#: assets/admin/ProductCard.js:141
+#: assets/admin/ProductCard.js:149
 msgid "Hide tools list"
 msgstr ""
 
-#: assets/admin/ProductCard.js:142
+#: assets/admin/ProductCard.js:150
 msgid "View tools & sample prompts"
 msgstr ""
 
 #. translators: %s: product name
-#: assets/admin/ProductCard.js:154
+#: assets/admin/ProductCard.js:162
 #, js-format
 msgid "Available tools for %s"
 msgstr ""
 
-#: assets/admin/ProductCard.js:174
+#: assets/admin/ProductCard.js:182
 msgid "Open this tool in Try a tool"
 msgstr ""
 
-#: assets/admin/ProductCard.js:186
+#: assets/admin/ProductCard.js:194
 msgid "Try in Tester"
 msgstr ""
 
-#: assets/admin/ProductCard.js:192
+#: assets/admin/ProductCard.js:200
 msgid "Example prompts for AI:"
 msgstr ""
 
-#: assets/admin/ProductCard.js:201
+#: assets/admin/ProductCard.js:209
 msgid "Copy prompt"
 msgstr ""
 
-#: assets/admin/ProductCard.js:215
+#: assets/admin/ProductCard.js:223
 msgid "Try a starter:"
 msgstr ""
 
-#: assets/admin/ProductCard.js:223
+#: assets/admin/ProductCard.js:231
 msgid "Open this starter in Try a tool"
 msgstr ""
 
-#: assets/admin/ProductCard.js:245
+#: assets/admin/ProductCard.js:253
 msgid "Sample JSON input & expected output"
 msgstr ""
 
-#: assets/admin/ProductCard.js:252
+#: assets/admin/ProductCard.js:260
 msgid "Sample JSON input (for Try a tool):"
 msgstr ""
 
-#: assets/admin/ProductCard.js:257
+#: assets/admin/ProductCard.js:265
 msgid "Copy sample JSON"
 msgstr ""
 
-#: assets/admin/ProductCard.js:266
+#: assets/admin/ProductCard.js:274
 msgid "Copy JSON"
 msgstr ""
 
-#: assets/admin/ProductCard.js:277
+#: assets/admin/ProductCard.js:285
 #: assets/admin/ToolTester.js:417
 msgid "Expected Success Output (HTTP 200)"
 msgstr ""

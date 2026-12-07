@@ -241,4 +241,58 @@ final class OauthEndpointIntegrationTest extends WP_UnitTestCase {
 		$this->assertFalse( Endpoint::is_live_product( 'demo' ) );
 		$this->assertSame( '', Endpoint::slug_from_request( '/wp-json/demo/mcp', array() ) );
 	}
+
+	/**
+	 * Issuer and Kit REST URLs come from the stored home URL, never the request; the issuer has no path.
+	 *
+	 * @return void
+	 */
+	public function test_issuer_and_rest_urls_ignore_the_request(): void {
+		update_option( 'home', 'HTTPS://Site.Example:8443/blog/' );
+		$_SERVER['HTTP_HOST']   = 'evil.example';
+		$_SERVER['SERVER_NAME'] = 'evil.example';
+		$_SERVER['HTTPS']       = 'off';
+
+		$this->assertSame( 'https://site.example:8443', Endpoint::issuer() );
+		$this->assertSame( 'https://site.example:8443/blog/wp-json/shaped-kit/v1/oauth/token', Endpoint::rest_url( 'shaped-kit/v1/oauth/token' ) );
+		$this->assertSame( 'https://site.example:8443/blog/wp-json/shaped-kit/v1/oauth/token', Endpoint::rest_url( '/shaped-kit/v1/oauth/token' ) );
+
+		$prefix = static function () {
+			return 'api';
+		};
+		add_filter( 'rest_url_prefix', $prefix );
+		$this->assertSame( 'https://site.example:8443/blog/api/shaped-kit/v1/oauth/token', Endpoint::rest_url( 'shaped-kit/v1/oauth/token' ) );
+		remove_filter( 'rest_url_prefix', $prefix );
+
+		$broken = static function () {
+			return 'not a url';
+		};
+		add_filter( 'pre_option_home', $broken );
+		$this->assertSame( '', Endpoint::issuer() );
+		$this->assertSame( '', Endpoint::rest_url( 'shaped-kit/v1/oauth/token' ) );
+		remove_filter( 'pre_option_home', $broken );
+	}
+
+	/**
+	 * The wp-admin URL follows the stored site URL, which may differ from home, and not the request: core's
+	 * admin_url() would switch to https on an https request or under FORCE_SSL_ADMIN.
+	 *
+	 * @return void
+	 */
+	public function test_admin_url_uses_the_stored_site_url(): void {
+		update_option( 'home', 'https://site.example' );
+		update_option( 'siteurl', 'HTTP://Site.Example/wp/' );
+		$_SERVER['HTTP_HOST'] = 'evil.example';
+		$_SERVER['HTTPS']     = 'on';
+
+		$this->assertSame( 'http://site.example/wp/wp-admin/admin.php?page=shaped-kit-authorize', Endpoint::admin_url( 'admin.php?page=shaped-kit-authorize' ) );
+		$this->assertSame( 'http://site.example/wp/wp-admin/admin.php?page=x', Endpoint::admin_url( '/admin.php?page=x' ) );
+
+		$broken = static function () {
+			return '';
+		};
+		add_filter( 'pre_option_siteurl', $broken );
+		$this->assertSame( '', Endpoint::admin_url( 'admin.php?page=shaped-kit-authorize' ) );
+		remove_filter( 'pre_option_siteurl', $broken );
+	}
 }

@@ -11,6 +11,9 @@
  * - get_home_url() picks https whenever the current request is https (wp-includes/link-template.php:
  *   3471-3479), and rest_url() does the same (wp-includes/rest-api.php:561-566). Both depend on the
  *   request, so neither is used here. Products report their endpoint through rest_url().
+ * - admin_url() is get_site_url( null, 'wp-admin/', 'admin' ) (wp-includes/link-template.php:3590), and
+ *   the 'admin' scheme follows is_ssl() and force_ssl_admin() (link-template.php:3935-3936). So the
+ *   wp-admin URL is built from the stored `siteurl` option instead, like the others from `home`.
  * - REST URL shapes: `{home}/{prefix}/…` and `{home}/index.php/{prefix}/…` (rewrite rules,
  *   wp-includes/rest-api.php:226-229), or `?rest_route=` on any URL. rest_get_url_prefix():
  *   rest-api.php:513 (`rest_url_prefix` filter).
@@ -59,13 +62,50 @@ final class Endpoint {
 	 * @return string
 	 */
 	public static function endpoint_url( string $slug ): string {
-		$home = self::home();
+		return self::rest_url( $slug . '/mcp' );
+	}
+
+	/**
+	 * The OAuth issuer: the stored home URL's origin, with no path (D-O6). Empty when the home URL has no
+	 * scheme or host.
+	 *
+	 * @return string
+	 */
+	public static function issuer(): string {
+		return self::parsed( 'home' )['origin'];
+	}
+
+	/**
+	 * Pretty REST URL of a route, built like endpoint_url(). Empty when the home URL has no scheme or host.
+	 *
+	 * @param string $route Route without the REST prefix, such as `shaped-kit/v1/oauth/token`.
+	 * @return string
+	 */
+	public static function rest_url( string $route ): string {
+		$home = self::parsed( 'home' );
 
 		if ( '' === $home['origin'] ) {
 			return '';
 		}
 
-		return $home['origin'] . $home['path'] . '/' . self::prefix() . '/' . $slug . '/mcp';
+		return $home['origin'] . $home['path'] . '/' . self::prefix() . '/' . ltrim( $route, '/' );
+	}
+
+	/**
+	 * URL of a wp-admin path from the stored site URL, which can differ from the home URL when WordPress
+	 * lives in its own folder. Empty when the site URL has no scheme or host.
+	 *
+	 * @param string $path Path under wp-admin, such as `admin.php?page=shaped-kit-authorize`.
+	 * @return string
+	 */
+	public static function admin_url( string $path ): string {
+		$site = self::parsed( 'siteurl' );
+
+		if ( '' === $site['origin'] ) {
+			return '';
+		}
+
+		return $site['origin'] . $site['path'] . '/wp-admin/' . ltrim( $path, '/' );
 	}
 
 	/**
@@ -138,7 +178,7 @@ final class Endpoint {
 		// Not decoded: core matches the raw path first (wp-includes/class-wp.php:238), so `demo%2Fmcp` is
 		// dispatched as that literal route, not as `/demo/mcp`.
 		$path = isset( $parts['path'] ) ? (string) $parts['path'] : '';
-		$home = self::home()['path'];
+		$home = self::parsed( 'home' )['path'];
 
 		foreach ( array( $home . '/' . self::prefix() . '/', $home . '/index.php/' . self::prefix() . '/' ) as $base ) {
 			if ( 0 === strpos( $path, $base ) ) {
@@ -150,13 +190,14 @@ final class Endpoint {
 	}
 
 	/**
-	 * The stored home URL as an origin (`https://host[:port]`, lower case) and a path with no trailing
-	 * slash.
+	 * A stored URL option (`home` or `siteurl`) as an origin (`https://host[:port]`, lower case) and a path
+	 * with no trailing slash.
 	 *
+	 * @param string $option Option name.
 	 * @return array{origin:string,path:string}
 	 */
-	private static function home(): array {
-		$parts = wp_parse_url( (string) get_option( 'home' ) );
+	private static function parsed( string $option ): array {
+		$parts = wp_parse_url( (string) get_option( $option ) );
 
 		if ( ! is_array( $parts ) || empty( $parts['scheme'] ) || empty( $parts['host'] ) ) {
 			return array(

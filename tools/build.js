@@ -1,5 +1,5 @@
 /**
- * Builds the admin dashboard without ever leaving `build/admin` empty.
+ * Builds the admin dashboard and the OAuth consent screen without ever leaving their build folders empty.
  *
  * `wp-scripts build` empties its output folder before it writes (`output.clean` in
  * `@wordpress/scripts/config/webpack.config.js`). Anyone who opens the AI & MCP page while a build runs then
@@ -10,8 +10,10 @@
  *   build/admin         the live build, replaced by one rename at the end
  *   build/.admin-prev   the old build for a moment, then deleted
  *
- * A failed or incomplete build leaves `build/admin` exactly as it was. `npm run build` runs this file, and so
- * does `npm run package`, whose `package:verify` step is still the gate on what goes into the zip.
+ * The consent screen (`build/authorize`) is built the same way, as a separate bundle, so the consent page
+ * loads only what it shows. A failed or incomplete build leaves its live folder exactly as it was.
+ * `npm run build` runs this file, and so does `npm run package`, whose `package:verify` step is still the
+ * gate on what goes into the zip.
  * `npm start` (watch mode) still writes to `build/admin` directly: it is for development, not for a release.
  *
  * @package ShapedKit
@@ -29,13 +31,27 @@ const { spawnSync } = require( 'child_process' );
 const REQUIRED = [ 'index.js', 'index.asset.php', 'style-index.css' ];
 
 /**
+ * What is built: each entry into its own folder under `build/`. The consent screen imports no stylesheet,
+ * so it has no CSS file to require.
+ */
+const TARGETS = [
+	{ name: 'admin', entry: 'assets/admin/index.js', required: REQUIRED },
+	{
+		name: 'authorize',
+		entry: 'assets/admin/authorize/index.js',
+		required: [ 'index.js', 'index.asset.php' ],
+	},
+];
+
+/**
  * Run `wp-scripts build` into a folder.
  *
  * @param {string} root      Plugin folder.
  * @param {string} outputDir Folder the build is written to.
+ * @param {string} entry     Entry file, relative to the plugin folder.
  * @return {boolean} Whether the build exited with status 0.
  */
-const wpScriptsBuild = ( root, outputDir ) => {
+const wpScriptsBuild = ( root, outputDir, entry ) => {
 	const bin = require.resolve( '@wordpress/scripts/bin/wp-scripts.js', {
 		paths: [ root ],
 	} );
@@ -44,7 +60,7 @@ const wpScriptsBuild = ( root, outputDir ) => {
 		[
 			bin,
 			'build',
-			'assets/admin/index.js',
+			entry,
 			`--output-path=${ path.relative( root, outputDir ) }`,
 		],
 		{ cwd: root, stdio: 'inherit' }
@@ -56,11 +72,12 @@ const wpScriptsBuild = ( root, outputDir ) => {
 /**
  * Required files that are missing or empty in a folder.
  *
- * @param {string} dir Folder to look in.
+ * @param {string}   dir      Folder to look in.
+ * @param {string[]} required File names that must be there.
  * @return {string[]} File names.
  */
-const missingFiles = ( dir ) =>
-	REQUIRED.filter( ( name ) => {
+const missingFiles = ( dir, required = REQUIRED ) =>
+	required.filter( ( name ) => {
 		try {
 			return fs.statSync( path.join( dir, name ) ).size === 0;
 		} catch ( failure ) {
@@ -74,18 +91,20 @@ const remove = ( dir ) => fs.rmSync( dir, { recursive: true, force: true } );
  * Build, check, then swap.
  *
  * @param {Object}   options
- * @param {string}   options.root  Plugin folder.
- * @param {Function} options.build `( root, outputDir ) => boolean`. Replaced only by tests.
+ * @param {string}   options.root   Plugin folder.
+ * @param {Function} options.build  `( root, outputDir, entry ) => boolean`. Replaced only by tests.
+ * @param {Object}   options.target One of TARGETS; the dashboard unless given.
  * @return {{ok: boolean, reason?: string, missing?: string[]}} The outcome.
  */
 const safeBuild = ( {
 	root = path.resolve( __dirname, '..' ),
 	build = wpScriptsBuild,
+	target = TARGETS[ 0 ],
 } = {} ) => {
 	const buildDir = path.join( root, 'build' );
-	const live = path.join( buildDir, 'admin' );
-	const next = path.join( buildDir, '.admin-next' );
-	const prev = path.join( buildDir, '.admin-prev' );
+	const live = path.join( buildDir, target.name );
+	const next = path.join( buildDir, `.${ target.name }-next` );
+	const prev = path.join( buildDir, `.${ target.name }-prev` );
 
 	fs.mkdirSync( buildDir, { recursive: true } );
 
@@ -93,12 +112,12 @@ const safeBuild = ( {
 	remove( next );
 	remove( prev );
 
-	if ( ! build( root, next ) ) {
+	if ( ! build( root, next, target.entry ) ) {
 		remove( next );
 		return { ok: false, reason: 'build_failed' };
 	}
 
-	const missing = missingFiles( next );
+	const missing = missingFiles( next, target.required );
 	if ( missing.length > 0 ) {
 		remove( next );
 		return { ok: false, reason: 'incomplete', missing };
@@ -127,28 +146,33 @@ const safeBuild = ( {
 };
 
 if ( require.main === module ) {
-	let outcome;
+	// One target at a time; the first failure stops the run, and every live folder keeps its last build.
+	for ( const target of TARGETS ) {
+		let outcome;
 
-	try {
-		outcome = safeBuild();
-	} catch ( failure ) {
-		console.error(
-			`Could not put the new build in place: ${ failure.message }`
-		); // eslint-disable-line no-console
-		process.exit( 1 );
-	}
+		try {
+			outcome = safeBuild( { target } );
+		} catch ( failure ) {
+			console.error(
+				`Could not put the new build/${ target.name } in place: ${ failure.message }`
+			); // eslint-disable-line no-console
+			process.exit( 1 );
+		}
 
-	if ( ! outcome.ok ) {
-		console.error(
-			// eslint-disable-line no-console
-			outcome.reason === 'incomplete'
-				? `The build is incomplete (missing or empty: ${ outcome.missing.join(
-						', '
-				  ) }). build/admin was left as it was.`
-				: 'The build failed. build/admin was left as it was.'
-		);
-		process.exit( 1 );
+		if ( ! outcome.ok ) {
+			console.error(
+				// eslint-disable-line no-console
+				outcome.reason === 'incomplete'
+					? `The build of build/${
+							target.name
+					  } is incomplete (missing or empty: ${ outcome.missing.join(
+							', '
+					  ) }). It was left as it was.`
+					: `The build of build/${ target.name } failed. It was left as it was.`
+			);
+			process.exit( 1 );
+		}
 	}
 }
 
-module.exports = { safeBuild, missingFiles, REQUIRED };
+module.exports = { safeBuild, missingFiles, REQUIRED, TARGETS };

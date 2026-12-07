@@ -6,7 +6,7 @@
  *
  * Risk covered: a release that installs but does not work (no dashboard build, an adapter file missing,
  * a class left out), one that ships what it should not (docs, tests, the JS sources, node_modules), or
- * one whose build quietly lost the dependency that carries the REST nonce.
+ * one whose build (dashboard or consent screen) quietly lost the dependency that carries the REST nonce.
  *
  * @package ShapedKit
  */
@@ -61,6 +61,8 @@ $good_files = array_merge(
 		'build/admin/index.js',
 		'build/admin/index.asset.php',
 		'build/admin/style-index.css',
+		'build/authorize/index.js',
+		'build/authorize/index.asset.php',
 		'languages/shaped-kit.pot',
 	),
 	$src,
@@ -75,11 +77,12 @@ $prefix     = function ( array $files ) {
 	);
 };
 $expect     = array(
-	'root'     => 'shaped-kit',
-	'src'      => $src,
-	'libs'     => $libs,
-	'asset'    => "<?php return array('dependencies' => array('react-jsx-runtime','wp-api-fetch','wp-element','wp-i18n'),'version' => 'x');",
-	'versions' => array(
+	'root'            => 'shaped-kit',
+	'src'             => $src,
+	'libs'            => $libs,
+	'asset'           => "<?php return array('dependencies' => array('react-jsx-runtime','wp-api-fetch','wp-element','wp-i18n'),'version' => 'x');",
+	'authorize_asset' => "<?php return array('dependencies' => array('react-jsx-runtime','wp-api-fetch','wp-element','wp-i18n'),'version' => 'y');",
+	'versions'        => array(
 		'header'   => '0.1.0',
 		'constant' => '0.1.0',
 		'package'  => '0.1.0',
@@ -98,6 +101,12 @@ $no_build = array_values( array_diff( $good_files, array( 'build/admin/index.js'
 $found    = $problems( $no_build );
 $check( 'no dashboard build is reported', $has( $found, 'Missing: build/admin/index.js' ), true );
 $check( 'no build stylesheet is reported', $has( $found, 'Missing: build/admin/style-index.css' ), true );
+
+$no_consent = array_values( array_diff( $good_files, array( 'build/authorize/index.js', 'build/authorize/index.asset.php' ) ) );
+$found      = $problems( $no_consent );
+$check( 'no consent screen build is reported', $has( $found, 'Missing: build/authorize/index.js' ), true );
+$check( 'nor its asset file', $has( $found, 'Missing: build/authorize/index.asset.php' ), true );
+$check( 'the consent screen needs no stylesheet', $problems( $good_files ), array() );
 
 $no_adapter = array_values( array_diff( $good_files, array( 'libs/mcp-adapter/includes/Core/McpAdapter.php' ) ) );
 $found      = $problems( $no_adapter );
@@ -132,6 +141,10 @@ $check( 'no root folder at all is reported', $has( shaped_kit_package_problems( 
 $check( 'a build that lost wp-api-fetch', $has( $problems( $good_files, array( 'asset' => "array('dependencies' => array('wp-element'))" ) ), 'no longer depends on wp-api-fetch' ), true );
 $check( 'a build that lost wp-element', $has( $problems( $good_files, array( 'asset' => "array('dependencies' => array('wp-api-fetch'))" ) ), 'no longer depends on wp-element' ), true );
 $check( 'an asset file that is empty', $has( $problems( $good_files, array( 'asset' => '' ) ), 'no longer depends on wp-api-fetch' ), true );
+$check( 'a consent build that lost wp-api-fetch', $problems( $good_files, array( 'authorize_asset' => "array('dependencies' => array('wp-element'))" ) ), array( 'The consent screen build no longer depends on wp-api-fetch (see build/authorize/index.asset.php).' ) );
+$check( 'a consent build that lost wp-element', $problems( $good_files, array( 'authorize_asset' => "array('dependencies' => array('wp-api-fetch'))" ) ), array( 'The consent screen build no longer depends on wp-element (see build/authorize/index.asset.php).' ) );
+$check( 'an empty consent asset file names both', count( $problems( $good_files, array( 'authorize_asset' => '' ) ) ), 2 );
+$check( 'the dashboard check does not read the consent asset', $has( $problems( $good_files, array( 'asset' => '' ) ), 'The consent screen build' ), false );
 
 // Versions.
 $drift = function ( array $versions ) use ( $problems, $good_files ) {

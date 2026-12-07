@@ -6,9 +6,13 @@
  * @package ShapedKit
  */
 
+use ShapedKit\Admin\AuthorizePage;
 use ShapedKit\Oauth\BearerAuth;
+use ShapedKit\Oauth\Cleanup;
 use ShapedKit\Oauth\Endpoint;
+use ShapedKit\Oauth\Lifecycle;
 use ShapedKit\Oauth\Schema;
+use ShapedKit\Oauth\WellKnown;
 use ShapedKit\Rest\OauthController;
 
 /**
@@ -45,8 +49,9 @@ final class OauthLifecycleIntegrationTest extends WP_UnitTestCase {
 	}
 
 	/**
-	 * Loading the plugin registers the Bearer filters where core's Application Password ones sit, and the
-	 * table upgrade on every request.
+	 * Loading the plugin registers the Bearer filters where core's Application Password ones sit, the
+	 * table upgrade on every request, discovery, the consent page, the events that end connections and the
+	 * daily cleanup.
 	 *
 	 * @return void
 	 */
@@ -54,7 +59,31 @@ final class OauthLifecycleIntegrationTest extends WP_UnitTestCase {
 		$this->assertSame( 20, has_filter( 'determine_current_user', array( BearerAuth::class, 'authenticate' ) ) );
 		$this->assertSame( 90, has_filter( 'rest_authentication_errors', array( BearerAuth::class, 'check_errors' ) ) );
 		$this->assertSame( 10, has_action( 'plugins_loaded', array( Schema::class, 'maybe_upgrade' ) ) );
+		$this->assertSame( 10, has_filter( 'do_parse_request', array( WellKnown::class, 'on_parse_request' ) ) );
+		$this->assertSame( 10, has_action( 'admin_menu', array( AuthorizePage::class, 'add_page' ) ) );
+		$this->assertSame( 10, has_action( 'admin_enqueue_scripts', array( AuthorizePage::class, 'enqueue' ) ) );
+		$this->assertSame( 10, has_action( 'deleted_user', array( Lifecycle::class, 'revoke_user' ) ) );
+		$this->assertSame( 10, has_action( 'wp_set_password', array( Lifecycle::class, 'on_password_set' ) ) );
+		$this->assertSame( 10, has_action( 'update_option_' . Endpoint::OPTION_ENABLED, array( Lifecycle::class, 'on_switch_changed' ) ) );
+		$this->assertSame( 10, has_action( 'init', array( Cleanup::class, 'register' ) ) );
+		$this->assertSame( 10, has_action( Cleanup::CRON_HOOK, array( Cleanup::class, 'run' ) ) );
 		$this->assertFalse( Endpoint::enabled(), 'OAuth is off on a fresh site (FR-S1).' );
+	}
+
+	/**
+	 * Deactivating the plugin removes the cleanup schedule; the tables and connections stay (plan 4.7).
+	 *
+	 * @return void
+	 */
+	public function test_deactivation_removes_the_cleanup_schedule(): void {
+		Schema::install();
+		Cleanup::register();
+		$this->assertNotFalse( wp_next_scheduled( Cleanup::CRON_HOOK ) );
+
+		do_action( 'deactivate_' . plugin_basename( SHAPED_KIT_FILE ), false );
+
+		$this->assertFalse( wp_next_scheduled( Cleanup::CRON_HOOK ) );
+		$this->assertTrue( $this->exists( Schema::grants_table() ) );
 	}
 
 	/**
@@ -90,7 +119,9 @@ final class OauthLifecycleIntegrationTest extends WP_UnitTestCase {
 			}
 			Schema::install();
 			update_option( Endpoint::OPTION_ENABLED, '1' );
+			Cleanup::register();
 			$this->assertTrue( $this->exists( Schema::tokens_table() ), "Site {$site} has the tables before uninstall." );
+			$this->assertNotFalse( wp_next_scheduled( Cleanup::CRON_HOOK ), "Site {$site} has the cleanup before uninstall." );
 			if ( is_multisite() ) {
 				restore_current_blog();
 			}
@@ -106,10 +137,14 @@ final class OauthLifecycleIntegrationTest extends WP_UnitTestCase {
 				switch_to_blog( $site );
 			}
 			$left = array(
+				'clients' => $this->exists( Schema::clients_table() ),
+				'pending' => $this->exists( Schema::pending_table() ),
 				'grants'  => $this->exists( Schema::grants_table() ),
+				'codes'   => $this->exists( Schema::codes_table() ),
 				'tokens'  => $this->exists( Schema::tokens_table() ),
 				'version' => get_option( Schema::OPTION_VERSION ),
 				'switch'  => get_option( Endpoint::OPTION_ENABLED ),
+				'cleanup' => wp_next_scheduled( Cleanup::CRON_HOOK ),
 			);
 			if ( is_multisite() ) {
 				restore_current_blog();
@@ -117,10 +152,14 @@ final class OauthLifecycleIntegrationTest extends WP_UnitTestCase {
 
 			$this->assertSame(
 				array(
+					'clients' => false,
+					'pending' => false,
 					'grants'  => false,
+					'codes'   => false,
 					'tokens'  => false,
 					'version' => false,
 					'switch'  => false,
+					'cleanup' => false,
 				),
 				$left,
 				"Site {$site}."
@@ -148,6 +187,9 @@ final class OauthLifecycleIntegrationTest extends WP_UnitTestCase {
 
 		$this->assertSame(
 			array(
+				'/shaped-kit/v1' . OauthController::TOKEN_ROUTE    => array( array( 'POST' ) ),
+				'/shaped-kit/v1' . OauthController::REVOKE_ROUTE   => array( array( 'POST' ) ),
+				'/shaped-kit/v1' . AuthorizePage::DECISION_ROUTE   => array( array( 'POST' ) ),
 				'/shaped-kit/v1' . OauthController::METADATA_ROUTE => array( array( 'GET' ) ),
 			),
 			$oauth

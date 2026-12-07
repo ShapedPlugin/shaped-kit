@@ -1,0 +1,278 @@
+<?php
+/**
+ * OAuth discovery under `/.well-known/`: exact paths only, only while OAuth is on, built from stored
+ * options, advertising only what is built, and writing nothing (plan 5.3).
+ *
+ * @package ShapedKit
+ */
+
+use ShapedKit\Oauth\Endpoint;
+use ShapedKit\Oauth\WellKnown;
+use ShapedKit\Rest\OauthController;
+
+/**
+ * Runs inside real WordPress.
+ */
+final class OauthWellKnownIntegrationTest extends WP_UnitTestCase {
+
+	const AS_URI  = '/.well-known/oauth-authorization-server';
+	const PRM_URI = '/.well-known/oauth-protected-resource/wp-json/demo/mcp';
+
+	/**
+	 * Saved server values.
+	 *
+	 * @var array
+	 */
+	private $saved = array();
+
+	/**
+	 * OAuth on, `demo` on and `offp` off.
+	 *
+	 * @return void
+	 */
+	public function set_up(): void {
+		parent::set_up();
+		$this->saved = $_SERVER;
+
+		update_option( 'home', 'https://site.example' );
+		update_option( 'siteurl', 'https://site.example' );
+		update_option( 'blogname', 'Shop' );
+		update_option( Endpoint::OPTION_ENABLED, '1' );
+		add_filter( 'shaped_kit/products', array( $this, 'products' ) );
+	}
+
+	/**
+	 * Restore server values.
+	 *
+	 * @return void
+	 */
+	public function tear_down(): void {
+		$_SERVER = $this->saved;
+		parent::tear_down();
+	}
+
+	/**
+	 * Products for the filter.
+	 *
+	 * @param array $products Entries so far.
+	 * @return array
+	 */
+	public function products( $products ): array {
+		$products[] = array(
+			'slug'        => 'demo',
+			'name'        => 'Demo',
+			'mcp_enabled' => true,
+		);
+		$products[] = array(
+			'slug'        => 'offp',
+			'name'        => 'Off',
+			'mcp_enabled' => false,
+		);
+
+		return $products;
+	}
+
+	/**
+	 * The full server metadata, from stored options even when the request claims another host and scheme.
+	 * No registration endpoint and no metadata-document support until O3.
+	 *
+	 * @return void
+	 */
+	public function test_server_metadata_is_built_from_stored_options(): void {
+		update_option( 'siteurl', 'https://site.example/wp' );
+		$_SERVER['HTTP_HOST'] = 'evil.example';
+		$_SERVER['HTTPS']     = 'off';
+
+		$this->assertSame(
+			array(
+				'issuer'                                => 'https://site.example',
+				'authorization_endpoint'                => 'https://site.example/wp/wp-admin/admin.php?page=shaped-kit-authorize',
+				'token_endpoint'                        => 'https://site.example/wp-json/shaped-kit/v1/oauth/token',
+				'revocation_endpoint'                   => 'https://site.example/wp-json/shaped-kit/v1/oauth/revoke',
+				'response_types_supported'              => array( 'code' ),
+				'grant_types_supported'                 => array( 'authorization_code', 'refresh_token' ),
+				'code_challenge_methods_supported'      => array( 'S256' ),
+				'token_endpoint_auth_methods_supported' => array( 'none' ),
+				'revocation_endpoint_auth_methods_supported' => array( 'none' ),
+				'scopes_supported'                      => array( 'mcp', 'offline_access' ),
+				'authorization_response_iss_parameter_supported' => true,
+				'client_id_metadata_document_supported' => false,
+			),
+			WellKnown::answer( 'GET', self::AS_URI )
+		);
+	}
+
+	/**
+	 * HEAD gets the same answer; a query string does not matter; other methods pass through.
+	 *
+	 * @return void
+	 */
+	public function test_methods(): void {
+		$document = WellKnown::answer( 'GET', self::AS_URI );
+
+		$this->assertIsArray( $document );
+		$this->assertSame( $document, WellKnown::answer( 'HEAD', self::AS_URI ) );
+		$this->assertSame( $document, WellKnown::answer( 'GET', self::AS_URI . '?x=1' ) );
+
+		foreach ( array( 'POST', 'PUT', 'DELETE', 'OPTIONS', 'get', '' ) as $method ) {
+			$this->assertNull( WellKnown::answer( $method, self::AS_URI ), $method );
+			$this->assertNull( WellKnown::answer( $method, self::PRM_URI ), $method );
+		}
+	}
+
+	/**
+	 * Only the exact server metadata path is answered.
+	 *
+	 * @return void
+	 */
+	public function test_only_the_exact_server_path_is_answered(): void {
+		$others = array(
+			self::AS_URI . '/',
+			self::AS_URI . '/blog',
+			self::AS_URI . 'x',
+			'/.well-known/OAUTH-authorization-server',
+			'/.well-known/oauth-authorization-server%2F',
+			'/%2Ewell-known/oauth-authorization-server',
+			'/blog/.well-known/oauth-authorization-server',
+			'/.well-known/openid-configuration',
+			'/.well-known/openid-configuration/blog',
+			'/.well-known/oauth-protected-resource',
+			'/?rest_route=' . self::AS_URI,
+			'',
+		);
+
+		foreach ( $others as $uri ) {
+			$this->assertNull( WellKnown::answer( 'GET', $uri ), $uri );
+		}
+	}
+
+	/**
+	 * The path form of the protected resource document is the REST route's document, for the exact
+	 * canonical endpoint path of a switched-on product only.
+	 *
+	 * @return void
+	 */
+	public function test_resource_metadata_matches_the_rest_route(): void {
+		$request = new WP_REST_Request( 'GET' );
+		$request->set_param( 'slug', 'demo' );
+		$expected = OauthController::protected_resource( $request )->get_data();
+
+		$this->assertSame( 'https://site.example/wp-json/demo/mcp', $expected['resource'] );
+		$this->assertSame( $expected, WellKnown::answer( 'GET', self::PRM_URI ) );
+
+		$others = array(
+			'/.well-known/oauth-protected-resource/wp-json/offp/mcp',
+			'/.well-known/oauth-protected-resource/wp-json/unknown/mcp',
+			'/.well-known/oauth-protected-resource/index.php/wp-json/demo/mcp',
+			'/.well-known/oauth-protected-resource/wp-json/demo/mcp/',
+			'/.well-known/oauth-protected-resource/wp-json/demo/mcp/x',
+			'/.well-known/oauth-protected-resource/wp-json/DEMO/mcp',
+			'/.well-known/oauth-protected-resource/wp-json/demo%2Fmcp',
+			'/.well-known/oauth-protected-resource/?rest_route=/demo/mcp',
+			'/.well-known/oauth-protected-resource/',
+			'/.well-known/oauth-protected-resource/wp-json//mcp',
+		);
+
+		foreach ( $others as $uri ) {
+			$this->assertNull( WellKnown::answer( 'GET', $uri ), $uri );
+		}
+	}
+
+	/**
+	 * A changed REST prefix moves the resource path with it.
+	 *
+	 * @return void
+	 */
+	public function test_resource_path_follows_the_rest_prefix(): void {
+		$prefix = static function () {
+			return 'api';
+		};
+		add_filter( 'rest_url_prefix', $prefix );
+
+		$document = WellKnown::answer( 'GET', '/.well-known/oauth-protected-resource/api/demo/mcp' );
+		$old      = WellKnown::answer( 'GET', self::PRM_URI );
+
+		remove_filter( 'rest_url_prefix', $prefix );
+
+		$this->assertSame( 'https://site.example/api/demo/mcp', $document['resource'] );
+		$this->assertNull( $old );
+	}
+
+	/**
+	 * With OAuth off nothing is answered, so the site's own 404 handling applies.
+	 *
+	 * @return void
+	 */
+	public function test_nothing_is_answered_while_oauth_is_off(): void {
+		foreach ( array( '0', '' ) as $value ) {
+			update_option( Endpoint::OPTION_ENABLED, $value );
+			$this->assertNull( WellKnown::answer( 'GET', self::AS_URI ) );
+			$this->assertNull( WellKnown::answer( 'GET', self::PRM_URI ) );
+		}
+	}
+
+	/**
+	 * A home or site URL without a host gives no server metadata rather than one with empty URLs.
+	 *
+	 * @return void
+	 */
+	public function test_a_broken_site_address_gives_no_metadata(): void {
+		$broken = static function () {
+			return 'not a url';
+		};
+
+		add_filter( 'pre_option_home', $broken );
+		$this->assertNull( WellKnown::answer( 'GET', self::AS_URI ) );
+		remove_filter( 'pre_option_home', $broken );
+
+		add_filter( 'pre_option_siteurl', $broken );
+		$this->assertNull( WellKnown::answer( 'GET', self::AS_URI ) );
+		remove_filter( 'pre_option_siteurl', $broken );
+
+		$this->assertIsArray( WellKnown::answer( 'GET', self::AS_URI ) );
+	}
+
+	/**
+	 * Discovery runs no write query.
+	 *
+	 * @return void
+	 */
+	public function test_discovery_writes_nothing(): void {
+		$writes = array();
+		$spy    = static function ( $query ) use ( &$writes ) {
+			if ( 1 === preg_match( '/^\s*(INSERT|UPDATE|DELETE|REPLACE|CREATE|DROP|ALTER)\b/i', $query ) ) {
+				$writes[] = $query;
+			}
+			return $query;
+		};
+		add_filter( 'query', $spy );
+
+		WellKnown::answer( 'GET', self::AS_URI );
+		WellKnown::answer( 'GET', self::PRM_URI );
+		WellKnown::answer( 'GET', '/.well-known/oauth-protected-resource/wp-json/unknown/mcp' );
+
+		remove_filter( 'query', $spy );
+
+		$this->assertSame( array(), $writes );
+	}
+
+	/**
+	 * A request the Kit does not answer leaves the filter value as it was.
+	 *
+	 * @return void
+	 */
+	public function test_other_requests_pass_through_the_hook(): void {
+		$_SERVER['REQUEST_METHOD'] = 'GET';
+		$_SERVER['REQUEST_URI']    = '/.well-known/openid-configuration';
+
+		$this->assertTrue( WellKnown::on_parse_request( true ) );
+		$this->assertFalse( WellKnown::on_parse_request( false ) );
+
+		$_SERVER['REQUEST_URI'] = array( self::AS_URI );
+		$this->assertTrue( WellKnown::on_parse_request( true ) );
+
+		$_SERVER['REQUEST_URI']    = self::AS_URI;
+		$_SERVER['REQUEST_METHOD'] = 'POST';
+		$this->assertTrue( WellKnown::on_parse_request( true ) );
+	}
+}
