@@ -48,6 +48,16 @@ spl_autoload_register(
 \ShapedKit\Rest\StoreController::register();
 \ShapedKit\Store\SelfUpdater::register();
 
+// OAuth sign-in for AI apps. Off until the owner turns it on; while off, a Bearer token is ignored and the
+// discovery documents, the consent page and the token routes answer 404 or an error page.
+\ShapedKit\Oauth\BearerAuth::register();
+\ShapedKit\Rest\OauthController::register();
+\ShapedKit\Oauth\WellKnown::register();
+// Its hooks (admin_menu, admin_enqueue_scripts) fire only in wp-admin, so no is_admin() check is needed.
+\ShapedKit\Admin\AuthorizePage::register();
+// Not behind the switch: a user deleted or a password changed must end connections even while it is off.
+\ShapedKit\Oauth\Lifecycle::register();
+
 // The Kit is not served from wordpress.org, so its translations live in its own languages folder. Core
 // registers the Domain Path header for site-activated plugins (wp-settings.php:586-592) but not for
 // network-activated ones (:524-539), so the path is set here as well. Core only records it and loads
@@ -63,6 +73,16 @@ add_action(
 register_activation_hook( SHAPED_KIT_FILE, array( \ShapedKit\Audit\LogTable::class, 'install' ) );
 register_deactivation_hook( SHAPED_KIT_FILE, array( \ShapedKit\Audit\LogPruner::class, 'unregister' ) );
 add_action( 'plugins_loaded', array( \ShapedKit\Audit\LogTable::class, 'maybe_upgrade' ) );
+
+// OAuth tables, created the same way: on activation, and on each site's first load after activation or
+// upgrade (network activation runs the activation hook on one site only).
+register_activation_hook( SHAPED_KIT_FILE, array( \ShapedKit\Oauth\Schema::class, 'install' ) );
+add_action( 'plugins_loaded', array( \ShapedKit\Oauth\Schema::class, 'maybe_upgrade' ) );
+// Scheduled on init, not at include time: wp_schedule_event() runs every plugin's `cron_schedules` filter
+// (wp-includes/cron.php:1169), and one that translates there before init triggers core's "too early"
+// notice. wp-cron.php loads WordPress, init included, before it runs events (wp-cron.php:46).
+register_deactivation_hook( SHAPED_KIT_FILE, array( \ShapedKit\Oauth\Cleanup::class, 'unregister' ) );
+add_action( 'init', array( \ShapedKit\Oauth\Cleanup::class, 'register' ) );
 \ShapedKit\Audit\LogListener::register();
 \ShapedKit\Audit\LogPruner::register();
 

@@ -36,6 +36,8 @@ function shaped_kit_required_files() {
 		'build/admin/index.js',
 		'build/admin/index.asset.php',
 		'build/admin/style-index.css',
+		'build/authorize/index.js',
+		'build/authorize/index.asset.php',
 		'libs/mcp-adapter/mcp-adapter.php',
 		'libs/mcp-adapter/includes/Core/McpAdapter.php',
 		'libs/mcp-adapter/vendor/autoload.php',
@@ -64,6 +66,7 @@ function shaped_kit_allowed_top_level() {
  *     @type string[] $src      Files under `src/` on disk, relative to the plugin folder.
  *     @type string[] $libs     Files under `libs/` on disk, relative to the plugin folder.
  *     @type string   $asset    Contents of `build/admin/index.asset.php` from the zip.
+ *     @type string   $authorize_asset Contents of `build/authorize/index.asset.php` from the zip.
  *     @type array    $versions `header`, `constant` and `package` versions found in the zip.
  * }
  * @return string[]
@@ -133,10 +136,18 @@ function shaped_kit_package_problems( array $entries, array $expect ) {
 		$problems[] = "The bundled adapter has a file the source does not: {$file}";
 	}
 
-	// The page gets its REST nonce from `wp-api-fetch`. Without that dependency every dashboard call is a 401.
-	foreach ( array( 'wp-api-fetch', 'wp-element' ) as $handle ) {
-		if ( false === strpos( $expect['asset'], "'{$handle}'" ) ) {
-			$problems[] = "The dashboard build no longer depends on {$handle} (see build/admin/index.asset.php).";
+	// Both pages get their REST nonce from `wp-api-fetch`. Without it every dashboard call is a 401, and the
+	// consent screen's Allow and Deny are sent as a signed-out user and refused.
+	$builds = array(
+		'The dashboard build'      => array( $expect['asset'], 'build/admin/index.asset.php' ),
+		'The consent screen build' => array( $expect['authorize_asset'], 'build/authorize/index.asset.php' ),
+	);
+
+	foreach ( $builds as $label => $build ) {
+		foreach ( array( 'wp-api-fetch', 'wp-element' ) as $handle ) {
+			if ( false === strpos( $build[0], "'{$handle}'" ) ) {
+				$problems[] = "{$label} no longer depends on {$handle} (see {$build[1]}).";
+			}
 		}
 	}
 
@@ -217,11 +228,12 @@ function shaped_kit_verify_zip( $zip_path, $base ) {
 	$problems = shaped_kit_package_problems(
 		$entries,
 		array(
-			'root'     => 'shaped-kit',
-			'src'      => shaped_kit_list_files( $base, 'src' ),
-			'libs'     => shaped_kit_list_files( $base, 'libs' ),
-			'asset'    => (string) $zip->getFromName( 'shaped-kit/build/admin/index.asset.php' ),
-			'versions' => array(
+			'root'            => 'shaped-kit',
+			'src'             => shaped_kit_list_files( $base, 'src' ),
+			'libs'            => shaped_kit_list_files( $base, 'libs' ),
+			'asset'           => (string) $zip->getFromName( 'shaped-kit/build/admin/index.asset.php' ),
+			'authorize_asset' => (string) $zip->getFromName( 'shaped-kit/build/authorize/index.asset.php' ),
+			'versions'        => array(
 				'header'   => isset( $header[1] ) ? $header[1] : '',
 				'constant' => isset( $constant[1] ) ? $constant[1] : '',
 				'package'  => isset( $package['version'] ) ? (string) $package['version'] : '',

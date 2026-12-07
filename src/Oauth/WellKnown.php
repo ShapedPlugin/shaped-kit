@@ -1,0 +1,180 @@
+<?php
+/**
+ * OAuth discovery under `/.well-known/`: the authorization server metadata (RFC 8414) and the path form of
+ * each product's protected resource metadata (RFC 9728).
+ *
+ * Answered from `do_parse_request`, which runs before core parses rewrite rules
+ * (wp-includes/class-wp.php:148), so a site with pretty permalinks answers these paths instead of its 404
+ * page. Every other request, and every request while OAuth is off, passes through untouched. Discovery
+ * writes nothing and calls nothing remote: clients repeat it several times per connection (lesson L-15).
+ *
+ * Protocol sources:
+ * - RFC 8414 §3.1: the metadata is at the issuer with `/.well-known/oauth-authorization-server` inserted,
+ *   answered 200 with application/json. §3.3: `issuer` must equal the issuer the URL was built from. The
+ *   issuer has no path (D-O6), so only the exact path is answered.
+ * - RFC 9728 §3.1: a resource's metadata is at its URL with `/.well-known/oauth-protected-resource`
+ *   inserted between host and path. §3.3: `resource` must equal the URL the client started from, so only
+ *   the exact canonical endpoint path is answered.
+ * - `/.well-known/openid-configuration` is not answered: the Kit is not an OpenID provider, and a live
+ *   client that probed it carried on after a 404 (lesson L-15).
+ *
+ * Verified sources (C1):
+ * - status_header(): wp-includes/functions.php:1463.
+ *
+ * @package ShapedKit
+ */
+
+namespace ShapedKit\Oauth;
+
+use ShapedKit\Rest\McpController;
+use ShapedKit\Rest\OauthController;
+use WP_REST_Request;
+use WP_REST_Response;
+
+defined( 'ABSPATH' ) || exit;
+
+/**
+ * Class WellKnown
+ */
+final class WellKnown {
+
+	/**
+	 * Path of the authorization server metadata.
+	 */
+	public const AS_PATH = '/.well-known/oauth-authorization-server';
+
+	/**
+	 * Path prefix of the protected resource metadata.
+	 */
+	public const PRM_PATH = '/.well-known/oauth-protected-resource';
+
+	/**
+	 * The consent page under wp-admin (AuthorizePage registers it).
+	 */
+	public const AUTHORIZE_PATH = 'admin.php?page=shaped-kit-authorize';
+
+	/**
+	 * Seconds a client may cache a discovery answer.
+	 */
+	public const MAX_AGE = 300;
+
+	/**
+	 * Hook the handler.
+	 *
+	 * @return void
+	 */
+	public static function register(): void {
+		add_filter( 'do_parse_request', array( __CLASS__, 'on_parse_request' ) );
+	}
+
+	/**
+	 * Answer a discovery request and stop, or pass the filter value on unchanged.
+	 *
+	 * @param mixed $do_parse Whether core should parse the request.
+	 * @return mixed
+	 */
+	public static function on_parse_request( $do_parse ) {
+		// phpcs:disable WordPress.Security.ValidatedSanitizedInput.InputNotSanitized -- Compared with fixed strings only and never printed; sanitising could change the path being matched.
+		$method = isset( $_SERVER['REQUEST_METHOD'] ) && is_string( $_SERVER['REQUEST_METHOD'] ) ? wp_unslash( $_SERVER['REQUEST_METHOD'] ) : '';
+		$uri    = isset( $_SERVER['REQUEST_URI'] ) && is_string( $_SERVER['REQUEST_URI'] ) ? wp_unslash( $_SERVER['REQUEST_URI'] ) : '';
+		// phpcs:enable
+		$answer = self::answer( $method, $uri );
+
+		if ( null === $answer ) {
+			return $do_parse;
+		}
+
+		status_header( 200 );
+		header( 'Content-Type: application/json; charset=utf-8' );
+		header( 'Cache-Control: max-age=' . self::MAX_AGE );
+		header( 'X-Content-Type-Options: nosniff' );
+
+		if ( 'HEAD' !== $method ) {
+			echo wp_json_encode( $answer ); // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- JSON document, not HTML.
+		}
+
+		exit;
+	}
+
+	/**
+	 * The discovery document for a request, or null when the Kit does not answer it.
+	 *
+	 * @param string $method HTTP method.
+	 * @param string $uri    Request URI (path and query string).
+	 * @return array|null
+	 */
+	public static function answer( string $method, string $uri ): ?array {
+		if ( ! Endpoint::enabled() || ( 'GET' !== $method && 'HEAD' !== $method ) ) {
+			return null;
+		}
+
+		// Not decoded: an encoded path is not the path a client builds from the metadata.
+		$path = wp_parse_url( $uri, PHP_URL_PATH );
+
+		if ( ! is_string( $path ) ) {
+			return null;
+		}
+
+		if ( self::AS_PATH === $path ) {
+			return self::server_metadata();
+		}
+
+		if ( 0 === strpos( $path, self::PRM_PATH . '/' ) ) {
+			return self::resource_metadata( substr( $path, strlen( self::PRM_PATH ) ) );
+		}
+
+		return null;
+	}
+
+	/**
+	 * Authorization server metadata (RFC 8414 §2). Metadata-document clients use that method only while `none`
+	 * stays in `token_endpoint_auth_methods_supported`.
+	 *
+	 * @return array|null
+	 */
+	private static function server_metadata(): ?array {
+		$issuer    = Endpoint::issuer();
+		$authorize = Endpoint::admin_url( self::AUTHORIZE_PATH );
+
+		if ( '' === $issuer || '' === $authorize ) {
+			return null;
+		}
+
+		return array(
+			'issuer'                                     => $issuer,
+			'authorization_endpoint'                     => $authorize,
+			'token_endpoint'                             => Endpoint::rest_url( McpController::REST_NAMESPACE . '/oauth/token' ),
+			'revocation_endpoint'                        => Endpoint::rest_url( McpController::REST_NAMESPACE . '/oauth/revoke' ),
+			'registration_endpoint'                      => Endpoint::rest_url( McpController::REST_NAMESPACE . OauthController::REGISTER_ROUTE ),
+			'response_types_supported'                   => array( 'code' ),
+			'grant_types_supported'                      => array( 'authorization_code', 'refresh_token' ),
+			'code_challenge_methods_supported'           => array( 'S256' ),
+			'token_endpoint_auth_methods_supported'      => array( 'none' ),
+			'revocation_endpoint_auth_methods_supported' => array( 'none' ),
+			'scopes_supported'                           => array( Params::SCOPE_MCP, Params::SCOPE_OFFLINE ),
+			'authorization_response_iss_parameter_supported' => true,
+			'client_id_metadata_document_supported'      => true,
+		);
+	}
+
+	/**
+	 * Protected resource metadata for the product whose canonical endpoint path is exactly this path. The
+	 * document is the one the REST route serves (OauthController), so the two can never differ.
+	 *
+	 * @param string $resource_path Path after the well-known prefix, such as `/wp-json/demo/mcp`.
+	 * @return array|null
+	 */
+	private static function resource_metadata( string $resource_path ): ?array {
+		$slug = Endpoint::slug_from_request( $resource_path, array() );
+
+		if ( '' === $slug || wp_parse_url( Endpoint::endpoint_url( $slug ), PHP_URL_PATH ) !== $resource_path ) {
+			return null;
+		}
+
+		$request = new WP_REST_Request( 'GET' );
+		$request->set_param( 'slug', $slug );
+		$response = OauthController::protected_resource( $request );
+
+		return $response instanceof WP_REST_Response ? $response->get_data() : null;
+	}
+}

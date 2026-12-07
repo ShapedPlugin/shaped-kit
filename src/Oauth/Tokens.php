@@ -1,0 +1,659 @@
+<?php
+/**
+ * OAuth tokens: the code exchange, refresh with rotation, revocation, and the Bearer check.
+ *
+ * A token is a prefix plus 32 random bytes in base64url. Only its SHA-256 hash is stored, so a copy of
+ * the database yields no usable token; a fast hash is enough for a 256-bit random value. The prefix lets
+ * secret scanners spot a leaked token and lets the Kit ignore Bearer tokens that belong to other plugins.
+ *
+ * Every check reads the database on each call, with no cache, so a disconnect takes effect on the next
+ * request. Every single use (a code, a refresh token, a grant's activation) is one conditional UPDATE,
+ * and only the request that changed the row continues.
+ *
+ * Protocol rules (RFC text, plan 4.3):
+ * - Code exchange: `client_id` is required from a public client (RFC 6749 §3.2.1); `redirect_uri` must
+ *   be identical when the authorization request carried it (§4.1.3); a wrong verifier is `invalid_grant`
+ *   (RFC 7636 §4.6); a code is single use, and a repeat revokes what it issued (RFC 6749 §10.5).
+ * - Refresh: the token stays bound to its client (§10.4) and keeps the grant's scope (§6). Rotation with
+ *   reuse detection (§10.4): a used refresh token presented again revokes the grant, except one retry
+ *   within RETRY_GRACE seconds whose answer was never used (decision D-O9).
+ * - Revocation: only a token issued to the asking client is revoked; an unknown token is not an error
+ *   (RFC 7009 §2.1, §2.2). Revoking a refresh token revokes its grant.
+ *
+ * Verified sources (C1):
+ * - wpdb::query() returns false on a database error (wp-includes/class-wpdb.php:2297-2304), when the
+ *   connection is not ready (:2215-2218) or when the `query` filter empties the query (:2232-2235), and
+ *   the number of rows for a SELECT otherwise (:2319-2331). The rows are in the public
+ *   wpdb::$last_result (:138). get_row() returns null in both cases, so it cannot tell a missing token
+ *   from a broken database.
+ * - wpdb::prepare(): wp-includes/class-wpdb.php:1458.
+ *
+ * @package ShapedKit
+ */
+
+namespace ShapedKit\Oauth;
+
+use WP_Error;
+
+defined( 'ABSPATH' ) || exit;
+
+/**
+ * Class Tokens
+ */
+final class Tokens {
+
+	/**
+	 * Prefix of every access token the Kit issues.
+	 */
+	public const ACCESS_PREFIX = 'skat_';
+
+	/**
+	 * Prefix of every refresh token the Kit issues.
+	 */
+	public const REFRESH_PREFIX = 'skrt_';
+
+	/**
+	 * Access token lifetime in seconds (decision D-O5).
+	 */
+	public const ACCESS_TTL = 3600;
+
+	/**
+	 * Refresh token idle lifetime: each rotation starts a new one (decision D-O5).
+	 */
+	public const REFRESH_TTL = 2592000;
+
+	/**
+	 * A grant's absolute lifetime from its first token; no refresh reaches past it (decision D-O5).
+	 */
+	public const ABSOLUTE_TTL = 31536000;
+
+	/**
+	 * Seconds in which a used refresh token may be presented once more (decision D-O9).
+	 */
+	public const RETRY_GRACE = 30;
+
+	/**
+	 * Minimum seconds between two writes of a grant's last_used_at, so a busy agent does not write on
+	 * every call.
+	 */
+	public const LAST_USED_INTERVAL = 300;
+
+	/**
+	 * Error code for a token that is malformed, unknown, expired, revoked or for another endpoint.
+	 */
+	public const ERROR_INVALID = 'invalid_token';
+
+	/**
+	 * Error code for a database failure while checking a token.
+	 */
+	public const ERROR_SERVER = 'oauth_server_error';
+
+	/**
+	 * Is this value shaped like one of our access tokens? Checked before any query.
+	 *
+	 * @param mixed $token Presented value.
+	 * @return bool
+	 */
+	public static function is_well_formed( $token ): bool {
+		// `D`: without it `$` also matches before a final newline (PRD E264).
+		return is_string( $token ) && 1 === preg_match( '/^skat_[A-Za-z0-9_-]{43}$/D', $token );
+	}
+
+	/**
+	 * Hash stored for a token: 64 lower-case hex characters.
+	 *
+	 * @param string $token Raw token.
+	 * @return string
+	 */
+	public static function hash( string $token ): string {
+		return hash( 'sha256', $token );
+	}
+
+	/**
+	 * Store a new access token for a grant and return the raw token. The raw value exists only in this
+	 * return value; it is never stored or logged.
+	 *
+	 * @param int    $grant_id Grant the token belongs to.
+	 * @param string $endpoint Canonical endpoint URL the token is valid for.
+	 * @param string $scope    Granted scope.
+	 * @param int    $now      Current UTC Unix time.
+	 * @return string|WP_Error
+	 */
+	public static function issue_access( int $grant_id, string $endpoint, string $scope, int $now ) {
+		return self::store( 'access', $grant_id, null, $endpoint, $scope, $now, $now + self::ACCESS_TTL );
+	}
+
+	/**
+	 * Check a presented access token for an endpoint.
+	 *
+	 * Every failure that is about the token gives the same `invalid_token` answer, so a caller learns
+	 * nothing about which tokens exist. A database failure gives `oauth_server_error` (500) instead, so an
+	 * AI app does not ask the user to reconnect when the site is only down.
+	 *
+	 * @param mixed  $token    Presented value.
+	 * @param string $endpoint Canonical URL of the endpoint being called.
+	 * @param int    $now      Current UTC Unix time.
+	 * @return array{grant_id:int,user_id:int,scope:string,client_name:string}|WP_Error
+	 */
+	public static function validate( $token, string $endpoint, int $now ) {
+		global $wpdb;
+
+		if ( ! self::is_well_formed( $token ) ) {
+			return self::invalid();
+		}
+
+		$tokens = Schema::tokens_table();
+		$grants = Schema::grants_table();
+
+		// phpcs:disable WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching, WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- Table names are the site prefix plus constants; no cache on purpose.
+		$found = $wpdb->query(
+			$wpdb->prepare(
+				"SELECT t.id, t.used_at, t.grant_id, t.resource, t.scope, g.user_id, g.client_name, g.last_used_at
+				FROM {$tokens} t
+				INNER JOIN {$grants} g ON g.id = t.grant_id
+				WHERE t.token_hash = %s
+					AND t.kind = 'access'
+					AND t.revoked_at IS NULL
+					AND t.expires_at > %d
+					AND g.activated_at IS NOT NULL
+					AND g.revoked_at IS NULL
+				LIMIT 1",
+				self::hash( $token ),
+				$now
+			)
+		);
+		// phpcs:enable
+
+		if ( false === $found ) {
+			return self::server_error();
+		}
+
+		$row = 1 === $found && isset( $wpdb->last_result[0] ) ? $wpdb->last_result[0] : null;
+
+		// Compared in PHP: a case-insensitive collation would match `/Demo/mcp` to `/demo/mcp`, and its
+		// padding rule would match a trailing space.
+		if ( null === $row || $endpoint !== (string) $row->resource ) {
+			return self::invalid();
+		}
+
+		$grant_id = (int) $row->grant_id;
+
+		// First use of this access token, so a retried refresh can tell whether its answer arrived (D-O9).
+		if ( null === $row->used_at ) {
+			// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching, WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- Table name is the site prefix plus a constant.
+			$wpdb->query( $wpdb->prepare( "UPDATE {$tokens} SET used_at = %d WHERE id = %d AND used_at IS NULL", $now, $row->id ) );
+		}
+
+		if ( null === $row->last_used_at || (int) $row->last_used_at <= $now - self::LAST_USED_INTERVAL ) {
+			self::touch( $grant_id, $now );
+		}
+
+		return array(
+			'grant_id'    => $grant_id,
+			'user_id'     => (int) $row->user_id,
+			'scope'       => (string) $row->scope,
+			'client_name' => (string) $row->client_name,
+		);
+	}
+
+	/**
+	 * Exchange an authorization code for an access and a refresh token.
+	 *
+	 * Every binding is checked before the code is used, then the code is used and the grant activated, each
+	 * in one conditional UPDATE. A code seen a second time revokes its grant (RFC 6749 §10.5). A refresh
+	 * token is issued whether or not `offline_access` was asked for (decision D-O14).
+	 *
+	 * @param array $params Token request parameters, unslashed.
+	 * @param int   $now    Current UTC Unix time.
+	 * @return array|WP_Error The token answer, or an OAuth error whose code is the RFC 6749 §5.2 `error`.
+	 */
+	public static function exchange_code( array $params, int $now ) {
+		global $wpdb;
+
+		$code      = Params::read( $params, 'code' );
+		$verifier  = Params::read( $params, 'code_verifier' );
+		$client_id = Params::read( $params, 'client_id' );
+		$redirect  = Params::read( $params, 'redirect_uri' );
+		$target    = Params::read( $params, 'resource' );
+
+		if ( in_array( null, array( $code, $verifier, $client_id, $redirect, $target ), true ) || '' === $code || '' === $verifier || '' === $client_id ) {
+			return self::oauth_error( 'invalid_request', __( 'The request is missing a parameter or has a malformed one.', 'shaped-kit' ) );
+		}
+
+		$client = Clients::find( $client_id, $now );
+
+		if ( is_wp_error( $client ) ) {
+			return $client;
+		}
+
+		if ( null === $client ) {
+			return self::oauth_error( 'invalid_client', __( 'The app is not registered on this site.', 'shaped-kit' ), 401 );
+		}
+
+		// Same shape as the code Authorization issues: 32 random bytes in base64url.
+		if ( 1 !== preg_match( '/^[A-Za-z0-9_-]{43}$/D', $code ) ) {
+			return self::invalid_grant();
+		}
+
+		$codes = Schema::codes_table();
+
+		// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching, WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- Table name is the site prefix plus a constant; codes are never cached.
+		$found = $wpdb->query( $wpdb->prepare( "SELECT id, grant_id, client_id, redirect_uri, code_challenge, resource, scope, expires_at, used_at FROM {$codes} WHERE code_hash = %s LIMIT 1", self::hash( $code ) ) );
+
+		if ( false === $found ) {
+			return self::server_error();
+		}
+
+		$row = 1 === $found && isset( $wpdb->last_result[0] ) ? $wpdb->last_result[0] : null;
+
+		if ( null === $row ) {
+			return self::invalid_grant();
+		}
+
+		if ( null !== $row->used_at ) {
+			return self::refuse_reuse( (int) $row->grant_id, $now );
+		}
+
+		// Answered alike, so the reply never says whether a code exists for another client (plan 4.3).
+		if ( ! hash_equals( (string) $row->client_id, $client_id ) || (int) $row->expires_at <= $now || ! self::redirect_matches( $client, (string) $row->redirect_uri, $redirect ) || ! self::verifier_matches( $verifier, (string) $row->code_challenge ) ) {
+			return self::invalid_grant();
+		}
+
+		if ( '' !== $target && $target !== (string) $row->resource ) {
+			return self::oauth_error( 'invalid_target', __( 'The resource does not match the one this code was issued for.', 'shaped-kit' ) );
+		}
+
+		// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching, WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- Table name is the site prefix plus a constant.
+		$used = $wpdb->query( $wpdb->prepare( "UPDATE {$codes} SET used_at = %d WHERE id = %d AND used_at IS NULL AND expires_at > %d", $now, $row->id, $now ) );
+
+		if ( false === $used ) {
+			return self::server_error();
+		}
+
+		// A parallel exchange of the same code got there first: that is a second use.
+		if ( 1 !== $used ) {
+			return self::refuse_reuse( (int) $row->grant_id, $now );
+		}
+
+		$grants = Schema::grants_table();
+
+		// Only the first code of a grant activates it; a second live code for the same grant stops here (PRD E272).
+		// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching, WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- Table name is the site prefix plus a constant.
+		$activated = $wpdb->query( $wpdb->prepare( "UPDATE {$grants} SET activated_at = %d, absolute_expires_at = %d WHERE id = %d AND activated_at IS NULL AND revoked_at IS NULL", $now, $now + self::ABSOLUTE_TTL, $row->grant_id ) );
+
+		if ( false === $activated ) {
+			return self::server_error();
+		}
+
+		if ( 1 !== $activated ) {
+			return self::invalid_grant();
+		}
+
+		return self::issue_pair( (int) $row->grant_id, null, (string) $row->resource, (string) $row->scope, $now, $now + self::ABSOLUTE_TTL );
+	}
+
+	/**
+	 * Exchange a refresh token for a new pair, retiring the old one.
+	 *
+	 * @param array $params Token request parameters, unslashed.
+	 * @param int   $now    Current UTC Unix time.
+	 * @return array|WP_Error The token answer, or an OAuth error whose code is the RFC 6749 §5.2 `error`.
+	 */
+	public static function refresh( array $params, int $now ) {
+		global $wpdb;
+
+		$token     = Params::read( $params, 'refresh_token' );
+		$client_id = Params::read( $params, 'client_id' );
+		$target    = Params::read( $params, 'resource' );
+
+		if ( in_array( null, array( $token, $client_id, $target ), true ) || '' === $token ) {
+			return self::oauth_error( 'invalid_request', __( 'The request is missing a parameter or has a malformed one.', 'shaped-kit' ) );
+		}
+
+		if ( 1 !== preg_match( '/^skrt_[A-Za-z0-9_-]{43}$/D', $token ) ) {
+			return self::invalid_grant();
+		}
+
+		$tokens = Schema::tokens_table();
+		$grants = Schema::grants_table();
+
+		// phpcs:disable WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching, WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- Table names are the site prefix plus constants; no cache on purpose.
+		$found = $wpdb->query(
+			$wpdb->prepare(
+				"SELECT t.id, t.grant_id, t.resource, t.scope, t.expires_at, t.used_at, t.revoked_at,
+					g.client_id, g.activated_at, g.absolute_expires_at, g.revoked_at AS grant_revoked_at
+				FROM {$tokens} t
+				INNER JOIN {$grants} g ON g.id = t.grant_id
+				WHERE t.token_hash = %s AND t.kind = 'refresh'
+				LIMIT 1",
+				self::hash( $token )
+			)
+		);
+		// phpcs:enable
+
+		if ( false === $found ) {
+			return self::server_error();
+		}
+
+		$row = 1 === $found && isset( $wpdb->last_result[0] ) ? $wpdb->last_result[0] : null;
+
+		// A public client may leave out client_id on refresh (RFC 6749 §3.2.1); when sent, it must match.
+		if ( null === $row || null === $row->activated_at || null !== $row->grant_revoked_at || null !== $row->revoked_at || ( '' !== $client_id && ! hash_equals( (string) $row->client_id, $client_id ) ) ) {
+			return self::invalid_grant();
+		}
+
+		if ( '' !== $target && $target !== (string) $row->resource ) {
+			return self::oauth_error( 'invalid_target', __( 'The resource does not match the one this token was issued for.', 'shaped-kit' ) );
+		}
+
+		if ( null !== $row->used_at ) {
+			return self::retry_or_revoke( $row, $now );
+		}
+
+		// A refresh token never expires after its grant's absolute limit (issue_pair()), so this covers both.
+		if ( (int) $row->expires_at <= $now ) {
+			return self::invalid_grant();
+		}
+
+		// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching, WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- Table name is the site prefix plus a constant.
+		$used = $wpdb->query( $wpdb->prepare( "UPDATE {$tokens} SET used_at = %d WHERE id = %d AND used_at IS NULL AND revoked_at IS NULL", $now, $row->id ) );
+
+		if ( false === $used ) {
+			return self::server_error();
+		}
+
+		// A parallel refresh with the same token got there first: that is reuse.
+		if ( 1 !== $used ) {
+			return self::refuse_reuse( (int) $row->grant_id, $now );
+		}
+
+		return self::issue_pair( (int) $row->grant_id, (int) $row->id, (string) $row->resource, (string) $row->scope, $now, (int) $row->absolute_expires_at );
+	}
+
+	/**
+	 * Revoke a token (RFC 7009). A refresh token takes its grant with it; an access token goes alone. A token
+	 * that is unknown, malformed or issued to another client is left alone and is not an error.
+	 *
+	 * @param array $params Revocation request parameters, unslashed.
+	 * @param int   $now    Current UTC Unix time.
+	 * @return true|WP_Error A WP_Error only when the database fails (503, so the client retries; §2.2.1).
+	 */
+	public static function revoke( array $params, int $now ) {
+		global $wpdb;
+
+		$token     = Params::read( $params, 'token' );
+		$client_id = Params::read( $params, 'client_id' );
+
+		if ( null === $token || null === $client_id ) {
+			return true;
+		}
+
+		$refresh = 1 === preg_match( '/^skrt_[A-Za-z0-9_-]{43}$/D', $token );
+
+		if ( ! $refresh && ! self::is_well_formed( $token ) ) {
+			return true;
+		}
+
+		$tokens = Schema::tokens_table();
+		$grants = Schema::grants_table();
+
+		// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching, WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- Table names are the site prefix plus constants.
+		$found = $wpdb->query( $wpdb->prepare( "SELECT t.id, t.grant_id, g.client_id FROM {$tokens} t INNER JOIN {$grants} g ON g.id = t.grant_id WHERE t.token_hash = %s AND t.kind = %s LIMIT 1", self::hash( $token ), $refresh ? 'refresh' : 'access' ) );
+
+		if ( false === $found ) {
+			return self::unavailable();
+		}
+
+		$row = 1 === $found && isset( $wpdb->last_result[0] ) ? $wpdb->last_result[0] : null;
+
+		if ( null === $row || ( '' !== $client_id && ! hash_equals( (string) $row->client_id, $client_id ) ) ) {
+			return true;
+		}
+
+		if ( $refresh ) {
+			return is_wp_error( self::revoke_grant( (int) $row->grant_id, $now ) ) ? self::unavailable() : true;
+		}
+
+		// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching, WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- Table name is the site prefix plus a constant.
+		$revoked = $wpdb->query( $wpdb->prepare( "UPDATE {$tokens} SET revoked_at = %d WHERE id = %d AND revoked_at IS NULL", $now, $row->id ) );
+
+		return false === $revoked ? self::unavailable() : true;
+	}
+
+	/**
+	 * Revoke a grant. Its tokens and unused codes die with it: every check joins the grant and refuses a
+	 * revoked one, and activation needs a grant that is not revoked.
+	 *
+	 * @param int $grant_id Grant id.
+	 * @param int $now      Current UTC Unix time.
+	 * @return true|WP_Error
+	 */
+	public static function revoke_grant( int $grant_id, int $now ) {
+		global $wpdb;
+
+		$grants = Schema::grants_table();
+
+		// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching, WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- Table name is the site prefix plus a constant.
+		$revoked = $wpdb->query( $wpdb->prepare( "UPDATE {$grants} SET revoked_at = %d WHERE id = %d AND revoked_at IS NULL", $now, $grant_id ) );
+
+		return false === $revoked ? self::server_error() : true;
+	}
+
+	/**
+	 * A used refresh token came back. Inside the grace window, once, and only when the pair it produced was
+	 * never used, that pair is revoked and a new one issued (D-O9). Anything else revokes the grant.
+	 *
+	 * @param object $row Refresh token row joined with its grant.
+	 * @param int    $now Current UTC Unix time.
+	 * @return array|WP_Error
+	 */
+	private static function retry_or_revoke( $row, int $now ) {
+		global $wpdb;
+
+		$tokens   = Schema::tokens_table();
+		$absolute = (int) $row->absolute_expires_at;
+
+		if ( $now - (int) $row->used_at > self::RETRY_GRACE || $absolute <= $now ) {
+			return self::refuse_reuse( (int) $row->grant_id, $now );
+		}
+
+		// phpcs:disable WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching, WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- Table name is the site prefix plus a constant.
+		$issued = $wpdb->get_var( $wpdb->prepare( "SELECT COUNT(*) FROM {$tokens} WHERE parent_id = %d", $row->id ) );
+
+		// Only one pair issued so far (this is the first retry), and both halves still untouched: the
+		// conditional UPDATE then changes exactly two rows.
+		$revoked = null !== $issued && 2 === (int) $issued ? $wpdb->query( $wpdb->prepare( "UPDATE {$tokens} SET revoked_at = %d WHERE parent_id = %d AND used_at IS NULL AND revoked_at IS NULL", $now, $row->id ) ) : 0;
+		// phpcs:enable
+
+		// COUNT(*) always gives a row, so null here means the query failed.
+		if ( null === $issued || false === $revoked ) {
+			return self::server_error();
+		}
+
+		if ( 2 !== $revoked ) {
+			return self::refuse_reuse( (int) $row->grant_id, $now );
+		}
+
+		return self::issue_pair( (int) $row->grant_id, (int) $row->id, (string) $row->resource, (string) $row->scope, $now, $absolute );
+	}
+
+	/**
+	 * A code or refresh token was used twice: revoke the grant and answer `invalid_grant`.
+	 *
+	 * @param int $grant_id Grant id.
+	 * @param int $now      Current UTC Unix time.
+	 * @return WP_Error
+	 */
+	private static function refuse_reuse( int $grant_id, int $now ): WP_Error {
+		$revoked = self::revoke_grant( $grant_id, $now );
+
+		return is_wp_error( $revoked ) ? $revoked : self::invalid_grant();
+	}
+
+	/**
+	 * Issue an access and a refresh token for a grant and build the token answer (RFC 6749 §5.1).
+	 *
+	 * @param int      $grant_id Grant id.
+	 * @param int|null $parent_id Refresh token these replace, or null for the first pair.
+	 * @param string   $endpoint Canonical endpoint URL.
+	 * @param string   $scope    Granted scope.
+	 * @param int      $now      Current UTC Unix time.
+	 * @param int      $absolute The grant's absolute expiry; the refresh token never outlives it.
+	 * @return array|WP_Error
+	 */
+	private static function issue_pair( int $grant_id, ?int $parent_id, string $endpoint, string $scope, int $now, int $absolute ) {
+		$access  = self::store( 'access', $grant_id, $parent_id, $endpoint, $scope, $now, $now + self::ACCESS_TTL );
+		$refresh = is_wp_error( $access ) ? $access : self::store( 'refresh', $grant_id, $parent_id, $endpoint, $scope, $now, min( $now + self::REFRESH_TTL, $absolute ) );
+
+		if ( is_wp_error( $refresh ) ) {
+			return $refresh;
+		}
+
+		return array(
+			'access_token'  => $access,
+			'token_type'    => 'Bearer',
+			'expires_in'    => self::ACCESS_TTL,
+			'refresh_token' => $refresh,
+			'scope'         => $scope,
+		);
+	}
+
+	/**
+	 * Store a new token and return the raw value, which exists only in this return value.
+	 *
+	 * @param string   $kind       `access` or `refresh`.
+	 * @param int      $grant_id   Grant id.
+	 * @param int|null $parent_id  Refresh token this one replaces.
+	 * @param string   $endpoint   Canonical endpoint URL.
+	 * @param string   $scope      Granted scope.
+	 * @param int      $now        Current UTC Unix time.
+	 * @param int      $expires_at Expiry.
+	 * @return string|WP_Error
+	 */
+	private static function store( string $kind, int $grant_id, ?int $parent_id, string $endpoint, string $scope, int $now, int $expires_at ) {
+		global $wpdb;
+
+		$prefix = 'refresh' === $kind ? self::REFRESH_PREFIX : self::ACCESS_PREFIX;
+		// phpcs:ignore WordPress.PHP.DiscouragedPHPFunctions.obfuscation_base64_encode -- base64url text form of random bytes.
+		$token = $prefix . rtrim( strtr( base64_encode( random_bytes( 32 ) ), '+/', '-_' ), '=' );
+
+		// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery -- Custom table; tokens are never cached.
+		$stored = $wpdb->insert(
+			Schema::tokens_table(),
+			array(
+				'token_hash' => self::hash( $token ),
+				'kind'       => $kind,
+				'grant_id'   => $grant_id,
+				'parent_id'  => $parent_id,
+				'resource'   => $endpoint,
+				'scope'      => $scope,
+				'created_at' => $now,
+				'expires_at' => $expires_at,
+			),
+			array( '%s', '%s', '%d', '%d', '%s', '%s', '%d', '%d' )
+		);
+
+		return 1 === $stored ? $token : self::server_error();
+	}
+
+	/**
+	 * Does the presented redirect URI satisfy RFC 6749 §4.1.3? When sent, it must be identical to the
+	 * code's. When left out, the authorization request must have left it out too, which Authorization
+	 * allows only for a client with exactly one registered URI; that URI is then the code's.
+	 *
+	 * @param array  $client    Client from Clients::find().
+	 * @param string $stored    The code's redirect URI.
+	 * @param string $presented Presented value, '' when absent.
+	 * @return bool
+	 */
+	private static function redirect_matches( array $client, string $stored, string $presented ): bool {
+		if ( '' !== $presented ) {
+			return hash_equals( $stored, $presented );
+		}
+
+		return Clients::redirect_uri( $client, '' ) === $stored;
+	}
+
+	/**
+	 * PKCE S256: BASE64URL(SHA256(verifier)) equals the stored challenge (RFC 7636 §4.6).
+	 *
+	 * @param string $verifier  Presented verifier.
+	 * @param string $challenge Stored challenge.
+	 * @return bool
+	 */
+	private static function verifier_matches( string $verifier, string $challenge ): bool {
+		if ( ! Params::verifier_ok( $verifier ) ) {
+			return false;
+		}
+
+		// phpcs:ignore WordPress.PHP.DiscouragedPHPFunctions.obfuscation_base64_encode -- base64url form of the hash (RFC 7636 §4.6).
+		$computed = rtrim( strtr( base64_encode( hash( 'sha256', $verifier, true ) ), '+/', '-_' ), '=' );
+
+		return hash_equals( $challenge, $computed );
+	}
+
+	/**
+	 * Record when a grant was last used. The WHERE clause repeats the interval check, so two parallel
+	 * calls write once. A failed write is ignored: it must never refuse a valid token.
+	 *
+	 * @param int $grant_id Grant id.
+	 * @param int $now      Current UTC Unix time.
+	 * @return void
+	 */
+	private static function touch( int $grant_id, int $now ): void {
+		global $wpdb;
+
+		$grants = Schema::grants_table();
+
+		// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching, WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- Table name is the site prefix plus a constant.
+		$wpdb->query( $wpdb->prepare( "UPDATE {$grants} SET last_used_at = %d WHERE id = %d AND ( last_used_at IS NULL OR last_used_at <= %d )", $now, $grant_id, $now - self::LAST_USED_INTERVAL ) );
+	}
+
+	/**
+	 * The answer for any token that cannot be used.
+	 *
+	 * @return WP_Error
+	 */
+	private static function invalid(): WP_Error {
+		return new WP_Error( self::ERROR_INVALID, __( 'The access token is invalid or has expired.', 'shaped-kit' ), array( 'status' => 401 ) );
+	}
+
+	/**
+	 * An OAuth error for the token endpoint (RFC 6749 §5.2): its code is the `error` value.
+	 *
+	 * @param string $error       `error` value.
+	 * @param string $description Human-readable text.
+	 * @param int    $status      HTTP status.
+	 * @return WP_Error
+	 */
+	private static function oauth_error( string $error, string $description, int $status = 400 ): WP_Error {
+		return new WP_Error( $error, $description, array( 'status' => $status ) );
+	}
+
+	/**
+	 * The answer for a code or refresh token that cannot be used, whatever the reason.
+	 *
+	 * @return WP_Error
+	 */
+	private static function invalid_grant(): WP_Error {
+		return self::oauth_error( 'invalid_grant', __( 'The code or refresh token is invalid, expired or revoked.', 'shaped-kit' ) );
+	}
+
+	/**
+	 * The revocation answer when the database fails: 503 tells the client to try again (RFC 7009 §2.2.1).
+	 *
+	 * @return WP_Error
+	 */
+	private static function unavailable(): WP_Error {
+		return new WP_Error( self::ERROR_SERVER, __( 'The site could not revoke the token. Try again later.', 'shaped-kit' ), array( 'status' => 503 ) );
+	}
+
+	/**
+	 * The answer when the database fails.
+	 *
+	 * @return WP_Error
+	 */
+	private static function server_error(): WP_Error {
+		return new WP_Error( self::ERROR_SERVER, __( 'The site could not check the access token. Try again later.', 'shaped-kit' ), array( 'status' => 500 ) );
+	}
+}
