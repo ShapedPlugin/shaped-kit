@@ -1,0 +1,261 @@
+/**
+ * The OAuth consent screen. `AuthorizePage::prepare()` has already checked the request and stored the
+ * pending authorization; this shows what will be granted and sends Allow or Deny to the decision route.
+ *
+ * - Every value from the app (its name, its host) is rendered as text, never as HTML, and no image is
+ *   loaded: an app-supplied logo could track the user or dress up a phishing page.
+ * - The redirect host arrives in its ASCII form (`xn--` for an internationalised name), so a look-alike
+ *   domain is visible.
+ * - The request goes through apiFetch: core gives it the REST root and the `wp_rest` nonce
+ *   (wp-includes/script-loader.php:353-376), and apiFetch fetches a fresh nonce once if it has expired.
+ */
+import apiFetch from '@wordpress/api-fetch';
+import { useState } from '@wordpress/element';
+import { __, sprintf } from '@wordpress/i18n';
+
+/**
+ * Errors after which no new decision can succeed: the request is gone, answered or out of time.
+ */
+const FINAL = [ 'not_found', 'expired', 'already_decided' ];
+
+/**
+ * Only an http(s) address is followed. The server sends the client's verified redirect URI; this keeps a
+ * `javascript:` value out of the address bar whatever happens on the way.
+ *
+ * @param {*} url Value from the answer.
+ * @return {boolean} Whether the browser may go there.
+ */
+export const isNavigable = ( url ) => {
+	if ( typeof url !== 'string' ) {
+		return false;
+	}
+
+	try {
+		return [ 'https:', 'http:' ].includes( new URL( url ).protocol );
+	} catch ( failure ) {
+		return false;
+	}
+};
+
+/**
+ * What to tell the user about a failed decision.
+ *
+ * @param {Object} error Rejection from apiFetch.
+ * @return {string} Message.
+ */
+const errorMessage = ( error ) => {
+	// A signed-out request is answered 401; reloading sends the user through the login page and back.
+	if ( error?.data?.status === 401 ) {
+		return __(
+			'You are no longer signed in. Reload this page to sign in again.',
+			'shaped-kit'
+		);
+	}
+
+	return typeof error?.message === 'string' && error.message !== ''
+		? error.message
+		: __(
+				'The site could not record your answer. Try again.',
+				'shaped-kit'
+		  );
+};
+
+/**
+ * An error the page shows instead of the screen.
+ *
+ * @param {Object} props
+ * @param {string} props.message Message from the server.
+ * @return {Element} Notice.
+ */
+const ErrorNotice = ( { message } ) => (
+	<div className="notice notice-error inline">
+		<p>{ message }</p>
+	</div>
+);
+
+/**
+ * The consent screen.
+ *
+ * @param {Object} props
+ * @param {Object} props.view The view `AuthorizePage::prepare()` built.
+ * @return {Element} Screen.
+ */
+const ConsentScreen = ( { view } ) => {
+	const [ picked, setPicked ] = useState( view?.resource || '' );
+	const [ busy, setBusy ] = useState( false );
+	const [ done, setDone ] = useState( false );
+	const [ error, setError ] = useState( '' );
+
+	if ( ! view || view.type !== 'consent' ) {
+		return (
+			<ErrorNotice
+				message={
+					typeof view?.message === 'string' && view.message !== ''
+						? view.message
+						: __(
+								'This connection request cannot be shown. Start the connection again from the app.',
+								'shaped-kit'
+						  )
+				}
+			/>
+		);
+	}
+
+	const products = Array.isArray( view.products ) ? view.products : [];
+	const fixed = view.resource !== '';
+	const product = products.find( ( item ) => item.resource === picked );
+	const productName = product ? product.name : picked;
+	const appName = view.clientName;
+
+	const decide = async ( allow ) => {
+		setBusy( true );
+		setError( '' );
+
+		try {
+			const answer = await apiFetch( {
+				path: view.decisionPath,
+				method: 'POST',
+				data: {
+					pending_id: view.pendingId,
+					allow,
+					resource: fixed ? '' : picked,
+				},
+			} );
+
+			if ( ! isNavigable( answer?.redirect ) ) {
+				throw new Error( '' );
+			}
+
+			setDone( true );
+			window.location.assign( answer.redirect );
+		} catch ( failure ) {
+			setError( errorMessage( failure ) );
+			setDone( FINAL.includes( failure?.code ) );
+			setBusy( false );
+		}
+	};
+
+	const locked = busy || done;
+
+	return (
+		<div className="shaped-kit-authorize">
+			<h2>
+				{ sprintf(
+					/* translators: %s: name the app gave itself. */
+					__( '%s wants to connect to this site', 'shaped-kit' ),
+					appName
+				) }
+			</h2>
+			<p className="description">
+				{ __(
+					'The app chose this name itself. The address below is where you will be sent after you answer.',
+					'shaped-kit'
+				) }
+			</p>
+
+			<p className="shaped-kit-authorize__host">
+				<strong style={ { fontSize: '1.6em' } }>
+					{ view.redirectHost }
+				</strong>
+			</p>
+
+			{ view.loopback && (
+				<div className="notice notice-warning inline">
+					<p>
+						{ __(
+							'This app runs on your own computer. Allow it only if you are setting it up yourself, right now.',
+							'shaped-kit'
+						) }
+					</p>
+				</div>
+			) }
+
+			{ fixed ? (
+				<p>
+					{ sprintf(
+						/* translators: %s: product name. */
+						__(
+							"This app can use %s's AI tools with your permissions until you disconnect it.",
+							'shaped-kit'
+						),
+						productName
+					) }
+				</p>
+			) : (
+				<fieldset>
+					<legend>
+						{ __(
+							'Choose the product this app may use. It can use that product’s AI tools with your permissions until you disconnect it.',
+							'shaped-kit'
+						) }
+					</legend>
+					{ products.map( ( item ) => (
+						<p key={ item.resource }>
+							<label>
+								<input
+									type="radio"
+									name="shaped-kit-product"
+									value={ item.resource }
+									checked={ picked === item.resource }
+									disabled={ locked }
+									onChange={ () =>
+										setPicked( item.resource )
+									}
+								/>{ ' ' }
+								{ item.name }
+							</label>
+						</p>
+					) ) }
+				</fieldset>
+			) }
+
+			<p>
+				<strong>
+					{ sprintf(
+						/* translators: %s: name the app gave itself. */
+						__(
+							'Only allow this if you started the connection yourself in %s. If someone sent you this link, click Deny.',
+							'shaped-kit'
+						),
+						appName
+					) }
+				</strong>
+			</p>
+
+			<p>
+				{ sprintf(
+					/* translators: 1: user's display name, 2: user's roles. */
+					__( 'Signed in as %1$s (%2$s).', 'shaped-kit' ),
+					view.userName,
+					( view.userRoles || [] ).join( ', ' )
+				) }{ ' ' }
+				<a href={ view.switchAccountUrl }>
+					{ __( 'Not you? Switch account', 'shaped-kit' ) }
+				</a>
+			</p>
+
+			{ error !== '' && <ErrorNotice message={ error } /> }
+
+			<p>
+				<button
+					type="button"
+					className="button button-primary"
+					disabled={ locked || picked === '' }
+					onClick={ () => decide( true ) }
+				>
+					{ __( 'Allow', 'shaped-kit' ) }
+				</button>{ ' ' }
+				<button
+					type="button"
+					className="button"
+					disabled={ locked }
+					onClick={ () => decide( false ) }
+				>
+					{ __( 'Deny', 'shaped-kit' ) }
+				</button>
+			</p>
+		</div>
+	);
+};
+
+export default ConsentScreen;

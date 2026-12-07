@@ -12,6 +12,7 @@
  *   CORS filter below).
  * - E116: Exposes and allows 'Mcp-Session-Id' header for cross-origin browser requests (scoped to MCP routes).
  * - E25: Recovers stripped Authorization header in FastCGI/reverse-proxy setups and provides actionable host hints on 401.
+ * - OAuth: adds the WWW-Authenticate challenge on a product MCP endpoint's 401 (and scope 403) while OAuth is on.
  *
  * Verified WordPress Core source references (Constraint C1):
  * - rest_pre_serve_request: wp-includes/rest-api/class-wp-rest-server.php:516 (not used: runs before the last hook)
@@ -29,6 +30,9 @@
 
 namespace ShapedKit\Mcp;
 
+use ShapedKit\Oauth\BearerAuth;
+use ShapedKit\Oauth\Endpoint;
+use ShapedKit\Oauth\Tokens;
 use WP_REST_Request;
 use WP_REST_Server;
 
@@ -246,7 +250,79 @@ final class TransportGuard {
 			}
 		}
 
+		return self::add_oauth_challenge( $response, $request );
+	}
+
+	/**
+	 * OAuth: tell the client where to sign in (RFC 9728 §5.1, RFC 6750 §3), on a switched-on product's
+	 * exact MCP route while OAuth is on. Every 401 names the protected resource metadata; a failed token adds
+	 * `invalid_token`, and a 403 from a missing scope gets `insufficient_scope`. Other 403s (the user's role)
+	 * are not about the token and get no challenge.
+	 *
+	 * Neither core's REST server nor the bundled adapter sends WWW-Authenticate (searched 2026-12-04), so
+	 * the response never carries two. The headers are sent after this filter
+	 * (wp-includes/rest-api/class-wp-rest-server.php:464, :474).
+	 *
+	 * @param \WP_REST_Response|\WP_HTTP_Response $response Response object.
+	 * @param mixed                               $request  Request object.
+	 * @return \WP_REST_Response|\WP_HTTP_Response
+	 */
+	private static function add_oauth_challenge( $response, $request ) {
+		if ( ! ( $request instanceof WP_REST_Request ) || ! Endpoint::enabled() ) {
+			return $response;
+		}
+
+		$status      = $response->get_status();
+		$error       = BearerAuth::error();
+		$scope_error = 403 === $status && null !== $error && 'insufficient_scope' === $error->get_error_code();
+
+		if ( 401 !== $status && ! $scope_error ) {
+			return $response;
+		}
+
+		if ( 1 !== preg_match( '#^/([a-z0-9][a-z0-9_-]*)/mcp\z#', (string) $request->get_route(), $match ) || ! Endpoint::is_live_product( $match[1] ) ) {
+			return $response;
+		}
+
+		$metadata = self::oauth_metadata_url( $match[1] );
+		if ( '' === $metadata ) {
+			return $response;
+		}
+
+		$params = array();
+		if ( $scope_error ) {
+			$params[] = 'error="insufficient_scope"';
+		} elseif ( null !== $error && Tokens::ERROR_INVALID === $error->get_error_code() ) {
+			$params[] = 'error="invalid_token"';
+		}
+		$params[] = 'scope="mcp"';
+		$params[] = 'resource_metadata="' . $metadata . '"';
+
+		$response->header( 'WWW-Authenticate', 'Bearer ' . implode( ', ', $params ) );
+		$response->header( 'Cache-Control', 'no-store' );
+
 		return $response;
+	}
+
+	/**
+	 * URL of a product's protected resource metadata document: the REST base of its canonical endpoint URL
+	 * (stored options, never the request) plus the Kit's metadata route. Quotes and backslashes are removed so
+	 * the value cannot break out of the quoted header parameter.
+	 *
+	 * @param string $slug Product slug.
+	 * @return string
+	 */
+	private static function oauth_metadata_url( $slug ) {
+		$endpoint = Endpoint::endpoint_url( $slug );
+		$tail     = '/' . $slug . '/mcp';
+
+		if ( '' === $endpoint ) {
+			return '';
+		}
+
+		$url = substr( $endpoint, 0, -strlen( $tail ) ) . '/shaped-kit/v1/oauth/protected-resource/' . $slug;
+
+		return str_replace( array( '"', '\\' ), '', $url );
 	}
 
 	/**

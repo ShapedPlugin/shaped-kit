@@ -1,0 +1,1102 @@
+<?php
+/**
+ * OAuth tokens: only a hash is stored, and a token is accepted only while it and its grant are live and
+ * only for its own endpoint. A broken database is a server error, never "invalid token". The code exchange
+ * checks every binding before it uses the code, and every single use (code, refresh token, activation) is
+ * atomic. Reuse revokes the grant, except one unanswered refresh retry inside the grace window (D-O9).
+ *
+ * @package ShapedKit
+ */
+
+use ShapedKit\Oauth\Authorization;
+use ShapedKit\Oauth\Clients;
+use ShapedKit\Oauth\Schema;
+use ShapedKit\Oauth\Tokens;
+
+/**
+ * Runs against the real test database.
+ */
+final class OauthTokensIntegrationTest extends WP_UnitTestCase {
+
+	const NOW      = 1700000000;
+	const RESOURCE = 'https://site.example/wp-json/demo/mcp';
+	const CLIENT   = 'abc123';
+	const OTHER    = 'other-app';
+	const REDIRECT = 'https://app.example/cb';
+	const USER     = 7;
+	const VERIFIER = 'verifier-0123456789-0123456789-0123456789-abc';
+
+	/**
+	 * Fresh tables for each test.
+	 *
+	 * @return void
+	 */
+	public function set_up(): void {
+		parent::set_up();
+		Schema::install();
+	}
+
+	/**
+	 * Drop the tables (temporary in tests; see OauthSchemaIntegrationTest::tear_down()).
+	 *
+	 * @return void
+	 */
+	public function tear_down(): void {
+		Schema::drop();
+		parent::tear_down();
+	}
+
+	/**
+	 * Insert a grant and return its id.
+	 *
+	 * @param array $overrides Column values to change.
+	 * @return int
+	 */
+	private function grant( array $overrides = array() ): int {
+		global $wpdb;
+
+		// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery -- Fixture row.
+		$wpdb->insert(
+			Schema::grants_table(),
+			array_merge(
+				array(
+					'client_id'    => 'https://client.example/meta.json',
+					'client_name'  => 'Client',
+					'user_id'      => 7,
+					'resource'     => self::RESOURCE,
+					'scope'        => 'mcp',
+					'pending_id'   => wp_generate_password( 20, false ),
+					'created_at'   => self::NOW - 100,
+					'activated_at' => self::NOW - 90,
+				),
+				$overrides
+			)
+		);
+
+		return (int) $wpdb->insert_id;
+	}
+
+	/**
+	 * Issue a token for a fresh active grant.
+	 *
+	 * @param array $grant Grant column overrides.
+	 * @return string
+	 */
+	private function token( array $grant = array() ): string {
+		$token = Tokens::issue_access( $this->grant( $grant ), self::RESOURCE, 'mcp', self::NOW );
+		$this->assertIsString( $token );
+
+		return $token;
+	}
+
+	/**
+	 * Run one SQL statement against a fixture table.
+	 *
+	 * @param string $sql SQL with {grants} and {tokens} placeholders.
+	 * @return void
+	 */
+	private function sql( string $sql ): void {
+		global $wpdb;
+
+		// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching, WordPress.DB.PreparedSQL.NotPrepared -- Test fixture change.
+		$wpdb->query( str_replace( array( '{grants}', '{tokens}' ), array( Schema::grants_table(), Schema::tokens_table() ), $sql ) );
+	}
+
+	/**
+	 * Assert the one answer every unusable token gets.
+	 *
+	 * @param mixed $result Validation result.
+	 * @return void
+	 */
+	private function assertInvalid( $result ): void {
+		$this->assertWPError( $result );
+		$this->assertSame( Tokens::ERROR_INVALID, $result->get_error_code() );
+		$this->assertSame( array( 'status' => 401 ), $result->get_error_data() );
+	}
+
+	/**
+	 * A token has the prefix and 43 base64url characters; the database holds only its hash.
+	 *
+	 * @return void
+	 */
+	public function test_an_issued_token_is_stored_only_as_a_hash(): void {
+		global $wpdb;
+
+		$token = $this->token();
+
+		$this->assertMatchesRegularExpression( '/^skat_[A-Za-z0-9_-]{43}$/', $token );
+		$this->assertNotSame( $token, $this->token(), 'Each token is new.' );
+
+		$tokens = Schema::tokens_table();
+		// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching, WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- Test reads its rows.
+		$rows = $wpdb->get_results( "SELECT * FROM {$tokens}", ARRAY_A );
+		$dump = wp_json_encode( $rows );
+
+		$this->assertStringNotContainsString( substr( $token, 5 ), $dump, 'The raw token is not stored.' );
+		$this->assertSame( hash( 'sha256', $token ), $rows[0]['token_hash'] );
+		$this->assertSame( (string) ( self::NOW + 3600 ), $rows[0]['expires_at'] );
+	}
+
+	/**
+	 * A live token returns its grant's user, grant and scope.
+	 *
+	 * @return void
+	 */
+	public function test_a_live_token_identifies_its_user(): void {
+		$token  = $this->token( array( 'user_id' => 42 ) );
+		$result = Tokens::validate( $token, self::RESOURCE, self::NOW );
+
+		$this->assertIsArray( $result );
+		$this->assertSame( 42, $result['user_id'] );
+		$this->assertSame( 'mcp', $result['scope'] );
+		$this->assertSame( 'Client', $result['client_name'] );
+		$this->assertGreaterThan( 0, $result['grant_id'] );
+	}
+
+	/**
+	 * A value that is not shaped like our token is refused before any query runs.
+	 *
+	 * @return void
+	 */
+	public function test_a_malformed_value_is_refused_without_a_query(): void {
+		// Only queries on the OAuth tables count: translating the error message may read options.
+		$queries = 0;
+		$count   = static function ( $query ) use ( &$queries ) {
+			if ( false !== strpos( $query, 'shaped_kit_oauth_' ) ) {
+				++$queries;
+			}
+			return $query;
+		};
+		add_filter( 'query', $count );
+
+		$values = array(
+			'skrt_' . str_repeat( 'a', 43 ),
+			'skat_' . str_repeat( 'a', 42 ),
+			'skat_' . str_repeat( 'a', 44 ),
+			'skat_' . str_repeat( 'a', 42 ) . '=',
+			'skat_' . str_repeat( 'a', 42 ) . "\n",
+			'SKAT_' . str_repeat( 'a', 43 ),
+			array( 'skat_' . str_repeat( 'a', 43 ) ),
+			null,
+			'',
+		);
+		foreach ( $values as $value ) {
+			$this->assertInvalid( Tokens::validate( $value, self::RESOURCE, self::NOW ) );
+		}
+
+		remove_filter( 'query', $count );
+		$this->assertSame( 0, $queries );
+	}
+
+	/**
+	 * A well-formed token that was never issued gets the same answer as any other bad token.
+	 *
+	 * @return void
+	 */
+	public function test_an_unknown_token_is_invalid(): void {
+		$this->token();
+
+		$this->assertInvalid( Tokens::validate( 'skat_' . str_repeat( 'A', 43 ), self::RESOURCE, self::NOW ) );
+	}
+
+	/**
+	 * The token is valid until the second before expires_at and refused at expires_at.
+	 *
+	 * @return void
+	 */
+	public function test_expiry_boundary_is_exact(): void {
+		$token = $this->token();
+
+		$this->assertIsArray( Tokens::validate( $token, self::RESOURCE, self::NOW + 3599 ) );
+		$this->assertInvalid( Tokens::validate( $token, self::RESOURCE, self::NOW + 3600 ) );
+	}
+
+	/**
+	 * A revoked token, a revoked grant and a grant that never completed sign-in all refuse the token.
+	 *
+	 * @return void
+	 */
+	public function test_revoked_or_unfinished_connections_refuse_the_token(): void {
+		$token = $this->token();
+		$this->sql( 'UPDATE {tokens} SET revoked_at = ' . self::NOW );
+		$this->assertInvalid( Tokens::validate( $token, self::RESOURCE, self::NOW ) );
+
+		$token = $this->token();
+		$this->sql( 'UPDATE {grants} SET revoked_at = ' . self::NOW );
+		$this->assertInvalid( Tokens::validate( $token, self::RESOURCE, self::NOW ), 'One grant update kills its tokens.' );
+
+		$token = $this->token( array( 'activated_at' => null ) );
+		$this->assertInvalid( Tokens::validate( $token, self::RESOURCE, self::NOW ) );
+	}
+
+	/**
+	 * A refresh token row is never accepted as an access token, even with an access-shaped value.
+	 *
+	 * @return void
+	 */
+	public function test_a_refresh_row_is_not_an_access_token(): void {
+		$token = $this->token();
+		$this->sql( "UPDATE {tokens} SET kind = 'refresh'" );
+
+		$this->assertInvalid( Tokens::validate( $token, self::RESOURCE, self::NOW ) );
+	}
+
+	/**
+	 * A token for one endpoint fails on another, including near-miss spellings that a case-insensitive
+	 * or space-padding SQL comparison would accept.
+	 *
+	 * @return void
+	 */
+	public function test_a_token_works_only_on_its_own_endpoint(): void {
+		$token = $this->token();
+
+		foreach ( array(
+			'https://site.example/wp-json/other/mcp',
+			'https://site.example/wp-json/Demo/mcp',
+			self::RESOURCE . ' ',
+			self::RESOURCE . '/',
+			'',
+		) as $resource ) {
+			$this->assertInvalid( Tokens::validate( $token, $resource, self::NOW ), $resource );
+		}
+	}
+
+	/**
+	 * A database failure while checking is a 500, not "invalid token", so the app does not ask the user to
+	 * sign in again.
+	 *
+	 * @return void
+	 */
+	public function test_a_database_failure_is_a_server_error(): void {
+		global $wpdb;
+
+		$token  = $this->token();
+		$tokens = Schema::tokens_table();
+		$break  = static function ( $query ) use ( $tokens ) {
+			return str_replace( "FROM {$tokens}", 'FROM shaped_kit_missing_table', $query );
+		};
+		add_filter( 'query', $break );
+		$suppress = $wpdb->suppress_errors();
+
+		$result = Tokens::validate( $token, self::RESOURCE, self::NOW );
+
+		$wpdb->suppress_errors( $suppress );
+		remove_filter( 'query', $break );
+
+		$this->assertWPError( $result );
+		$this->assertSame( Tokens::ERROR_SERVER, $result->get_error_code() );
+		$this->assertSame( array( 'status' => 500 ), $result->get_error_data() );
+	}
+
+	/**
+	 * A failed write while issuing returns an error, never a token that was not stored.
+	 *
+	 * @return void
+	 */
+	public function test_a_failed_issue_returns_no_token(): void {
+		global $wpdb;
+
+		$this->sql( 'DROP TEMPORARY TABLE {tokens}' );
+		$suppress = $wpdb->suppress_errors();
+		$result   = Tokens::issue_access( $this->grant(), self::RESOURCE, 'mcp', self::NOW );
+		$wpdb->suppress_errors( $suppress );
+
+		$this->assertWPError( $result );
+		$this->assertSame( Tokens::ERROR_SERVER, $result->get_error_code() );
+	}
+
+	/**
+	 * The grant's last_used_at is written on first use and then at most once per interval.
+	 *
+	 * @return void
+	 */
+	public function test_last_used_is_written_at_most_every_five_minutes(): void {
+		global $wpdb;
+
+		$token  = $this->token();
+		$grants = Schema::grants_table();
+		$read   = static function () use ( $wpdb, $grants ) {
+			// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching, WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- Test reads its row.
+			return $wpdb->get_var( "SELECT last_used_at FROM {$grants}" );
+		};
+
+		Tokens::validate( $token, self::RESOURCE, self::NOW );
+		$this->assertSame( (string) self::NOW, $read() );
+
+		// Inside the interval no write query is sent at all, not just a write that changes nothing.
+		$writes = 0;
+		$count  = static function ( $query ) use ( &$writes, $grants ) {
+			if ( 0 === strpos( ltrim( $query ), "UPDATE {$grants}" ) ) {
+				++$writes;
+			}
+			return $query;
+		};
+		add_filter( 'query', $count );
+		Tokens::validate( $token, self::RESOURCE, self::NOW + 299 );
+		remove_filter( 'query', $count );
+		$this->assertSame( 0, $writes );
+		$this->assertSame( (string) self::NOW, $read() );
+
+		Tokens::validate( $token, self::RESOURCE, self::NOW + 300 );
+		$this->assertSame( (string) ( self::NOW + 300 ), $read() );
+	}
+
+	/**
+	 * Products filter: `demo` is switched on.
+	 *
+	 * @param array $products Entries so far.
+	 * @return array
+	 */
+	public function products( $products ): array {
+		$products[] = array(
+			'slug'        => 'demo',
+			'name'        => 'Demo',
+			'mcp_enabled' => true,
+		);
+
+		return $products;
+	}
+
+	/**
+	 * Register a client.
+	 *
+	 * @param string   $client_id Client id.
+	 * @param string[] $uris      Redirect URIs.
+	 * @return void
+	 */
+	private function client( string $client_id, array $uris ): void {
+		global $wpdb;
+
+		// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery -- Fixture row.
+		$wpdb->insert(
+			Schema::clients_table(),
+			array(
+				'client_id_hash' => hash( 'sha256', $client_id ),
+				'client_id'      => $client_id,
+				'client_name'    => 'App',
+				'type'           => Clients::TYPE_DCR,
+				'redirect_uris'  => wp_json_encode( $uris ),
+				'created_at'     => self::NOW - 1000,
+			)
+		);
+	}
+
+	/**
+	 * Run the real authorization (request, Allow) and return the code.
+	 *
+	 * @param array $changes Authorization request changes; a null value removes the parameter.
+	 * @return string
+	 */
+	private function code( array $changes = array() ): string {
+		if ( ! has_filter( 'shaped_kit/products', array( $this, 'products' ) ) ) {
+			update_option( 'home', 'https://site.example' );
+			add_filter( 'shaped_kit/products', array( $this, 'products' ) );
+			$this->client( self::CLIENT, array( self::REDIRECT, 'https://app.example/other' ) );
+			$this->client( self::OTHER, array( 'https://other.example/cb' ) );
+		}
+
+		$params = array_filter(
+			array_merge(
+				array(
+					'client_id'             => self::CLIENT,
+					'redirect_uri'          => self::REDIRECT,
+					'response_type'         => 'code',
+					'code_challenge'        => rtrim( strtr( base64_encode( hash( 'sha256', self::VERIFIER, true ) ), '+/', '-_' ), '=' ), // phpcs:ignore WordPress.PHP.DiscouragedPHPFunctions.obfuscation_base64_encode -- PKCE fixture.
+					'code_challenge_method' => 'S256',
+					'state'                 => 's',
+					'scope'                 => 'mcp offline_access',
+					'resource'              => self::RESOURCE,
+				),
+				$changes
+			),
+			static function ( $value ) {
+				return null !== $value;
+			}
+		);
+
+		$pending = Authorization::request( $params, self::USER, self::NOW );
+		$this->assertSame( 'consent', $pending['type'] );
+		$result = Authorization::decide( $pending['pending_id'], self::USER, true, '', self::NOW );
+		parse_str( (string) wp_parse_url( $result['url'], PHP_URL_QUERY ), $query );
+
+		return $query['code'];
+	}
+
+	/**
+	 * A valid exchange request for a code, with changes.
+	 *
+	 * @param string $code    Code.
+	 * @param array  $changes Parameter changes; a null value removes the parameter.
+	 * @return array
+	 */
+	private function exchange( string $code, array $changes = array() ): array {
+		return array_filter(
+			array_merge(
+				array(
+					'code'          => $code,
+					'code_verifier' => self::VERIFIER,
+					'client_id'     => self::CLIENT,
+					'redirect_uri'  => self::REDIRECT,
+					'resource'      => self::RESOURCE,
+				),
+				$changes
+			),
+			static function ( $value ) {
+				return null !== $value;
+			}
+		);
+	}
+
+	/**
+	 * Exchange a fresh code and return the token answer.
+	 *
+	 * @return array
+	 */
+	private function pair(): array {
+		$answer = Tokens::exchange_code( $this->exchange( $this->code() ), self::NOW );
+		$this->assertIsArray( $answer );
+
+		return $answer;
+	}
+
+	/**
+	 * Assert an OAuth error.
+	 *
+	 * @param mixed  $result Result.
+	 * @param string $error  Expected `error` code.
+	 * @param int    $status Expected status.
+	 * @param string $label  Message.
+	 * @return void
+	 */
+	private function assertOauthError( $result, string $error, int $status = 400, string $label = '' ): void {
+		$this->assertWPError( $result, $label );
+		$this->assertSame( $error, $result->get_error_code(), $label );
+		$this->assertSame( array( 'status' => $status ), $result->get_error_data(), $label );
+	}
+
+	/**
+	 * Rows of a table.
+	 *
+	 * @param string $table Table.
+	 * @return array
+	 */
+	private function rows( string $table ): array {
+		global $wpdb;
+
+		// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching, WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- Test read.
+		return $wpdb->get_results( "SELECT * FROM {$table} ORDER BY id", ARRAY_A );
+	}
+
+	/**
+	 * A token's row.
+	 *
+	 * @param string $token Raw token.
+	 * @return array
+	 */
+	private function token_row( string $token ): array {
+		global $wpdb;
+
+		$table = Schema::tokens_table();
+
+		// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching, WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- Test read.
+		return (array) $wpdb->get_row( $wpdb->prepare( "SELECT * FROM {$table} WHERE token_hash = %s", Tokens::hash( $token ) ), ARRAY_A );
+	}
+
+	/**
+	 * Lifetimes are constants pinned here (D-O5, D-O9, lesson L-1).
+	 *
+	 * @return void
+	 */
+	public function test_lifetimes_are_pinned(): void {
+		$this->assertSame( 3600, Tokens::ACCESS_TTL );
+		$this->assertSame( 30 * DAY_IN_SECONDS, Tokens::REFRESH_TTL );
+		$this->assertSame( 365 * DAY_IN_SECONDS, Tokens::ABSOLUTE_TTL );
+		$this->assertSame( 30, Tokens::RETRY_GRACE );
+		$this->assertFalse( Tokens::is_well_formed( 'skat_' . str_repeat( 'A', 43 ) . "\n" ), 'PRD E264' );
+	}
+
+	/**
+	 * The exchange answers a bound pair, stores only hashes, uses the code and activates the grant with its
+	 * absolute limit. A refresh token comes even without `offline_access` (D-O14).
+	 *
+	 * @return void
+	 */
+	public function test_a_code_exchange_issues_a_bound_pair(): void {
+		$code   = $this->code( array( 'scope' => 'mcp' ) );
+		$answer = Tokens::exchange_code( $this->exchange( $code ), self::NOW );
+
+		$this->assertSame( array( 'access_token', 'token_type', 'expires_in', 'refresh_token', 'scope' ), array_keys( $answer ) );
+		$this->assertTrue( Tokens::is_well_formed( $answer['access_token'] ) );
+		$this->assertMatchesRegularExpression( '/^skrt_[A-Za-z0-9_-]{43}$/D', $answer['refresh_token'] );
+		$this->assertSame( 'Bearer', $answer['token_type'] );
+		$this->assertSame( 3600, $answer['expires_in'] );
+		$this->assertSame( 'mcp', $answer['scope'] );
+
+		$grant = $this->rows( Schema::grants_table() )[0];
+		$this->assertSame( (string) self::NOW, $grant['activated_at'] );
+		$this->assertSame( (string) ( self::NOW + Tokens::ABSOLUTE_TTL ), $grant['absolute_expires_at'] );
+		$this->assertSame( (string) self::NOW, $this->rows( Schema::codes_table() )[0]['used_at'] );
+
+		$refresh = $this->token_row( $answer['refresh_token'] );
+		$this->assertSame( 'refresh', $refresh['kind'] );
+		$this->assertSame( $grant['id'], $refresh['grant_id'] );
+		$this->assertNull( $refresh['parent_id'] );
+		$this->assertSame( self::RESOURCE, $refresh['resource'] );
+		$this->assertSame( (string) ( self::NOW + Tokens::REFRESH_TTL ), $refresh['expires_at'] );
+
+		$stored = wp_json_encode( $this->rows( Schema::tokens_table() ) ) . wp_json_encode( $this->rows( Schema::codes_table() ) );
+		$this->assertStringNotContainsString( $answer['access_token'], $stored );
+		$this->assertStringNotContainsString( $answer['refresh_token'], $stored );
+		$this->assertStringNotContainsString( $code, $stored );
+
+		$this->assertSame( self::USER, Tokens::validate( $answer['access_token'], self::RESOURCE, self::NOW )['user_id'] );
+	}
+
+	/**
+	 * Every failed binding answers the same, uses nothing, and leaves the code good for the real client.
+	 *
+	 * @return void
+	 */
+	public function test_a_failed_exchange_leaves_the_code_unused(): void {
+		$code  = $this->code();
+		$cases = array(
+			'no code'           => array( array( 'code' => null ), 'invalid_request', 400 ),
+			'no verifier'       => array( array( 'code_verifier' => null ), 'invalid_request', 400 ),
+			'no client'         => array( array( 'client_id' => null ), 'invalid_request', 400 ),
+			'array code'        => array( array( 'code' => array( $code ) ), 'invalid_request', 400 ),
+			'array resource'    => array( array( 'resource' => array( self::RESOURCE ) ), 'invalid_request', 400 ),
+			'unknown client'    => array( array( 'client_id' => 'nobody' ), 'invalid_client', 401 ),
+			'other client'      => array( array( 'client_id' => self::OTHER ), 'invalid_grant', 400 ),
+			'newline in code'   => array( array( 'code' => $code . "\n" ), 'invalid_request', 400 ),
+			'malformed code'    => array( array( 'code' => substr( $code, 1 ) ), 'invalid_grant', 400 ),
+			'unknown code'      => array( array( 'code' => str_repeat( 'A', 43 ) ), 'invalid_grant', 400 ),
+			'wrong verifier'    => array( array( 'code_verifier' => str_repeat( 'v', 43 ) ), 'invalid_grant', 400 ),
+			'short verifier'    => array( array( 'code_verifier' => 'short' ), 'invalid_grant', 400 ),
+			'other redirect'    => array( array( 'redirect_uri' => 'https://app.example/other' ), 'invalid_grant', 400 ),
+			'redirect left out' => array( array( 'redirect_uri' => null ), 'invalid_grant', 400 ),
+			'other resource'    => array( array( 'resource' => 'https://site.example/wp-json/two/mcp' ), 'invalid_target', 400 ),
+		);
+
+		foreach ( $cases as $label => $case ) {
+			$this->assertOauthError( Tokens::exchange_code( $this->exchange( $code, $case[0] ), self::NOW ), $case[1], $case[2], $label );
+		}
+
+		$this->assertNull( $this->rows( Schema::codes_table() )[0]['used_at'] );
+		$this->assertSame( array(), $this->rows( Schema::tokens_table() ) );
+		$this->assertIsArray( Tokens::exchange_code( $this->exchange( $code, array( 'resource' => null ) ), self::NOW ) );
+	}
+
+	/**
+	 * The code's two-minute life ends exactly at its expiry.
+	 *
+	 * @return void
+	 */
+	public function test_an_expired_code_is_refused(): void {
+		$code = $this->code();
+
+		$this->assertOauthError( Tokens::exchange_code( $this->exchange( $code ), self::NOW + 120 ), 'invalid_grant' );
+		$this->assertIsArray( Tokens::exchange_code( $this->exchange( $code ), self::NOW + 119 ) );
+	}
+
+	/**
+	 * `redirect_uri` may be left out only when the authorization request left it out, which a client may do
+	 * only with a single registered URI (RFC 6749 §4.1.3).
+	 *
+	 * @return void
+	 */
+	public function test_redirect_uri_may_be_left_out_only_for_a_single_registered_uri(): void {
+		$this->code();
+		$code = $this->code(
+			array(
+				'client_id'    => self::OTHER,
+				'redirect_uri' => null,
+			)
+		);
+
+		$answer = Tokens::exchange_code(
+			$this->exchange(
+				$code,
+				array(
+					'client_id'    => self::OTHER,
+					'redirect_uri' => null,
+				)
+			),
+			self::NOW
+		);
+
+		$this->assertIsArray( $answer );
+	}
+
+	/**
+	 * A code exchanged twice revokes its grant and everything issued from it (RFC 6749 §10.5).
+	 *
+	 * @return void
+	 */
+	public function test_a_reused_code_revokes_the_grant(): void {
+		$code   = $this->code();
+		$answer = Tokens::exchange_code( $this->exchange( $code ), self::NOW );
+
+		// The second attempt need not pass the other checks: anyone holding a used code is a warning.
+		$this->assertOauthError( Tokens::exchange_code( $this->exchange( $code, array( 'code_verifier' => str_repeat( 'w', 43 ) ) ), self::NOW + 5 ), 'invalid_grant' );
+		$this->assertSame( (string) ( self::NOW + 5 ), $this->rows( Schema::grants_table() )[0]['revoked_at'] );
+		$this->assertWPError( Tokens::validate( $answer['access_token'], self::RESOURCE, self::NOW + 6 ) );
+		$this->assertOauthError( Tokens::refresh( array( 'refresh_token' => $answer['refresh_token'] ), self::NOW + 6 ), 'invalid_grant' );
+	}
+
+	/**
+	 * Two exchanges of one code in parallel: the one that loses the atomic use counts as a second use.
+	 *
+	 * @return void
+	 */
+	public function test_a_parallel_exchange_loses_and_revokes(): void {
+		global $wpdb;
+
+		$code  = $this->code();
+		$codes = Schema::codes_table();
+		$race  = static function ( $query ) use ( $wpdb, $codes, &$race ) {
+			if ( 0 === strpos( $query, "UPDATE {$codes} SET used_at" ) ) {
+				remove_filter( 'query', $race );
+				// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching, WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- The other request wins.
+				$wpdb->query( "UPDATE {$codes} SET used_at = 1" );
+			}
+			return $query;
+		};
+		add_filter( 'query', $race );
+
+		$this->assertOauthError( Tokens::exchange_code( $this->exchange( $code ), self::NOW ), 'invalid_grant' );
+		$this->assertNotNull( $this->rows( Schema::grants_table() )[0]['revoked_at'] );
+		$this->assertSame( array(), $this->rows( Schema::tokens_table() ) );
+	}
+
+	/**
+	 * A second live code for an already active grant (two racing Allows) is refused without hurting the
+	 * connection the first code made (PRD E272).
+	 *
+	 * @return void
+	 */
+	public function test_a_second_code_for_an_active_grant_is_refused(): void {
+		global $wpdb;
+
+		$first = $this->code();
+		$row   = $this->rows( Schema::codes_table() )[0];
+		$twin  = str_repeat( 'T', 43 );
+		unset( $row['id'] );
+		$row['code_hash'] = hash( 'sha256', $twin );
+		// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery -- Fixture: the code a racing Allow left.
+		$wpdb->insert( Schema::codes_table(), $row );
+
+		$answer = Tokens::exchange_code( $this->exchange( $first ), self::NOW );
+
+		// A second later, so a repeated activation would change the row (MySQL counts only changed rows).
+		$this->assertOauthError( Tokens::exchange_code( $this->exchange( $twin ), self::NOW + 1 ), 'invalid_grant' );
+		$this->assertNull( $this->rows( Schema::grants_table() )[0]['revoked_at'] );
+		$this->assertIsArray( Tokens::validate( $answer['access_token'], self::RESOURCE, self::NOW ) );
+		$this->assertCount( 2, $this->rows( Schema::tokens_table() ) );
+	}
+
+	/**
+	 * A refresh rotates the pair under the same grant (lesson L-3); the new pair works and the old refresh
+	 * token is marked used. `client_id` may be left out; when sent it must match.
+	 *
+	 * @return void
+	 */
+	public function test_a_refresh_rotates_under_the_same_grant(): void {
+		$first = $this->pair();
+
+		$this->assertOauthError( Tokens::refresh( array( 'refresh_token' => $first['refresh_token'], 'client_id' => self::OTHER ), self::NOW + 100 ), 'invalid_grant' ); // phpcs:ignore WordPress.Arrays.ArrayDeclarationSpacing.AssociativeArrayFound -- Short fixture.
+		$this->assertOauthError( Tokens::refresh( array( 'refresh_token' => $first['refresh_token'], 'resource' => 'https://site.example/wp-json/two/mcp' ), self::NOW + 100 ), 'invalid_target' ); // phpcs:ignore WordPress.Arrays.ArrayDeclarationSpacing.AssociativeArrayFound -- Short fixture.
+
+		$second = Tokens::refresh( array( 'refresh_token' => $first['refresh_token'] ), self::NOW + 100 );
+
+		$this->assertIsArray( $second );
+		$this->assertSame( 'mcp offline_access', $second['scope'] );
+		$this->assertNotSame( $first['refresh_token'], $second['refresh_token'] );
+		$this->assertSame( (string) ( self::NOW + 100 ), $this->token_row( $first['refresh_token'] )['used_at'] );
+
+		$new = $this->token_row( $second['refresh_token'] );
+		$this->assertSame( $this->token_row( $first['refresh_token'] )['id'], $new['parent_id'] );
+		$this->assertSame( (string) ( self::NOW + 100 + Tokens::REFRESH_TTL ), $new['expires_at'] );
+		$this->assertCount( 1, $this->rows( Schema::grants_table() ) );
+		$this->assertIsArray( Tokens::validate( $second['access_token'], self::RESOURCE, self::NOW + 101 ) );
+
+		$third = Tokens::refresh(
+			array(
+				'refresh_token' => $second['refresh_token'],
+				'client_id'     => self::CLIENT,
+				'resource'      => self::RESOURCE,
+			),
+			self::NOW + 200
+		);
+		$this->assertIsArray( $third );
+	}
+
+	/**
+	 * Malformed and dead refresh tokens get `invalid_grant`; a missing one or an array is a bad request.
+	 *
+	 * @return void
+	 */
+	public function test_unusable_refresh_tokens(): void {
+		$pair = $this->pair();
+
+		$this->assertOauthError( Tokens::refresh( array(), self::NOW ), 'invalid_request' );
+		$this->assertOauthError( Tokens::refresh( array( 'refresh_token' => array( $pair['refresh_token'] ) ), self::NOW ), 'invalid_request' );
+		$this->assertOauthError( Tokens::refresh( array( 'refresh_token' => $pair['refresh_token'] . "\n" ), self::NOW ), 'invalid_request' );
+		$this->assertOauthError( Tokens::refresh( array( 'refresh_token' => substr( $pair['refresh_token'], 0, -1 ) ), self::NOW ), 'invalid_grant' );
+		$this->assertOauthError( Tokens::refresh( array( 'refresh_token' => 'skrt_' . str_repeat( 'A', 43 ) ), self::NOW ), 'invalid_grant' );
+		$this->assertOauthError( Tokens::refresh( array( 'refresh_token' => $pair['access_token'] ), self::NOW ), 'invalid_grant' );
+		$this->assertOauthError( Tokens::refresh( array( 'refresh_token' => $pair['refresh_token'] ), self::NOW + Tokens::REFRESH_TTL ), 'invalid_grant', 400, 'Idle limit' );
+		$this->assertNull( $this->rows( Schema::grants_table() )[0]['revoked_at'] );
+		$this->assertIsArray( Tokens::refresh( array( 'refresh_token' => $pair['refresh_token'] ), self::NOW + Tokens::REFRESH_TTL - 1 ) );
+	}
+
+	/**
+	 * No refresh token outlives the grant's absolute limit, and none works past it (D-O5).
+	 *
+	 * @return void
+	 */
+	public function test_the_absolute_limit(): void {
+		$pair     = $this->pair();
+		$absolute = self::NOW + 1000;
+		$this->sql( "UPDATE {grants} SET absolute_expires_at = {$absolute}" );
+
+		$next = Tokens::refresh( array( 'refresh_token' => $pair['refresh_token'] ), self::NOW + 10 );
+		$this->assertSame( (string) $absolute, $this->token_row( $next['refresh_token'] )['expires_at'] );
+
+		$this->assertOauthError( Tokens::refresh( array( 'refresh_token' => $next['refresh_token'] ), $absolute ), 'invalid_grant' );
+		$this->assertIsArray( Tokens::refresh( array( 'refresh_token' => $next['refresh_token'] ), $absolute - 1 ) );
+	}
+
+	/**
+	 * Reuse of a rotated refresh token revokes the grant when its answer was used, or after the window.
+	 *
+	 * @return void
+	 */
+	public function test_refresh_reuse_revokes_the_grant(): void {
+		foreach ( array( 'answer used', 'after window', 'child refreshed' ) as $case ) {
+			$this->sql( 'DELETE FROM {grants}' );
+			$this->sql( 'DELETE FROM {tokens}' );
+			$first = $this->pair();
+			$next  = Tokens::refresh( array( 'refresh_token' => $first['refresh_token'] ), self::NOW + 10 );
+			$at    = self::NOW + 20;
+
+			if ( 'answer used' === $case ) {
+				Tokens::validate( $next['access_token'], self::RESOURCE, self::NOW + 15 );
+			} elseif ( 'after window' === $case ) {
+				$at = self::NOW + 10 + Tokens::RETRY_GRACE + 1;
+			} else {
+				Tokens::refresh( array( 'refresh_token' => $next['refresh_token'] ), self::NOW + 15 );
+			}
+
+			$this->assertOauthError( Tokens::refresh( array( 'refresh_token' => $first['refresh_token'] ), $at ), 'invalid_grant', 400, $case );
+			$this->assertSame( (string) $at, $this->rows( Schema::grants_table() )[0]['revoked_at'], $case );
+			$this->assertWPError( Tokens::validate( $next['access_token'], self::RESOURCE, $at ), $case );
+		}
+	}
+
+	/**
+	 * A retry of a refresh whose answer never arrived, inside the window: the unused pair is revoked and a
+	 * new one issued, once. A second retry revokes the grant (D-O9).
+	 *
+	 * @return void
+	 */
+	public function test_one_retry_inside_the_grace_window(): void {
+		$first = $this->pair();
+		$lost  = Tokens::refresh( array( 'refresh_token' => $first['refresh_token'] ), self::NOW + 10 );
+
+		$retry = Tokens::refresh( array( 'refresh_token' => $first['refresh_token'] ), self::NOW + 10 + Tokens::RETRY_GRACE );
+
+		$this->assertIsArray( $retry );
+		$this->assertNotNull( $this->token_row( $lost['access_token'] )['revoked_at'] );
+		$this->assertNotNull( $this->token_row( $lost['refresh_token'] )['revoked_at'] );
+		$this->assertSame( $this->token_row( $first['refresh_token'] )['id'], $this->token_row( $retry['refresh_token'] )['parent_id'] );
+		$this->assertIsArray( Tokens::validate( $retry['access_token'], self::RESOURCE, self::NOW + 41 ) );
+		$this->assertNull( $this->rows( Schema::grants_table() )[0]['revoked_at'] );
+		$this->assertOauthError( Tokens::refresh( array( 'refresh_token' => $lost['refresh_token'] ), self::NOW + 41 ), 'invalid_grant', 400, 'The revoked pair is dead' );
+		$this->assertNull( $this->rows( Schema::grants_table() )[0]['revoked_at'] );
+
+		$this->assertOauthError( Tokens::refresh( array( 'refresh_token' => $first['refresh_token'] ), self::NOW + 10 + Tokens::RETRY_GRACE ), 'invalid_grant', 400, 'Second retry, still inside the window' );
+		$this->assertNotNull( $this->rows( Schema::grants_table() )[0]['revoked_at'] );
+		$this->assertWPError( Tokens::validate( $retry['access_token'], self::RESOURCE, self::NOW + 50 ) );
+	}
+
+	/**
+	 * Two refreshes with the same token in parallel: the loser of the atomic use counts as reuse.
+	 *
+	 * @return void
+	 */
+	public function test_a_parallel_refresh_loses_and_revokes(): void {
+		global $wpdb;
+
+		$pair   = $this->pair();
+		$tokens = Schema::tokens_table();
+		$race   = static function ( $query ) use ( $wpdb, $tokens, &$race ) {
+			if ( 0 === strpos( $query, "UPDATE {$tokens} SET used_at" ) ) {
+				remove_filter( 'query', $race );
+				// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching, WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- The other request wins.
+				$wpdb->query( "UPDATE {$tokens} SET used_at = 1 WHERE kind = 'refresh'" );
+			}
+			return $query;
+		};
+		add_filter( 'query', $race );
+
+		$this->assertOauthError( Tokens::refresh( array( 'refresh_token' => $pair['refresh_token'] ), self::NOW + 10 ), 'invalid_grant' );
+		$this->assertNotNull( $this->rows( Schema::grants_table() )[0]['revoked_at'] );
+	}
+
+	/**
+	 * Revocation (RFC 7009): a refresh token takes its grant; an access token goes alone; another client's
+	 * token, an unknown or a malformed value changes nothing and is not an error.
+	 *
+	 * @return void
+	 */
+	public function test_revocation(): void {
+		$one = $this->pair();
+		$two = $this->pair();
+
+		foreach ( array( array(), array( 'token' => array( 'x' ) ), array( 'token' => 'nope' ), array( 'token' => 'skrt_' . str_repeat( 'A', 43 ) ) ) as $params ) {
+			$this->assertTrue( Tokens::revoke( $params, self::NOW ) );
+		}
+
+		$this->assertTrue( Tokens::revoke( array( 'token' => $one['refresh_token'], 'client_id' => self::OTHER ), self::NOW ) ); // phpcs:ignore WordPress.Arrays.ArrayDeclarationSpacing.AssociativeArrayFound -- Short fixture.
+		$this->assertTrue( Tokens::revoke( array( 'token' => $one['access_token'], 'client_id' => self::OTHER ), self::NOW ) ); // phpcs:ignore WordPress.Arrays.ArrayDeclarationSpacing.AssociativeArrayFound -- Short fixture.
+		$this->assertIsArray( Tokens::validate( $one['access_token'], self::RESOURCE, self::NOW ) );
+		$this->assertSame( array( null, null ), array_column( $this->rows( Schema::grants_table() ), 'revoked_at' ) );
+
+		$this->assertTrue( Tokens::revoke( array( 'token' => $one['access_token'] ), self::NOW ) );
+		$this->assertWPError( Tokens::validate( $one['access_token'], self::RESOURCE, self::NOW ) );
+		$this->assertIsArray( Tokens::refresh( array( 'refresh_token' => $one['refresh_token'] ), self::NOW + 1 ), 'An access token goes alone' );
+
+		$this->assertTrue( Tokens::revoke( array( 'token' => $two['refresh_token'], 'client_id' => self::CLIENT ), self::NOW + 2 ) ); // phpcs:ignore WordPress.Arrays.ArrayDeclarationSpacing.AssociativeArrayFound -- Short fixture.
+		$this->assertSame( (string) ( self::NOW + 2 ), $this->rows( Schema::grants_table() )[1]['revoked_at'] );
+		$this->assertWPError( Tokens::validate( $two['access_token'], self::RESOURCE, self::NOW + 2 ) );
+		$this->assertNull( $this->rows( Schema::grants_table() )[0]['revoked_at'] );
+	}
+
+	/**
+	 * A database failure is a server error, never a token answer or `invalid_grant`; for revocation it is
+	 * 503 so the client tries again.
+	 *
+	 * @return void
+	 */
+	public function test_database_failures(): void {
+		global $wpdb;
+
+		$pair = $this->pair();
+
+		$cases = array(
+			'code lookup'  => array( 'FROM ' . Schema::codes_table(), 'exchange', 500 ),
+			'code use'     => array( 'UPDATE ' . Schema::codes_table(), 'exchange', 500 ),
+			'activation'   => array( 'UPDATE ' . Schema::grants_table() . ' SET activated_at', 'exchange', 500 ),
+			'token insert' => array( 'INSERT INTO `' . Schema::tokens_table(), 'exchange', 500 ),
+			'refresh read' => array( 'FROM ' . Schema::tokens_table() . ' t', 'refresh', 500 ),
+			'refresh use'  => array( 'UPDATE ' . Schema::tokens_table() . ' SET used_at', 'refresh', 500 ),
+			'revoke read'  => array( 'FROM ' . Schema::tokens_table() . ' t', 'revoke', 503 ),
+		);
+
+		foreach ( $cases as $label => $case ) {
+			$needle = $case[0];
+			$break  = static function ( $query ) use ( $needle ) {
+				return false !== strpos( $query, $needle ) ? 'SELECT * FROM shaped_kit_missing_table' : $query;
+			};
+			// A fresh code each time: a failure after the code was used leaves it used (PRD E280).
+			$code = 'exchange' === $case[1] ? $this->code() : '';
+			add_filter( 'query', $break );
+			$suppress = $wpdb->suppress_errors();
+
+			if ( 'exchange' === $case[1] ) {
+				$result = Tokens::exchange_code( $this->exchange( $code ), self::NOW );
+			} elseif ( 'refresh' === $case[1] ) {
+				$result = Tokens::refresh( array( 'refresh_token' => $pair['refresh_token'] ), self::NOW + 1 );
+			} else {
+				$result = Tokens::revoke( array( 'token' => $pair['refresh_token'] ), self::NOW + 1 );
+			}
+
+			$wpdb->suppress_errors( $suppress );
+			remove_filter( 'query', $break );
+
+			$this->assertOauthError( $result, Tokens::ERROR_SERVER, $case[2], $label );
+		}
+	}
+
+	/**
+	 * A malformed code or refresh token is refused before any query, so garbage costs the site nothing.
+	 *
+	 * @return void
+	 */
+	public function test_malformed_values_send_no_query(): void {
+		$code    = $this->code();
+		$queries = 0;
+		$count   = static function ( $query ) use ( &$queries ) {
+			if ( false !== strpos( $query, Schema::codes_table() ) || false !== strpos( $query, Schema::tokens_table() ) ) {
+				++$queries;
+			}
+			return $query;
+		};
+		add_filter( 'query', $count );
+
+		$this->assertOauthError( Tokens::exchange_code( $this->exchange( substr( $code, 1 ) ), self::NOW ), 'invalid_grant' );
+		$this->assertOauthError( Tokens::refresh( array( 'refresh_token' => 'skrt_short' ), self::NOW ), 'invalid_grant' );
+		$this->assertOauthError( Tokens::refresh( array( 'refresh_token' => 'skat_' . str_repeat( 'A', 43 ) ), self::NOW ), 'invalid_grant' );
+
+		remove_filter( 'query', $count );
+		$this->assertSame( 0, $queries );
+	}
+
+	/**
+	 * A verifier outside RFC 7636 §4.1 (43 to 128 characters) is refused even when its hash matches.
+	 *
+	 * @return void
+	 */
+	public function test_a_short_verifier_is_refused_even_when_it_matches(): void {
+		$challenge = rtrim( strtr( base64_encode( hash( 'sha256', 'short', true ) ), '+/', '-_' ), '=' ); // phpcs:ignore WordPress.PHP.DiscouragedPHPFunctions.obfuscation_base64_encode -- PKCE fixture.
+		$code      = $this->code( array( 'code_challenge' => $challenge ) );
+
+		$this->assertOauthError( Tokens::exchange_code( $this->exchange( $code, array( 'code_verifier' => 'short' ) ), self::NOW ), 'invalid_grant' );
+	}
+
+	/**
+	 * A refresh token is refused when its grant is revoked or not active, whatever the token row says.
+	 *
+	 * @return void
+	 */
+	public function test_the_grant_decides_on_refresh(): void {
+		$pair = $this->pair();
+
+		$this->sql( 'UPDATE {grants} SET activated_at = NULL' );
+		$this->assertOauthError( Tokens::refresh( array( 'refresh_token' => $pair['refresh_token'] ), self::NOW + 1 ), 'invalid_grant', 400, 'Not active' );
+
+		$this->sql( 'UPDATE {grants} SET activated_at = ' . self::NOW . ', revoked_at = ' . self::NOW );
+		$this->assertOauthError( Tokens::refresh( array( 'refresh_token' => $pair['refresh_token'] ), self::NOW + 1 ), 'invalid_grant', 400, 'Revoked' );
+
+		$this->assertNull( $this->token_row( $pair['refresh_token'] )['used_at'] );
+	}
+
+	/**
+	 * A retry inside the window but at the grant's absolute limit revokes instead of issuing a dead pair.
+	 *
+	 * @return void
+	 */
+	public function test_no_retry_past_the_absolute_limit(): void {
+		$first    = $this->pair();
+		$absolute = self::NOW + 20;
+		$this->sql( "UPDATE {grants} SET absolute_expires_at = {$absolute}" );
+		Tokens::refresh( array( 'refresh_token' => $first['refresh_token'] ), self::NOW + 10 );
+
+		$this->assertOauthError( Tokens::refresh( array( 'refresh_token' => $first['refresh_token'] ), $absolute ), 'invalid_grant' );
+		$this->assertNotNull( $this->rows( Schema::grants_table() )[0]['revoked_at'] );
+	}
+
+	/**
+	 * When revoking after a reuse fails, the answer is a server error, not `invalid_grant`.
+	 *
+	 * @return void
+	 */
+	public function test_a_failed_revoke_on_reuse_is_a_server_error(): void {
+		global $wpdb;
+
+		$code = $this->code();
+		Tokens::exchange_code( $this->exchange( $code ), self::NOW );
+
+		$grants = Schema::grants_table();
+		$break  = static function ( $query ) use ( $grants ) {
+			return 0 === strpos( $query, "UPDATE {$grants} SET revoked_at" ) ? 'SELECT * FROM shaped_kit_missing_table' : $query;
+		};
+		add_filter( 'query', $break );
+		$suppress = $wpdb->suppress_errors();
+		$result   = Tokens::exchange_code( $this->exchange( $code ), self::NOW + 1 );
+		$wpdb->suppress_errors( $suppress );
+		remove_filter( 'query', $break );
+
+		$this->assertOauthError( $result, Tokens::ERROR_SERVER, 500 );
+	}
+
+	/**
+	 * A grant revoked between Allow and the exchange (a disconnect, a password change) is not activated.
+	 *
+	 * @return void
+	 */
+	public function test_a_revoked_grant_is_not_activated(): void {
+		$code = $this->code();
+		$this->sql( 'UPDATE {grants} SET revoked_at = ' . self::NOW );
+
+		$this->assertOauthError( Tokens::exchange_code( $this->exchange( $code ), self::NOW + 1 ), 'invalid_grant' );
+		$this->assertNull( $this->rows( Schema::grants_table() )[0]['activated_at'] );
+		$this->assertSame( array(), $this->rows( Schema::tokens_table() ) );
+	}
+
+	/**
+	 * Only one retry: a second one revokes the grant even when the pair of the first retry is still unused.
+	 *
+	 * @return void
+	 */
+	public function test_a_second_retry_revokes_even_when_unused(): void {
+		$first = $this->pair();
+		Tokens::refresh( array( 'refresh_token' => $first['refresh_token'] ), self::NOW + 10 );
+		$retry = Tokens::refresh( array( 'refresh_token' => $first['refresh_token'] ), self::NOW + 11 );
+		$this->assertIsArray( $retry );
+
+		$this->assertOauthError( Tokens::refresh( array( 'refresh_token' => $first['refresh_token'] ), self::NOW + 12 ), 'invalid_grant' );
+		$this->assertNotNull( $this->rows( Schema::grants_table() )[0]['revoked_at'] );
+	}
+
+	/**
+	 * Database failures on the less common paths: counting a retried token's children, revoking an access
+	 * token, and storing the access half of a pair.
+	 *
+	 * @return void
+	 */
+	public function test_database_failures_on_the_rarer_paths(): void {
+		global $wpdb;
+
+		$tokens = Schema::tokens_table();
+		$run    = function ( callable $matches, callable $call ) use ( $wpdb ) {
+			$filter = static function ( $query ) use ( $matches ) {
+				return $matches( $query ) ? 'SELECT * FROM shaped_kit_missing_table' : $query;
+			};
+			add_filter( 'query', $filter );
+			$suppress = $wpdb->suppress_errors();
+			$result   = $call();
+			$wpdb->suppress_errors( $suppress );
+			remove_filter( 'query', $filter );
+
+			return $result;
+		};
+
+		$first = $this->pair();
+		Tokens::refresh( array( 'refresh_token' => $first['refresh_token'] ), self::NOW + 10 );
+		$result = $run(
+			static function ( $query ) use ( $tokens ) {
+				return 0 === strpos( $query, "SELECT COUNT(*) FROM {$tokens}" );
+			},
+			static function () use ( $first ) {
+				return Tokens::refresh( array( 'refresh_token' => $first['refresh_token'] ), self::NOW + 11 );
+			}
+		);
+		$this->assertOauthError( $result, Tokens::ERROR_SERVER, 500, 'Child count' );
+		$this->assertNull( $this->rows( Schema::grants_table() )[0]['revoked_at'], 'Not mistaken for reuse' );
+
+		$pair   = $this->pair();
+		$result = $run(
+			static function ( $query ) use ( $tokens ) {
+				return 0 === strpos( $query, "UPDATE {$tokens} SET revoked_at" );
+			},
+			static function () use ( $pair ) {
+				return Tokens::revoke( array( 'token' => $pair['access_token'] ), self::NOW );
+			}
+		);
+		$this->assertOauthError( $result, Tokens::ERROR_SERVER, 503, 'Access revoke' );
+
+		$code   = $this->code();
+		$before = count( $this->rows( Schema::tokens_table() ) );
+		$result = $run(
+			static function ( $query ) {
+				return 0 === strpos( $query, 'INSERT INTO' ) && false !== strpos( $query, "'access'" );
+			},
+			function () use ( $code ) {
+				return Tokens::exchange_code( $this->exchange( $code ), self::NOW );
+			}
+		);
+		$this->assertOauthError( $result, Tokens::ERROR_SERVER, 500, 'Access insert' );
+		$this->assertCount( $before, $this->rows( Schema::tokens_table() ), 'No refresh token stored without its access token' );
+	}
+}
