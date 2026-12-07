@@ -235,6 +235,8 @@ final class OauthAuthorizePageIntegrationTest extends WP_UnitTestCase {
 		$this->assertMatchesRegularExpression( '/^[a-f0-9]{32}$/', $view['pendingId'] );
 		$this->assertSame( 1, $this->pending_count() );
 		$this->assertSame( '<b>App</b>', $view['clientName'], 'Plain text; the screen escapes it.' );
+		$this->assertSame( Clients::TYPE_DCR, $view['clientType'] );
+		$this->assertSame( '', $view['publisherHost'] );
 		$this->assertSame( 'app.example', $view['redirectHost'] );
 		$this->assertFalse( $view['loopback'] );
 		$this->assertSame( 'https://site.example/wp-json/demo/mcp', $view['resource'] );
@@ -261,6 +263,47 @@ final class OauthAuthorizePageIntegrationTest extends WP_UnitTestCase {
 		parse_str( (string) wp_parse_url( $query['redirect_to'], PHP_URL_QUERY ), $back );
 		$this->assertSame( 0, strpos( $query['redirect_to'], 'https://site.example/wp-admin/admin.php?' ) );
 		$this->assertSame( $this->get(), $back, 'Signing in again returns to the same request.' );
+	}
+
+	/**
+	 * A cached metadata client carries its publisher host separately from the selected redirect host.
+	 *
+	 * @return void
+	 */
+	public function test_a_metadata_client_passes_its_publisher_host(): void {
+		global $wpdb;
+
+		$client_id = 'https://publisher.example/client.json';
+		// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery -- Fixture row.
+		$wpdb->insert(
+			Schema::clients_table(),
+			array(
+				'client_id_hash'      => hash( 'sha256', $client_id ),
+				'client_id'           => $client_id,
+				'client_name'         => 'Published App',
+				'type'                => Clients::TYPE_CIMD,
+				'redirect_uris'       => wp_json_encode( array( 'https://redirect.example/callback' ) ),
+				'metadata_expires_at' => self::NOW + 3600,
+				'created_at'          => self::NOW - 100,
+			)
+		);
+
+		$admin = self::factory()->user->create( array( 'role' => 'administrator' ) );
+		$view  = AuthorizePage::prepare(
+			$this->get(
+				array(
+					'client_id'    => $client_id,
+					'redirect_uri' => 'https://redirect.example/callback',
+				)
+			),
+			$admin,
+			self::NOW
+		);
+
+		$this->assertSame( 'consent', $view['type'] );
+		$this->assertSame( Clients::TYPE_CIMD, $view['clientType'] );
+		$this->assertSame( 'publisher.example', $view['publisherHost'] );
+		$this->assertSame( 'redirect.example', $view['redirectHost'] );
 	}
 
 	/**

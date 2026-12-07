@@ -65,7 +65,7 @@ final class Authorization {
 		global $wpdb;
 
 		$client_id = Params::read( $params, 'client_id' );
-		$client    = null === $client_id ? null : Clients::find( $client_id, $now );
+		$client    = null === $client_id ? null : Clients::resolve( $client_id, $now );
 
 		if ( is_wp_error( $client ) ) {
 			return $client;
@@ -80,6 +80,10 @@ final class Authorization {
 
 		if ( null === $redirect_uri ) {
 			return self::page_error( 'invalid_redirect_uri', __( 'The app sent a return address it did not register. Nothing was connected.', 'shaped-kit' ) );
+		}
+
+		if ( ! Policy::allows( $client, $redirect_uri ) ) {
+			return self::page_error( 'unauthorized_client', __( 'This app is not allowed to connect to this site.', 'shaped-kit' ) );
 		}
 
 		// From here on errors go back to the app. A state that cannot be echoed is left out of the answer.
@@ -154,11 +158,15 @@ final class Authorization {
 		}
 
 		return array(
-			'type'         => 'consent',
-			'pending_id'   => $pending_id,
-			'client_name'  => Clients::display_name( $client['client_name'], $redirect_uri ),
-			'redirect_uri' => $redirect_uri,
-			'resource'     => $resource,
+			'type'           => 'consent',
+			'pending_id'     => $pending_id,
+			'client_name'    => Clients::display_name( $client['client_name'], $redirect_uri ),
+			'client_type'    => $client['type'],
+			'publisher_host' => Clients::TYPE_CIMD === $client['type']
+				? strtolower( (string) wp_parse_url( $client['client_id'], PHP_URL_HOST ) )
+				: '',
+			'redirect_uri'   => $redirect_uri,
+			'resource'       => $resource,
 		);
 	}
 
@@ -215,6 +223,18 @@ final class Authorization {
 
 		if ( null === $client ) {
 			return self::page_error( 'invalid_client', __( 'This app is no longer registered with this site. Start the connection again from the app.', 'shaped-kit' ) );
+		}
+
+		// Checked again here: the owner may have tightened the policy while the consent page was open.
+		if ( ! Policy::allows( $client, (string) $pending->redirect_uri ) ) {
+			return self::page_error( 'unauthorized_client', __( 'This app is not allowed to connect to this site.', 'shaped-kit' ) );
+		}
+
+		// Marked before anything is written, so a failure leaves no grant or code behind.
+		$marked = Clients::mark_authorized( (string) $pending->client_id, $now );
+
+		if ( is_wp_error( $marked ) ) {
+			return $marked;
 		}
 
 		$claimed = 'pending' === $pending->status ? self::claim( $pending, 'approved', (string) $pending->resource, $now ) : true;

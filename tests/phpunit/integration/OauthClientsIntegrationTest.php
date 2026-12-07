@@ -7,6 +7,7 @@
  */
 
 use ShapedKit\Oauth\Clients;
+use ShapedKit\Oauth\ClientMetadata;
 use ShapedKit\Oauth\Schema;
 use ShapedKit\Oauth\Tokens;
 
@@ -61,6 +62,29 @@ final class OauthClientsIntegrationTest extends WP_UnitTestCase {
 					'created_at'     => self::NOW - 100,
 				),
 				$overrides
+			)
+		);
+	}
+
+	/**
+	 * Insert a grant fixture for revocation checks.
+	 *
+	 * @param string   $client_id Client id.
+	 * @param string   $pending_id Unique fixture id.
+	 * @param int|null $revoked_at Existing revocation time.
+	 * @return void
+	 */
+	private function grant( string $client_id, string $pending_id, ?int $revoked_at = null ): void {
+		global $wpdb;
+
+		// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery -- Fixture row.
+		$wpdb->insert(
+			Schema::grants_table(),
+			array(
+				'client_id'  => $client_id,
+				'pending_id' => $pending_id,
+				'created_at' => self::NOW,
+				'revoked_at' => $revoked_at,
 			)
 		);
 	}
@@ -136,6 +160,272 @@ final class OauthClientsIntegrationTest extends WP_UnitTestCase {
 		$id = 'https://client.example/never.json';
 		$this->client( $id, array( 'https://client.example/cb' ), array( 'type' => Clients::TYPE_CIMD ) );
 		$this->assertNull( Clients::find( $id, self::NOW ) );
+	}
+
+	/**
+	 * Find never turns an HTTPS-looking unknown client into a network request; resolve() serves a DCR row directly.
+	 *
+	 * @return void
+	 */
+	public function test_find_is_database_only_and_dcr_resolution_never_fetches(): void {
+		$id = 'https://93.184.215.14/metadata.json';
+		$this->client( $id, array( 'https://app.example/cb' ), array( 'type' => Clients::TYPE_DCR ) );
+
+		$requests = 0;
+		$stub     = static function () use ( &$requests ) {
+			++$requests;
+			return new WP_Error( 'stubbed', 'No request expected.' );
+		};
+		add_filter( 'pre_http_request', $stub, 10, 3 );
+
+		$this->assertNull( Clients::find( 'https://93.184.215.14/unknown.json', self::NOW ) );
+		$this->assertSame( $id, Clients::resolve( $id, self::NOW )['client_id'] );
+		$this->assertSame( 0, $requests );
+
+		remove_filter( 'pre_http_request', $stub, 10 );
+	}
+
+	/**
+	 * A CIMD row is reused at exactly 900 seconds, then a transient refetch at 899 seconds falls back to it.
+	 *
+	 * @return void
+	 */
+	public function test_cimd_refetch_window_and_transient_fallback_boundaries(): void {
+		$id = 'https://93.184.215.14/metadata.json';
+		$this->client(
+			$id,
+			array( 'https://app.example/cb' ),
+			array(
+				'type'                => Clients::TYPE_CIMD,
+				'metadata_expires_at' => self::NOW + 1800,
+			)
+		);
+
+		$requests = 0;
+		$stub     = static function () use ( &$requests ) {
+			++$requests;
+			return new WP_Error( 'http_request_failed', 'The host is unavailable.' );
+		};
+		add_filter( 'pre_http_request', $stub, 10, 3 );
+
+		$this->assertSame( $id, Clients::resolve( $id, self::NOW + 900 )['client_id'] );
+		$this->assertSame( 0, $requests );
+		$this->assertSame( $id, Clients::resolve( $id, self::NOW + 901 )['client_id'] );
+		$this->assertSame( 1, $requests );
+
+		remove_filter( 'pre_http_request', $stub, 10 );
+	}
+
+	/**
+	 * A transient failure may use a row with 721 seconds left, but 720 seconds, an expired row and no row fail closed.
+	 *
+	 * @return void
+	 */
+	public function test_transient_fallback_requires_more_than_720_seconds(): void {
+		$id   = 'https://93.184.215.14/metadata.json';
+		$stub = static function () {
+			return new WP_Error( 'http_request_failed', 'The host is unavailable.' );
+		};
+		add_filter( 'pre_http_request', $stub, 10, 3 );
+
+		$this->client(
+			$id,
+			array( 'https://app.example/cb' ),
+			array(
+				'type'                => Clients::TYPE_CIMD,
+				'metadata_expires_at' => self::NOW + 721,
+			)
+		);
+		$this->assertSame( $id, Clients::resolve( $id, self::NOW )['client_id'] );
+
+		$this->client(
+			'https://93.184.215.14/metadata-720.json',
+			array( 'https://app.example/cb' ),
+			array(
+				'type'                => Clients::TYPE_CIMD,
+				'metadata_expires_at' => self::NOW + 720,
+			)
+		);
+		$result = Clients::resolve( 'https://93.184.215.14/metadata-720.json', self::NOW );
+		$this->assertWPError( $result );
+		$this->assertSame( ClientMetadata::ERROR_TRANSIENT, $result->get_error_code() );
+		$this->assertIsArray( Clients::find( $id, self::NOW ) );
+
+		$this->client(
+			'https://93.184.215.14/metadata-expired.json',
+			array( 'https://app.example/cb' ),
+			array(
+				'type'                => Clients::TYPE_CIMD,
+				'metadata_expires_at' => self::NOW - 1,
+			)
+		);
+		$result = Clients::resolve( 'https://93.184.215.14/metadata-expired.json', self::NOW );
+		$this->assertWPError( $result );
+		$this->assertSame( ClientMetadata::ERROR_TRANSIENT, $result->get_error_code() );
+
+		$result = Clients::resolve( 'https://93.184.215.14/metadata-absent.json', self::NOW );
+		$this->assertWPError( $result );
+		$this->assertSame( ClientMetadata::ERROR_TRANSIENT, $result->get_error_code() );
+
+		remove_filter( 'pre_http_request', $stub, 10 );
+	}
+
+	/**
+	 * A mismatched document revokes exact-match grants, leaves a case-different ID alone, and does not cache the bad row.
+	 *
+	 * @return void
+	 */
+	public function test_metadata_id_mismatch_revokes_grants(): void {
+		global $wpdb;
+
+		$id = 'https://93.184.215.14/metadata-mismatch.json';
+		$this->client(
+			$id,
+			array( 'https://app.example/cb' ),
+			array(
+				'type'                => Clients::TYPE_CIMD,
+				'metadata_expires_at' => self::NOW + 899,
+			)
+		);
+		$this->grant( $id, 'a-exact' );
+		$this->grant( strtoupper( $id ), 'b-different' );
+		$this->grant( $id, 'c-earlier', self::NOW - 50 );
+
+		$stub = $this->pinned_answer( array( 'client_id' => $id . '-wrong' ), 'max-age=3600' );
+		add_filter( 'pre_http_request', $stub, 10, 3 );
+
+		$result = Clients::resolve( $id, self::NOW );
+
+		remove_filter( 'pre_http_request', $stub, 10 );
+		$this->assertWPError( $result );
+		$this->assertSame( ClientMetadata::ERROR_MISMATCH, $result->get_error_code() );
+
+		$grants = Schema::grants_table();
+		// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching, WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- Test query against a constant table helper.
+		$rows = $wpdb->get_results( "SELECT client_id, revoked_at FROM {$grants} ORDER BY pending_id ASC" );
+		$this->assertSame( $id, $rows[0]->client_id );
+		$this->assertSame( (string) self::NOW, (string) $rows[0]->revoked_at );
+		$this->assertSame( strtoupper( $id ), $rows[1]->client_id );
+		$this->assertNull( $rows[1]->revoked_at );
+		$this->assertSame( (string) ( self::NOW - 50 ), (string) $rows[2]->revoked_at, 'The first revoked_at is kept.' );
+
+		// The cached row is no longer trusted, so an Allow or a code exchange already in flight fails at find().
+		$this->assertNull( Clients::find( $id, self::NOW ) );
+	}
+
+	/**
+	 * A good document fetched at authorize replaces the cached metadata and is what resolve() returns.
+	 *
+	 * @return void
+	 */
+	public function test_a_fetched_document_replaces_the_cached_metadata(): void {
+		global $wpdb;
+
+		$id = 'https://93.184.215.14/metadata-fresh.json';
+		$this->client(
+			$id,
+			array( 'https://app.example/old' ),
+			array(
+				'type'                => Clients::TYPE_CIMD,
+				'metadata_expires_at' => self::NOW + 899,
+			)
+		);
+
+		$stub = $this->pinned_answer(
+			array(
+				'client_id'     => $id,
+				'client_name'   => 'Fresh App',
+				'redirect_uris' => array( 'https://app.example/new' ),
+			),
+			'max-age=7200'
+		);
+		add_filter( 'pre_http_request', $stub, 10, 3 );
+		$result = Clients::resolve( $id, self::NOW );
+		remove_filter( 'pre_http_request', $stub, 10 );
+
+		$this->assertSame( 'Fresh App', $result['client_name'] );
+		$this->assertSame( array( 'https://app.example/new' ), $result['redirect_uris'] );
+		$this->assertSame( Clients::TYPE_CIMD, $result['type'] );
+
+		$table = Schema::clients_table();
+		// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching, WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- Constant table helper; value uses a placeholder.
+		$this->assertSame( (string) ( self::NOW + 7200 ), (string) $wpdb->get_var( $wpdb->prepare( "SELECT metadata_expires_at FROM {$table} WHERE client_id_hash = %s", hash( 'sha256', $id ) ) ) );
+		$this->assertSame( 'Fresh App', Clients::find( $id, self::NOW )['client_name'] );
+	}
+
+	/**
+	 * Only an https client ID is ever fetched; anything else unknown is simply not a client.
+	 *
+	 * @return void
+	 */
+	public function test_a_non_https_client_id_is_never_fetched(): void {
+		$requests = 0;
+		$stub     = static function () use ( &$requests ) {
+			++$requests;
+			return new WP_Error( 'stubbed', 'No request expected.' );
+		};
+		add_filter( 'pre_http_request', $stub, 10, 3 );
+
+		$this->assertNull( Clients::resolve( 'http://93.184.215.14/metadata.json', self::NOW ) );
+		$this->assertNull( Clients::resolve( 'skc_unknown', self::NOW ) );
+		$this->assertSame( 0, $requests );
+
+		remove_filter( 'pre_http_request', $stub, 10 );
+	}
+
+	/**
+	 * Answer a request as if it went through the pinned connection (the pin itself is tested with real cURL handles
+	 * in OauthClientMetadataIntegrationTest).
+	 *
+	 * @param array  $document      Document to answer with.
+	 * @param string $cache_control Cache-Control header.
+	 * @return Closure
+	 */
+	private function pinned_answer( array $document, string $cache_control ): Closure {
+		return static function ( $pre, $args, $url ) use ( $document, $cache_control ) {
+			unset( $pre, $args, $url );
+			$property = new ReflectionProperty( ClientMetadata::class, 'active' );
+			if ( PHP_VERSION_ID < 80100 ) {
+				$property->setAccessible( true );
+			}
+			$state           = $property->getValue();
+			$state['pinned'] = true;
+			$property->setValue( null, $state );
+
+			return array(
+				'headers'  => array( 'cache-control' => $cache_control ),
+				'body'     => wp_json_encode( $document ),
+				'response' => array(
+					'code'    => 200,
+					'message' => 'OK',
+				),
+				'cookies'  => array(),
+				'filename' => null,
+			);
+		};
+	}
+
+	/**
+	 * Allow tracking is monotonic in the caller's timestamps and leaves the client row usable.
+	 *
+	 * @return void
+	 */
+	public function test_mark_authorized_sets_the_current_site_timestamp(): void {
+		global $wpdb;
+
+		$id = 'skc_authorized';
+		$this->client( $id, array( 'https://app.example/cb' ) );
+		$this->client( 'skc_other', array( 'https://app.example/cb' ) );
+
+		$this->assertTrue( Clients::mark_authorized( $id, self::NOW + 10 ) );
+		$this->assertTrue( Clients::mark_authorized( $id, self::NOW + 20 ) );
+
+		$table = Schema::clients_table();
+		// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching, WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- Table name is the site prefix plus a constant; the value uses a placeholder.
+		$this->assertSame( '1700000020', (string) $wpdb->get_var( $wpdb->prepare( "SELECT last_authorized_at FROM {$table} WHERE client_id_hash = %s", hash( 'sha256', $id ) ) ) );
+		$this->assertIsArray( Clients::find( $id, self::NOW ) );
+		// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching, WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- Constant table helper; value uses a placeholder.
+		$this->assertNull( $wpdb->get_var( $wpdb->prepare( "SELECT last_authorized_at FROM {$table} WHERE client_id_hash = %s", hash( 'sha256', 'skc_other' ) ) ), 'Another client is left alone.' );
 	}
 
 	/**

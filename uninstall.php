@@ -65,9 +65,10 @@ if ( ! function_exists( 'shaped_kit_uninstall_site' ) ) {
 		$wpdb->query( $wpdb->prepare( "DELETE FROM {$wpdb->options} WHERE option_name LIKE %s OR option_name LIKE %s", $like, $timeout_like ) );
 		// Clear prune cron on this blog (each site in the loop).
 		\ShapedKit\Audit\LogPruner::unregister();
-		// OAuth: every table (every connection and token), their schema version, the switch and the cron.
+		// OAuth: every table (every connection and token), their schema version, the switch, policy and cron.
 		\ShapedKit\Oauth\Schema::drop();
 		delete_option( \ShapedKit\Oauth\Endpoint::OPTION_ENABLED );
+		delete_option( \ShapedKit\Oauth\Policy::OPTION );
 		\ShapedKit\Oauth\Cleanup::unregister();
 	}
 }

@@ -159,6 +159,16 @@ const ConsentScreen = ( { view } ) => {
 				</strong>
 			</p>
 
+			{ view.clientType === 'cimd' && (
+				<p className="shaped-kit-authorize__publisher">
+					{ sprintf(
+						/* translators: %s: host that published the client metadata. */
+						__( 'Published by %s', 'shaped-kit' ),
+						view.publisherHost
+					) }
+				</p>
+			) }
+
 			{ view.loopback && (
 				<div className="notice notice-warning inline">
 					<p>

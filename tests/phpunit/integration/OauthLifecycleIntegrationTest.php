@@ -11,6 +11,7 @@ use ShapedKit\Oauth\BearerAuth;
 use ShapedKit\Oauth\Cleanup;
 use ShapedKit\Oauth\Endpoint;
 use ShapedKit\Oauth\Lifecycle;
+use ShapedKit\Oauth\Policy;
 use ShapedKit\Oauth\Schema;
 use ShapedKit\Oauth\WellKnown;
 use ShapedKit\Rest\OauthController;
@@ -119,6 +120,7 @@ final class OauthLifecycleIntegrationTest extends WP_UnitTestCase {
 			}
 			Schema::install();
 			update_option( Endpoint::OPTION_ENABLED, '1' );
+			update_option( Policy::OPTION, array( 'mode' => Policy::MODE_ONLY ) );
 			Cleanup::register();
 			$this->assertTrue( $this->exists( Schema::tokens_table() ), "Site {$site} has the tables before uninstall." );
 			$this->assertNotFalse( wp_next_scheduled( Cleanup::CRON_HOOK ), "Site {$site} has the cleanup before uninstall." );
@@ -144,6 +146,7 @@ final class OauthLifecycleIntegrationTest extends WP_UnitTestCase {
 				'tokens'  => $this->exists( Schema::tokens_table() ),
 				'version' => get_option( Schema::OPTION_VERSION ),
 				'switch'  => get_option( Endpoint::OPTION_ENABLED ),
+				'policy'  => get_option( Policy::OPTION ),
 				'cleanup' => wp_next_scheduled( Cleanup::CRON_HOOK ),
 			);
 			if ( is_multisite() ) {
@@ -159,6 +162,7 @@ final class OauthLifecycleIntegrationTest extends WP_UnitTestCase {
 					'tokens'  => false,
 					'version' => false,
 					'switch'  => false,
+					'policy'  => false,
 					'cleanup' => false,
 				),
 				$left,
@@ -187,6 +191,7 @@ final class OauthLifecycleIntegrationTest extends WP_UnitTestCase {
 
 		$this->assertSame(
 			array(
+				'/shaped-kit/v1' . OauthController::REGISTER_ROUTE => array( array( 'POST' ) ),
 				'/shaped-kit/v1' . OauthController::TOKEN_ROUTE    => array( array( 'POST' ) ),
 				'/shaped-kit/v1' . OauthController::REVOKE_ROUTE   => array( array( 'POST' ) ),
 				'/shaped-kit/v1' . AuthorizePage::DECISION_ROUTE   => array( array( 'POST' ) ),

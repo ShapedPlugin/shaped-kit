@@ -9,7 +9,7 @@ msgstr ""
 "MIME-Version: 1.0\n"
 "Content-Type: text/plain; charset=UTF-8\n"
 "Content-Transfer-Encoding: 8bit\n"
-"POT-Creation-Date: 2026-12-07T06:04:41+00:00\n"
+"POT-Creation-Date: 2026-12-07T11:14:54+00:00\n"
 "PO-Revision-Date: YEAR-MO-DA HO:MI+ZONE\n"
 "X-Generator: WP-CLI 2.12.0\n"
 "X-Domain: shaped-kit\n"
@@ -36,8 +36,8 @@ msgid "https://shapedplugin.com/"
 msgstr ""
 
 #: src/Admin/AuthorizePage.php:100
-#: src/Admin/AuthorizePage.php:197
-#: src/Admin/AuthorizePage.php:238
+#: src/Admin/AuthorizePage.php:199
+#: src/Admin/AuthorizePage.php:240
 msgid "Connect an app"
 msgstr ""
 
@@ -46,7 +46,7 @@ msgid "Signing in AI apps is switched off on this site."
 msgstr ""
 
 #: src/Admin/AuthorizePage.php:133
-#: src/Rest/OauthController.php:202
+#: src/Rest/OauthController.php:289
 msgid "Your account cannot connect AI apps on this site."
 msgstr ""
 
@@ -157,36 +157,41 @@ msgstr ""
 msgid "The app sent a return address it did not register. Nothing was connected."
 msgstr ""
 
-#: src/Oauth/Authorization.php:125
+#: src/Oauth/Authorization.php:86
+#: src/Oauth/Authorization.php:230
+msgid "This app is not allowed to connect to this site."
+msgstr ""
+
+#: src/Oauth/Authorization.php:129
 msgid "No product on this site has its AI connection switched on."
 msgstr ""
 
-#: src/Oauth/Authorization.php:185
+#: src/Oauth/Authorization.php:193
 msgid "This request has expired. Start the connection again from the app."
 msgstr ""
 
-#: src/Oauth/Authorization.php:189
-#: src/Oauth/Authorization.php:354
+#: src/Oauth/Authorization.php:197
+#: src/Oauth/Authorization.php:374
 msgid "This request was already answered. Start the connection again from the app."
 msgstr ""
 
-#: src/Oauth/Authorization.php:207
+#: src/Oauth/Authorization.php:215
 msgid "This product is not available for AI connections. Choose another product or switch it on first."
 msgstr ""
 
-#: src/Oauth/Authorization.php:217
+#: src/Oauth/Authorization.php:225
 msgid "This app is no longer registered with this site. Start the connection again from the app."
 msgstr ""
 
-#: src/Oauth/Authorization.php:400
+#: src/Oauth/Authorization.php:420
 msgid "This connection is already complete. Go back to the app."
 msgstr ""
 
-#: src/Oauth/Authorization.php:496
+#: src/Oauth/Authorization.php:516
 msgid "This request was not found. Start the connection again from the app."
 msgstr ""
 
-#: src/Oauth/Authorization.php:505
+#: src/Oauth/Authorization.php:525
 msgid "The site could not save the connection. Try again later."
 msgstr ""
 
@@ -200,8 +205,18 @@ msgstr ""
 msgid "The access token does not allow this request."
 msgstr ""
 
-#: src/Oauth/Clients.php:67
+#: src/Oauth/Clients.php:136
+#: src/Oauth/Clients.php:150
+msgid "The site could not mark the app as authorized."
+msgstr ""
+
+#: src/Oauth/Clients.php:175
 msgid "The site could not look up the app. Try again later."
+msgstr ""
+
+#: src/Oauth/Clients.php:264
+#: src/Oauth/Clients.php:277
+msgid "The site could not revoke the app grants."
 msgstr ""
 
 #: src/Oauth/Tokens.php:220
@@ -241,14 +256,14 @@ msgid_plural "%d Shaped Kit application passwords revoked."
 msgstr[0] ""
 msgstr[1] ""
 
-#: src/Rest/OauthController.php:152
-#: src/Rest/OauthController.php:198
-#: src/Rest/OauthController.php:241
+#: src/Rest/OauthController.php:239
+#: src/Rest/OauthController.php:285
+#: src/Rest/OauthController.php:328
 msgid "No route was found matching the URL and request method."
 msgstr ""
 
 #. translators: 1: product name, 2: site name.
-#: src/Rest/OauthController.php:166
+#: src/Rest/OauthController.php:253
 #, php-format
 msgid "%1$s on %2$s"
 msgstr ""
@@ -603,41 +618,47 @@ msgstr ""
 msgid "The app chose this name itself. The address below is where you will be sent after you answer."
 msgstr ""
 
-#: assets/admin/authorize/ConsentScreen.js:165
+#. translators: %s: host that published the client metadata.
+#: assets/admin/authorize/ConsentScreen.js:166
+#, js-format
+msgid "Published by %s"
+msgstr ""
+
+#: assets/admin/authorize/ConsentScreen.js:175
 msgid "This app runs on your own computer. Allow it only if you are setting it up yourself, right now."
 msgstr ""
 
 #. translators: %s: product name.
-#: assets/admin/authorize/ConsentScreen.js:177
+#: assets/admin/authorize/ConsentScreen.js:187
 #, js-format
 msgid "This app can use %s's AI tools with your permissions until you disconnect it."
 msgstr ""
 
-#: assets/admin/authorize/ConsentScreen.js:187
+#: assets/admin/authorize/ConsentScreen.js:197
 msgid "Choose the product this app may use. It can use that product’s AI tools with your permissions until you disconnect it."
 msgstr ""
 
 #. translators: %s: name the app gave itself.
-#: assets/admin/authorize/ConsentScreen.js:216
+#: assets/admin/authorize/ConsentScreen.js:226
 #, js-format
 msgid "Only allow this if you started the connection yourself in %s. If someone sent you this link, click Deny."
 msgstr ""
 
 #. translators: 1: user's display name, 2: user's roles.
-#: assets/admin/authorize/ConsentScreen.js:228
+#: assets/admin/authorize/ConsentScreen.js:238
 #, js-format
 msgid "Signed in as %1$s (%2$s)."
 msgstr ""
 
-#: assets/admin/authorize/ConsentScreen.js:233
+#: assets/admin/authorize/ConsentScreen.js:243
 msgid "Not you? Switch account"
 msgstr ""
 
-#: assets/admin/authorize/ConsentScreen.js:246
+#: assets/admin/authorize/ConsentScreen.js:256
 msgid "Allow"
 msgstr ""
 
-#: assets/admin/authorize/ConsentScreen.js:254
+#: assets/admin/authorize/ConsentScreen.js:264
 msgid "Deny"
 msgstr ""
 

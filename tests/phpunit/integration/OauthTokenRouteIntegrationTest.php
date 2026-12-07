@@ -282,6 +282,96 @@ final class OauthTokenRouteIntegrationTest extends WP_UnitTestCase {
 	}
 
 	/**
+	 * CIMD client-authentication fields are refused on exchange and refresh without consuming credentials.
+	 *
+	 * @return void
+	 */
+	public function test_client_authentication_fields_are_refused_on_token_requests(): void {
+		$code = $this->code();
+
+		foreach ( array( 'client_secret', 'client_assertion', 'client_assertion_type' ) as $field ) {
+			$response = $this->post(
+				self::TOKEN,
+				array_merge( $this->exchange( $code ), array( $field => 'credential' ) )
+			);
+
+			$this->assertOauthError( $response, 401, 'invalid_client', $field );
+			$this->assertArrayNotHasKey( 'WWW-Authenticate', $response->get_headers(), $field );
+		}
+
+		// A client that also tried header authentication gets the challenge for its scheme (RFC 6749 §5.2).
+		$basic = $this->post(
+			self::TOKEN,
+			array_merge( $this->exchange( $code ), array( 'client_secret' => 'credential' ) ),
+			null,
+			array( 'Authorization' => 'Basic ' . base64_encode( 'client:secret' ) ) // phpcs:ignore WordPress.PHP.DiscouragedPHPFunctions.obfuscation_base64_encode -- Basic header fixture.
+		);
+		$this->assertOauthError( $basic, 401, 'invalid_client' );
+		$this->assertSame( 'Basic', $basic->get_headers()['WWW-Authenticate'] );
+
+		// The refused requests left the code unused.
+		$pair = $this->post( self::TOKEN, $this->exchange( $code ) );
+		$this->assertSame( 200, $pair->get_status() );
+
+		foreach ( array( 'client_secret', 'client_assertion', 'client_assertion_type' ) as $field ) {
+			$response = $this->post(
+				self::TOKEN,
+				array(
+					'grant_type'    => 'refresh_token',
+					'refresh_token' => $pair->get_data()['refresh_token'],
+					'client_id'     => self::CLIENT,
+					$field          => array( 'credential' ),
+				)
+			);
+
+			$this->assertOauthError( $response, 401, 'invalid_client', $field );
+		}
+
+		$valid = $this->post(
+			self::TOKEN,
+			array(
+				'grant_type'    => 'refresh_token',
+				'refresh_token' => $pair->get_data()['refresh_token'],
+				'client_id'     => self::CLIENT,
+			)
+		);
+		$this->assertSame( 200, $valid->get_status() );
+		$this->assertNoStore( $valid );
+	}
+
+	/**
+	 * Revocation stays tolerant of client-authentication fields: CIMD §5 covers token requests only, and
+	 * RFC 7009 answers 200 whatever the token.
+	 *
+	 * @return void
+	 */
+	public function test_revocation_accepts_client_authentication_fields(): void {
+		$pair = $this->post( self::TOKEN, $this->exchange( $this->code() ) );
+		$this->assertSame( 200, $pair->get_status() );
+
+		$revoked = $this->post(
+			self::REVOKE,
+			array(
+				'token'                 => $pair->get_data()['refresh_token'],
+				'client_secret'         => 'credential',
+				'client_assertion'      => 'credential',
+				'client_assertion_type' => 'credential',
+			)
+		);
+		$this->assertSame( 200, $revoked->get_status() );
+
+		$refresh = $this->post(
+			self::TOKEN,
+			array(
+				'grant_type'    => 'refresh_token',
+				'refresh_token' => $pair->get_data()['refresh_token'],
+				'client_id'     => self::CLIENT,
+			)
+		);
+		$this->assertOauthError( $refresh, 400, 'invalid_grant' );
+	}
+
+	/**
 	 * A database failure is 500 `server_error` at the token endpoint and 503 at revocation.
 	 *
 	 * @return void

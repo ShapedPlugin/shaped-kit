@@ -28,6 +28,8 @@ const view = ( changes = {} ) => ( {
 	type: 'consent',
 	pendingId: 'a'.repeat( 32 ),
 	clientName: 'App',
+	clientType: 'dcr',
+	publisherHost: '',
 	redirectHost: 'xn--pple-43d.example',
 	loopback: false,
 	resource: DEMO,
@@ -91,6 +93,7 @@ test( 'app text is shown as text, and nothing remote is loaded', async () => {
 		'If someone sent you this link, click Deny.'
 	);
 	expect( container.textContent ).toContain( 'xn--pple-43d.example' );
+	expect( container.textContent ).not.toContain( 'Published by' );
 	expect( container.textContent ).toContain(
 		"Demo's AI tools with your permissions"
 	);
@@ -99,6 +102,21 @@ test( 'app text is shown as text, and nothing remote is loaded', async () => {
 	);
 	expect( container.textContent ).not.toContain(
 		'runs on your own computer'
+	);
+} );
+
+test( 'a CIMD client shows its publisher separately from the redirect host', async () => {
+	await render(
+		view( {
+			clientType: 'cimd',
+			publisherHost: 'publisher.example',
+			redirectHost: 'redirect.example',
+		} )
+	);
+
+	expect( container.textContent ).toContain( 'redirect.example' );
+	expect( container.textContent ).toContain(
+		'Published by publisher.example'
 	);
 } );
 

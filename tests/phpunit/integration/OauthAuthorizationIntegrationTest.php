@@ -8,7 +8,9 @@
  */
 
 use ShapedKit\Oauth\Authorization;
+use ShapedKit\Oauth\ClientMetadata;
 use ShapedKit\Oauth\Clients;
+use ShapedKit\Oauth\Policy;
 use ShapedKit\Oauth\Schema;
 
 /**
@@ -64,6 +66,7 @@ final class OauthAuthorizationIntegrationTest extends WP_UnitTestCase {
 	 * @return void
 	 */
 	public function tear_down(): void {
+		delete_option( Policy::OPTION );
 		Schema::drop();
 		parent::tear_down();
 	}
@@ -178,6 +181,8 @@ final class OauthAuthorizationIntegrationTest extends WP_UnitTestCase {
 		$this->assertSame( 'consent', $result['type'] );
 		$this->assertMatchesRegularExpression( '/^[a-f0-9]{32}$/', $result['pending_id'] );
 		$this->assertSame( 'EvilApp', $result['client_name'] );
+		$this->assertSame( Clients::TYPE_DCR, $result['client_type'] );
+		$this->assertSame( '', $result['publisher_host'] );
 		$this->assertSame( self::REDIRECT, $result['redirect_uri'] );
 		$this->assertSame( self::DEMO, $result['resource'] );
 
@@ -192,6 +197,140 @@ final class OauthAuthorizationIntegrationTest extends WP_UnitTestCase {
 		$this->assertSame( (string) ( self::NOW + 600 ), $rows[0]['expires_at'] );
 		$this->assertSame( 600, Authorization::PENDING_TTL );
 		$this->assertSame( 120, Authorization::CODE_TTL );
+	}
+
+	/**
+	 * A cached metadata client contributes its type and publisher host, while the redirect host remains separate.
+	 *
+	 * @return void
+	 */
+	public function test_cimd_consent_data_contains_the_publisher_host(): void {
+		global $wpdb;
+
+		$client_id = 'https://Publisher.EXAMPLE/oauth/client.json';
+		$redirect  = 'https://callback.example/oauth';
+
+		// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery -- Fixture row.
+		$wpdb->insert(
+			Schema::clients_table(),
+			array(
+				'client_id_hash'      => hash( 'sha256', $client_id ),
+				'client_id'           => $client_id,
+				'client_name'         => 'Published App',
+				'type'                => Clients::TYPE_CIMD,
+				'redirect_uris'       => wp_json_encode( array( $redirect ) ),
+				'metadata_expires_at' => self::NOW + 3600,
+				'created_at'          => self::NOW - 100,
+			)
+		);
+
+		$result = Authorization::request(
+			$this->params(
+				array(
+					'client_id'    => $client_id,
+					'redirect_uri' => $redirect,
+				)
+			),
+			self::USER,
+			self::NOW
+		);
+
+		$this->assertSame( 'consent', $result['type'] );
+		$this->assertSame( Clients::TYPE_CIMD, $result['client_type'] );
+		$this->assertSame( 'publisher.example', $result['publisher_host'] );
+		$this->assertSame( $redirect, $result['redirect_uri'] );
+	}
+
+	/**
+	 * Authorization resolves an expiring CIMD row, while the later decision never fetches it again.
+	 *
+	 * @return void
+	 */
+	public function test_only_the_authorization_request_fetches_expiring_cimd(): void {
+		global $wpdb;
+
+		$client_id = 'https://93.184.215.14/oauth/client.json';
+		$redirect  = 'https://callback.example/oauth';
+		$requests  = 0;
+
+		// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery -- Fixture row.
+		$wpdb->insert(
+			Schema::clients_table(),
+			array(
+				'client_id_hash'      => hash( 'sha256', $client_id ),
+				'client_id'           => $client_id,
+				'client_name'         => 'Fetched App',
+				'type'                => Clients::TYPE_CIMD,
+				'redirect_uris'       => wp_json_encode( array( $redirect ) ),
+				'metadata_expires_at' => self::NOW + 899,
+				'created_at'          => self::NOW - 100,
+			)
+		);
+
+		$answer = array(
+			'headers'  => array( 'cache-control' => 'max-age=3600' ),
+			'body'     => wp_json_encode(
+				array(
+					'client_id'     => $client_id,
+					'client_name'   => 'Fetched App',
+					'redirect_uris' => array( $redirect ),
+				)
+			),
+			'response' => array(
+				'code'    => 200,
+				'message' => 'OK',
+			),
+		);
+		$stub   = static function ( $pre, $args, $url ) use ( &$requests, $answer ) {
+			unset( $pre, $args );
+			$handle = curl_init( $url ); // phpcs:ignore WordPress.WP.AlternativeFunctions.curl_curl_init -- Test the pinned transport state.
+			ClientMetadata::pin_request( $handle, array(), $url );
+			++$requests;
+			return $answer;
+		};
+		add_filter( 'pre_http_request', $stub, 10, 3 );
+
+		$result = Authorization::request(
+			$this->params(
+				array(
+					'client_id'    => $client_id,
+					'redirect_uri' => $redirect,
+				)
+			),
+			self::USER,
+			self::NOW
+		);
+		remove_filter( 'pre_http_request', $stub, 10 );
+
+		$this->assertFalse( is_wp_error( $result ), is_wp_error( $result ) ? $result->get_error_code() . ': ' . $result->get_error_message() : '' );
+		$this->assertSame( 'consent', $result['type'] );
+		$this->assertSame( 1, $requests );
+
+		// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching -- Fixture expiry.
+		$wpdb->update( Schema::clients_table(), array( 'metadata_expires_at' => self::NOW ), array( 'client_id' => $client_id ) );
+		$this->assertPageError( Authorization::decide( $result['pending_id'], self::USER, true, '', self::NOW ), 'invalid_client' );
+		$this->assertSame( 1, $requests, 'The decision path does not fetch CIMD.' );
+	}
+
+	/**
+	 * The restrictive policy refuses after redirect validation but before any pending row is written.
+	 *
+	 * @return void
+	 */
+	public function test_client_policy_refusal_does_not_create_a_pending_row(): void {
+		update_option(
+			Policy::OPTION,
+			array(
+				'mode'    => Policy::MODE_ONLY,
+				'origins' => array( 'https://other.example' ),
+			)
+		);
+
+		$result = Authorization::request( $this->params(), self::USER, self::NOW );
+
+		$this->assertWPError( $result );
+		$this->assertSame( 'unauthorized_client', $result->get_error_code() );
+		$this->assertSame( array(), $this->rows( Schema::pending_table() ) );
 	}
 
 	/**
@@ -348,6 +487,8 @@ final class OauthAuthorizationIntegrationTest extends WP_UnitTestCase {
 	 * @return void
 	 */
 	public function test_allow_issues_a_bound_code_and_an_inactive_grant(): void {
+		global $wpdb;
+
 		$id     = $this->open();
 		$result = Authorization::decide( $id, self::USER, true, '', self::NOW );
 		$query  = $this->query( $result['url'] );
@@ -382,6 +523,11 @@ final class OauthAuthorizationIntegrationTest extends WP_UnitTestCase {
 		$pending = $this->rows( Schema::pending_table() );
 		$this->assertSame( 'approved', $pending[0]['status'] );
 		$this->assertSame( $grants[0]['id'], $pending[0]['grant_id'] );
+
+		$clients = Schema::clients_table();
+		// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching, WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- Test read.
+		$authorized_at = $wpdb->get_var( $wpdb->prepare( "SELECT last_authorized_at FROM {$clients} WHERE client_id_hash = %s", hash( 'sha256', self::CLIENT ) ) );
+		$this->assertSame( (string) self::NOW, (string) $authorized_at );
 	}
 
 	/**
@@ -432,6 +578,8 @@ final class OauthAuthorizationIntegrationTest extends WP_UnitTestCase {
 	 * @return void
 	 */
 	public function test_deny_and_conflicting_decisions(): void {
+		global $wpdb;
+
 		$id     = $this->open();
 		$denied = Authorization::decide( $id, self::USER, false, '', self::NOW );
 
@@ -441,6 +589,10 @@ final class OauthAuthorizationIntegrationTest extends WP_UnitTestCase {
 		$this->assertSame( array(), $this->rows( Schema::grants_table() ) );
 		$this->assertSame( array(), $this->rows( Schema::codes_table() ) );
 		$this->assertSame( 'denied', $this->rows( Schema::pending_table() )[0]['status'] );
+		$clients = Schema::clients_table();
+		// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching, WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- Test read.
+		$authorized_at = $wpdb->get_var( $wpdb->prepare( "SELECT last_authorized_at FROM {$clients} WHERE client_id_hash = %s", hash( 'sha256', self::CLIENT ) ) );
+		$this->assertNull( $authorized_at );
 
 		$id = $this->open();
 		Authorization::decide( $id, self::USER, true, '', self::NOW );
@@ -656,5 +808,72 @@ final class OauthAuthorizationIntegrationTest extends WP_UnitTestCase {
 		}
 
 		$this->assertSame( 'pending', $this->rows( $pending )[0]['status'] );
+	}
+
+	/**
+	 * A failure to mark the client is not reported as a successful Allow redirect.
+	 *
+	 * @return void
+	 */
+	public function test_failed_authorization_mark_is_a_server_error(): void {
+		global $wpdb;
+
+		$id      = $this->open();
+		$clients = Schema::clients_table();
+		$break   = static function ( $query ) use ( $clients ) {
+			return false !== strpos( $query, "UPDATE {$clients} SET last_authorized_at" )
+				? str_replace( $clients, 'shaped_kit_missing_table', $query )
+				: $query;
+		};
+
+		add_filter( 'query', $break );
+		$suppress = $wpdb->suppress_errors();
+		$result   = Authorization::decide( $id, self::USER, true, '', self::NOW );
+		$wpdb->suppress_errors( $suppress );
+		remove_filter( 'query', $break );
+
+		$this->assertPageError( $result, 'oauth_server_error' );
+		$this->assertSame( array( 'status' => 500 ), $result->get_error_data() );
+		$this->assertSame( array(), $this->rows( Schema::grants_table() ) );
+		$this->assertSame( array(), $this->rows( Schema::codes_table() ) );
+		$this->assertSame( 'pending', $this->rows( Schema::pending_table() )[0]['status'] );
+
+		// Nothing was written, so the same Allow works once the database answers again.
+		$this->assertSame( 'redirect', Authorization::decide( $id, self::USER, true, '', self::NOW )['type'] );
+	}
+
+	/**
+	 * A policy tightened while the consent page is open refuses Allow, writes nothing, and still lets Deny answer.
+	 *
+	 * @return void
+	 */
+	public function test_policy_is_checked_again_on_allow(): void {
+		$id = $this->open();
+		update_option(
+			Policy::OPTION,
+			array(
+				'mode'    => Policy::MODE_ONLY,
+				'origins' => array( 'https://other.example' ),
+			)
+		);
+
+		$this->assertPageError( Authorization::decide( $id, self::USER, true, '', self::NOW ), 'unauthorized_client' );
+		$this->assertSame( array(), $this->rows( Schema::grants_table() ) );
+		$this->assertSame( array(), $this->rows( Schema::codes_table() ) );
+		$this->assertSame( 'pending', $this->rows( Schema::pending_table() )[0]['status'] );
+
+		$denied = Authorization::decide( $id, self::USER, false, '', self::NOW );
+		$this->assertSame( 'redirect', $denied['type'] );
+		$this->assertSame( 'access_denied', $this->query( $denied['url'] )['error'] );
+
+		update_option(
+			Policy::OPTION,
+			array(
+				'mode'    => Policy::MODE_ONLY,
+				'origins' => array( 'https://app.example' ),
+			)
+		);
+		$id = $this->open();
+		$this->assertSame( 'redirect', Authorization::decide( $id, self::USER, true, '', self::NOW )['type'] );
 	}
 }

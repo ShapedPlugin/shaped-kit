@@ -241,30 +241,74 @@ final class OauthCleanupIntegrationTest extends WP_UnitTestCase {
 	}
 
 	/**
-	 * Only a registered client that is a day old, never authorized, and used by no grant or pending row
-	 * goes. A metadata-document client is never removed here.
+	 * An old unused DCR client and an expired unused CIMD client go; live grants, pending rows, an unexpired
+	 * metadata cache and an authorized DCR client keep their clients.
 	 *
 	 * @return void
 	 */
-	public function test_only_unused_registered_clients_go(): void {
+	public function test_only_unused_clients_go(): void {
 		$this->client( 'unused' );
-		$young      = $this->client( 'young', array( 'created_at' => self::NOW - Cleanup::STALE + 1 ) );
-		$authorized = $this->client( 'authorized', array( 'last_authorized_at' => self::NOW - 5 ) );
-		$document   = $this->client( 'https://app.example/client.json', array( 'type' => 'cimd' ) );
+		$young          = $this->client( 'young', array( 'created_at' => self::NOW - Cleanup::STALE + 1 ) );
+		$authorized     = $this->client( 'authorized', array( 'last_authorized_at' => self::NOW - 5 ) );
+		$document       = $this->client(
+			'https://app.example/client.json',
+			array(
+				'type'                => 'cimd',
+				'metadata_expires_at' => self::NOW,
+				'last_authorized_at'  => self::NOW - 5,
+			)
+		);
+		$fresh_document = $this->client(
+			'https://app.example/fresh.json',
+			array(
+				'type'                => 'cimd',
+				'metadata_expires_at' => self::NOW + 1,
+			)
+		);
 
 		$granted = $this->client( 'granted' );
 		$live    = $this->grant( 1000, 2000, 'granted' );
 		$this->token( $live, self::NOW + 10 );
 
+		$document_granted    = $this->client(
+			'https://app.example/granted.json',
+			array(
+				'type'                => 'cimd',
+				'metadata_expires_at' => self::NOW,
+			)
+		);
+		$document_live_grant = $this->grant( 1000, 2000, 'https://app.example/granted.json' );
+		$this->token( $document_live_grant, self::NOW + 10 );
+
 		$waiting = $this->client( 'waiting' );
 		$this->pending( self::NOW + 300, 'waiting' );
+
+		$document_waiting = $this->client(
+			'https://app.example/waiting.json',
+			array(
+				'type'                => 'cimd',
+				'metadata_expires_at' => self::NOW,
+			)
+		);
+		$this->pending( self::NOW + 300, 'https://app.example/waiting.json' );
 
 		// Its only grant was never activated and goes in the same run, so the client goes too.
 		$this->client( 'abandoned' );
 		$this->grant( 1000, null, 'abandoned' );
 
-		$this->assertSame( 2, Cleanup::prune( self::NOW )['clients'] );
-		$this->assertSame( array( (string) $young, (string) $authorized, (string) $document, (string) $granted, (string) $waiting ), $this->ids( Schema::clients_table() ) );
+		$this->assertSame( 3, Cleanup::prune( self::NOW )['clients'] );
+		$this->assertSame(
+			array(
+				(string) $young,
+				(string) $authorized,
+				(string) $fresh_document,
+				(string) $granted,
+				(string) $document_granted,
+				(string) $waiting,
+				(string) $document_waiting,
+			),
+			$this->ids( Schema::clients_table() )
+		);
 	}
 
 	/**

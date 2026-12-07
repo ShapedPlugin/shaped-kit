@@ -155,6 +155,8 @@ final class AuthorizePage {
 			'type'             => 'consent',
 			'pendingId'        => $result['pending_id'],
 			'clientName'       => $result['client_name'],
+			'clientType'       => $result['client_type'],
+			'publisherHost'    => $result['publisher_host'],
 			// Params accepts only ASCII hosts, so an internationalised name arrives in its xn-- form.
 			'redirectHost'     => strtolower( (string) wp_parse_url( $result['redirect_uri'], PHP_URL_HOST ) ),
 			'loopback'         => Params::is_loopback_host( (string) wp_parse_url( $result['redirect_uri'], PHP_URL_HOST ) ),

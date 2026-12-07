@@ -74,7 +74,7 @@ final class OauthWellKnownIntegrationTest extends WP_UnitTestCase {
 
 	/**
 	 * The full server metadata, from stored options even when the request claims another host and scheme.
-	 * No registration endpoint and no metadata-document support until O3.
+	 * Registration and metadata-document support are advertised when OAuth is enabled.
 	 *
 	 * @return void
 	 */
@@ -89,6 +89,7 @@ final class OauthWellKnownIntegrationTest extends WP_UnitTestCase {
 				'authorization_endpoint'                => 'https://site.example/wp/wp-admin/admin.php?page=shaped-kit-authorize',
 				'token_endpoint'                        => 'https://site.example/wp-json/shaped-kit/v1/oauth/token',
 				'revocation_endpoint'                   => 'https://site.example/wp-json/shaped-kit/v1/oauth/revoke',
+				'registration_endpoint'                 => 'https://site.example/wp-json/shaped-kit/v1/oauth/register',
 				'response_types_supported'              => array( 'code' ),
 				'grant_types_supported'                 => array( 'authorization_code', 'refresh_token' ),
 				'code_challenge_methods_supported'      => array( 'S256' ),
@@ -96,7 +97,7 @@ final class OauthWellKnownIntegrationTest extends WP_UnitTestCase {
 				'revocation_endpoint_auth_methods_supported' => array( 'none' ),
 				'scopes_supported'                      => array( 'mcp', 'offline_access' ),
 				'authorization_response_iss_parameter_supported' => true,
-				'client_id_metadata_document_supported' => false,
+				'client_id_metadata_document_supported' => true,
 			),
 			WellKnown::answer( 'GET', self::AS_URI )
 		);

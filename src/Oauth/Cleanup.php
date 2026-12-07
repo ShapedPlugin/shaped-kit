@@ -9,7 +9,9 @@
  *   reuse detection lasts as long as the token could have been used.
  * - Grants: never activated and a day old; or activated more than a day ago with no token left (revoked,
  *   expired or idle). The day keeps a grant that is between activation and its first tokens.
- * - Clients: registered (DCR), a day old, never authorized, and used by no grant or pending row.
+ * - DCR clients: a day old, never authorized, and used by no grant or pending row.
+ * - CIMD clients: metadata expired and used by no grant or pending row, even if authorized: the row is only a
+ *   cache of a document fetched again from its URL, while a DCR row is the client's only record.
  *
  * Verified sources (C1):
  * - wp_schedule_event(): wp-includes/cron.php:252; wp_next_scheduled(): :859; wp_clear_scheduled_hook():
@@ -115,15 +117,21 @@ final class Cleanup {
 			),
 		);
 
-		// After grants, so a client whose only grant was just removed goes in the same run.
+		// After grants, so a client whose only grant was just removed goes in the same run. An expired CIMD row
+		// is safe to remove only when no live authorization flow or connection still points to it.
 		$deleted['clients'] = $wpdb->query(
 			$wpdb->prepare(
 				"DELETE c FROM {$clients} c
 				LEFT JOIN {$grants} g ON g.client_id = c.client_id
 				LEFT JOIN {$pending} p ON p.client_id = c.client_id
-				WHERE c.type = %s AND c.last_authorized_at IS NULL AND c.created_at <= %d AND g.id IS NULL AND p.id IS NULL",
+				WHERE g.id IS NULL AND p.id IS NULL AND (
+					( c.type = %s AND c.last_authorized_at IS NULL AND c.created_at <= %d )
+					OR ( c.type = %s AND c.metadata_expires_at <= %d )
+				)",
 				Clients::TYPE_DCR,
-				$stale
+				$stale,
+				Clients::TYPE_CIMD,
+				$now
 			)
 		);
 		// phpcs:enable

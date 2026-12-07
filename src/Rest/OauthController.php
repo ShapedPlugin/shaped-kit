@@ -20,6 +20,11 @@
  * the query string, where a secret would end up in logs. Every answer is `no-store` (RFC 6749 §5.1).
  * Errors are the JSON of RFC 6749 §5.2, and a parameter sent twice is refused there (§3.1, §3.2).
  *
+ * The registration route (RFC 7591) is public by design too. Its request checks run at `rest_pre_dispatch`
+ * (class-wp-rest-server.php:1079-1092), because core decodes a JSON body (:1115, class-wp-rest-request.php:
+ * 905) before the permission callback (:1259): checked any later, a body could be decoded past the size
+ * cap, and bad JSON would get core's error instead of the RFC one, or a 400 instead of 404 while OAuth is off.
+ *
  * Verified sources (C1):
  * - register_rest_route(): wp-includes/rest-api.php (permission_callback required since 5.5).
  * - The site name is stored HTML-escaped (wp-includes/formatting.php:4998) and core decodes it for plain
@@ -35,6 +40,7 @@ use ShapedKit\Mcp\ProductRegistry;
 use ShapedKit\Oauth\Authorization;
 use ShapedKit\Oauth\Endpoint;
 use ShapedKit\Oauth\Params;
+use ShapedKit\Oauth\Registration;
 use ShapedKit\Oauth\Tokens;
 use WP_Error;
 use WP_REST_Request;
@@ -64,6 +70,7 @@ final class OauthController {
 	 */
 	public static function register(): void {
 		add_action( 'rest_api_init', array( __CLASS__, 'register_routes' ) );
+		add_filter( 'rest_pre_dispatch', array( __CLASS__, 'guard_registration' ), 10, 3 );
 	}
 
 	/**
@@ -77,11 +84,26 @@ final class OauthController {
 	public const REVOKE_ROUTE = '/oauth/revoke';
 
 	/**
+	 * Route of the dynamic client registration endpoint.
+	 */
+	public const REGISTER_ROUTE = '/oauth/register';
+
+	/**
 	 * Register the metadata, decision, token and revocation routes.
 	 *
 	 * @return void
 	 */
 	public static function register_routes(): void {
+		register_rest_route(
+			McpController::REST_NAMESPACE,
+			self::REGISTER_ROUTE,
+			array(
+				'methods'             => 'POST',
+				'callback'            => array( __CLASS__, 'register_client' ),
+				'permission_callback' => array( __CLASS__, 'oauth_on' ),
+			)
+		);
+
 		foreach ( array(
 			self::TOKEN_ROUTE  => 'token',
 			self::REVOKE_ROUTE => 'revoke',
@@ -134,6 +156,71 @@ final class OauthController {
 				'permission_callback' => '__return_true',
 			)
 		);
+	}
+
+	/**
+	 * Register a public client through RFC 7591's JSON endpoint.
+	 *
+	 * @param WP_REST_Request $request Request.
+	 * @return WP_REST_Response
+	 */
+	public static function register_client( WP_REST_Request $request ): WP_REST_Response {
+		$error = self::registration_request_error( $request );
+
+		if ( null !== $error ) {
+			return self::registration_response( $error );
+		}
+
+		return self::registration_response( Registration::register( (array) $request->get_json_params(), time() ), 201 );
+	}
+
+	/**
+	 * Check a registration request before core decodes its body: 404 while OAuth is off, then the
+	 * transport checks. Other requests pass through unchanged.
+	 *
+	 * @param mixed           $result  Earlier filter result.
+	 * @param WP_REST_Server  $server  Server.
+	 * @param WP_REST_Request $request Request.
+	 * @return mixed
+	 */
+	public static function guard_registration( $result, $server, $request ) {
+		$route = '/' . McpController::REST_NAMESPACE . self::REGISTER_ROUTE;
+
+		// Core matches routes case-insensitively (class-wp-rest-server.php:1172).
+		if ( null !== $result || ! $request instanceof WP_REST_Request || 'POST' !== $request->get_method() || strtolower( $route ) !== strtolower( $request->get_route() ) ) {
+			return $result;
+		}
+
+		$permission = self::oauth_on();
+
+		if ( is_wp_error( $permission ) ) {
+			return $permission;
+		}
+
+		$error = self::registration_request_error( $request );
+
+		return null === $error ? null : self::registration_response( $error );
+	}
+
+	/**
+	 * The transport checks of a registration request: JSON content type, body within BODY_MAX, and a JSON
+	 * object. The size is checked first, so an oversize body is never decoded here.
+	 *
+	 * @param WP_REST_Request $request Request.
+	 * @return WP_Error|null
+	 */
+	private static function registration_request_error( WP_REST_Request $request ): ?WP_Error {
+		$body = (string) $request->get_body();
+
+		if ( strlen( $body ) > Registration::BODY_MAX ) {
+			return new WP_Error( 'invalid_client_metadata', 'The registration request is too large.', array( 'status' => 400 ) );
+		}
+
+		if ( ! $request->is_json_content_type() || ! is_object( json_decode( $body ) ) ) {
+			return new WP_Error( 'invalid_client_metadata', 'The registration request must be a JSON object.', array( 'status' => 400 ) );
+		}
+
+		return null;
 	}
 
 	/**
@@ -248,15 +335,15 @@ final class OauthController {
 	 * @return WP_REST_Response
 	 */
 	public static function token( WP_REST_Request $request ): WP_REST_Response {
-		$params = $request->get_body_params();
-
-		if ( self::repeats_a_parameter( (string) $request->get_body() ) ) {
-			return self::oauth_response( new WP_Error( 'invalid_request', 'A parameter was sent more than once.', array( 'status' => 400 ) ) );
-		}
-
+		$params     = $request->get_body_params();
 		$grant_type = Params::read( $params, 'grant_type' );
 
-		if ( 'authorization_code' === $grant_type ) {
+		if ( self::has_client_authentication( $params ) ) {
+			// Every Kit client is public, so client authentication is refused before any code or token is checked (CIMD §5).
+			$result = new WP_Error( 'invalid_client', 'Client authentication is not supported.', array( 'status' => 401 ) );
+		} elseif ( self::repeats_a_parameter( (string) $request->get_body() ) ) {
+			$result = new WP_Error( 'invalid_request', 'A parameter was sent more than once.', array( 'status' => 400 ) );
+		} elseif ( 'authorization_code' === $grant_type ) {
 			$result = Tokens::exchange_code( $params, time() );
 		} elseif ( 'refresh_token' === $grant_type ) {
 			$result = Tokens::refresh( $params, time() );
@@ -275,6 +362,22 @@ final class OauthController {
 		}
 
 		return $response;
+	}
+
+	/**
+	 * Whether a token request carries a client-authentication field.
+	 *
+	 * @param array $params Form parameters.
+	 * @return bool
+	 */
+	private static function has_client_authentication( array $params ): bool {
+		foreach ( array( 'client_secret', 'client_assertion', 'client_assertion_type' ) as $key ) {
+			if ( array_key_exists( $key, $params ) ) {
+				return true;
+			}
+		}
+
+		return false;
 	}
 
 	/**
@@ -344,6 +447,38 @@ final class OauthController {
 			$response = new WP_REST_Response( $body, $status );
 		} else {
 			$response = new WP_REST_Response( $result, 200 );
+		}
+
+		$response->header( 'Cache-Control', 'no-store' );
+		$response->header( 'Pragma', 'no-cache' );
+
+		return $response;
+	}
+
+	/**
+	 * Build a DCR answer with registration-specific status and cache headers.
+	 *
+	 * @param array|WP_Error $result Registration result or error.
+	 * @param int            $success_status Success status.
+	 * @return WP_REST_Response
+	 */
+	private static function registration_response( $result, int $success_status = 200 ): WP_REST_Response {
+		if ( is_wp_error( $result ) ) {
+			$data   = $result->get_error_data();
+			$status = is_array( $data ) && isset( $data['status'] ) ? (int) $data['status'] : 400;
+			$body   = array( 'error' => $result->get_error_code() );
+
+			if ( '' !== $result->get_error_message() ) {
+				$body['error_description'] = $result->get_error_message();
+			}
+
+			$response = new WP_REST_Response( $body, $status );
+
+			if ( is_array( $data ) && isset( $data['retry_after'] ) ) {
+				$response->header( 'Retry-After', (string) (int) $data['retry_after'] ); // Registration keeps it at 1 or more.
+			}
+		} else {
+			$response = new WP_REST_Response( $result, $success_status );
 		}
 
 		$response->header( 'Cache-Control', 'no-store' );

@@ -127,8 +127,8 @@ final class WellKnown {
 	}
 
 	/**
-	 * Authorization server metadata. Advertises only what is built: no registration endpoint and no
-	 * client ID metadata documents until phase O3.
+	 * Authorization server metadata (RFC 8414 §2). Metadata-document clients use that method only while `none`
+	 * stays in `token_endpoint_auth_methods_supported`.
 	 *
 	 * @return array|null
 	 */
@@ -145,6 +145,7 @@ final class WellKnown {
 			'authorization_endpoint'                     => $authorize,
 			'token_endpoint'                             => Endpoint::rest_url( McpController::REST_NAMESPACE . '/oauth/token' ),
 			'revocation_endpoint'                        => Endpoint::rest_url( McpController::REST_NAMESPACE . '/oauth/revoke' ),
+			'registration_endpoint'                      => Endpoint::rest_url( McpController::REST_NAMESPACE . OauthController::REGISTER_ROUTE ),
 			'response_types_supported'                   => array( 'code' ),
 			'grant_types_supported'                      => array( 'authorization_code', 'refresh_token' ),
 			'code_challenge_methods_supported'           => array( 'S256' ),
@@ -152,7 +153,7 @@ final class WellKnown {
 			'revocation_endpoint_auth_methods_supported' => array( 'none' ),
 			'scopes_supported'                           => array( Params::SCOPE_MCP, Params::SCOPE_OFFLINE ),
 			'authorization_response_iss_parameter_supported' => true,
-			'client_id_metadata_document_supported'      => false,
+			'client_id_metadata_document_supported'      => true,
 		);
 	}
 
