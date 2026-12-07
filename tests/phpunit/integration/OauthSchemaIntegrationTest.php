@@ -1,7 +1,7 @@
 <?php
 /**
- * OAuth storage: both tables are created, keep their unique keys, upgrade from a release without them,
- * and are dropped again.
+ * OAuth storage: every table is created, keeps its unique keys, upgrades from a release without it, and
+ * is dropped again.
  *
  * @package ShapedKit
  */
@@ -94,6 +94,69 @@ final class OauthSchemaIntegrationTest extends WP_UnitTestCase {
 	}
 
 	/**
+	 * Every OAuth table on the current site.
+	 *
+	 * @return string[]
+	 */
+	private function all_tables(): array {
+		return array( Schema::clients_table(), Schema::pending_table(), Schema::grants_table(), Schema::codes_table(), Schema::tokens_table() );
+	}
+
+	/**
+	 * A client row with only the required values.
+	 *
+	 * @param string $client_id Client id.
+	 * @return array
+	 */
+	private function client_row( $client_id ): array {
+		return array(
+			'client_id_hash' => hash( 'sha256', $client_id ),
+			'client_id'      => $client_id,
+			'type'           => 'cimd',
+			'redirect_uris'  => '["https://client.example/cb"]',
+			'created_at'     => 1700000000,
+		);
+	}
+
+	/**
+	 * A pending row with only the required values.
+	 *
+	 * @param string $id Pending id.
+	 * @return array
+	 */
+	private function pending_row( $id ): array {
+		return array(
+			'id'             => $id,
+			'client_id'      => 'https://client.example/meta.json',
+			'user_id'        => 1,
+			'redirect_uri'   => 'https://client.example/cb',
+			'resource'       => 'https://site.example/wp-json/demo/mcp',
+			'code_challenge' => str_repeat( 'c', 43 ),
+			'created_at'     => 1700000000,
+			'expires_at'     => 1700000600,
+		);
+	}
+
+	/**
+	 * A code row with only the required values.
+	 *
+	 * @param string $hash Code hash.
+	 * @return array
+	 */
+	private function code_row( $hash ): array {
+		return array(
+			'code_hash'      => $hash,
+			'grant_id'       => 1,
+			'client_id'      => 'https://client.example/meta.json',
+			'redirect_uri'   => 'https://client.example/cb',
+			'code_challenge' => str_repeat( 'c', 43 ),
+			'resource'       => 'https://site.example/wp-json/demo/mcp',
+			'created_at'     => 1700000000,
+			'expires_at'     => 1700000120,
+		);
+	}
+
+	/**
 	 * Install creates both tables with the columns later code queries, and records the version.
 	 *
 	 * @return void
@@ -111,7 +174,96 @@ final class OauthSchemaIntegrationTest extends WP_UnitTestCase {
 			$this->assertContains( $column, $tokens, "tokens.{$column}" );
 		}
 
+		$clients = $this->columns( Schema::clients_table() );
+		foreach ( array( 'id', 'client_id_hash', 'client_id', 'client_name', 'type', 'redirect_uris', 'metadata_expires_at', 'created_at', 'last_authorized_at' ) as $column ) {
+			$this->assertContains( $column, $clients, "clients.{$column}" );
+		}
+
+		$pending = $this->columns( Schema::pending_table() );
+		foreach ( array( 'id', 'client_id', 'user_id', 'redirect_uri', 'resource', 'scope', 'code_challenge', 'state', 'status', 'grant_id', 'created_at', 'expires_at' ) as $column ) {
+			$this->assertContains( $column, $pending, "pending.{$column}" );
+		}
+
+		$codes = $this->columns( Schema::codes_table() );
+		foreach ( array( 'id', 'code_hash', 'grant_id', 'client_id', 'redirect_uri', 'code_challenge', 'resource', 'scope', 'created_at', 'expires_at', 'used_at' ) as $column ) {
+			$this->assertContains( $column, $codes, "codes.{$column}" );
+		}
+
 		$this->assertSame( Schema::VERSION, get_option( Schema::OPTION_VERSION ) );
+	}
+
+	/**
+	 * Two codes with the same hash would let one exchange answer for another grant.
+	 *
+	 * @return void
+	 */
+	public function test_a_code_hash_is_unique(): void {
+		Schema::install();
+		$hash = str_repeat( 'd', 64 );
+
+		$this->assertSame( 1, $this->insert( Schema::codes_table(), $this->code_row( $hash ) ) );
+		$this->assertFalse( $this->insert( Schema::codes_table(), $this->code_row( $hash ) ) );
+	}
+
+	/**
+	 * One client id is one row, so a lookup never has to choose between two registrations.
+	 *
+	 * @return void
+	 */
+	public function test_a_client_id_is_unique(): void {
+		Schema::install();
+
+		$this->assertSame( 1, $this->insert( Schema::clients_table(), $this->client_row( 'https://client.example/meta.json' ) ) );
+		$this->assertFalse( $this->insert( Schema::clients_table(), $this->client_row( 'https://client.example/meta.json' ) ) );
+	}
+
+	/**
+	 * A pending id names one request only.
+	 *
+	 * @return void
+	 */
+	public function test_a_pending_id_is_unique(): void {
+		Schema::install();
+
+		$this->assertSame( 1, $this->insert( Schema::pending_table(), $this->pending_row( 'pending-a' ) ) );
+		$this->assertFalse( $this->insert( Schema::pending_table(), $this->pending_row( 'pending-a' ) ) );
+	}
+
+	/**
+	 * Values at the request length caps (plan 4.3) are stored whole, not cut or refused by the column.
+	 *
+	 * @return void
+	 */
+	public function test_values_at_the_length_caps_are_stored_whole(): void {
+		global $wpdb;
+
+		Schema::install();
+		$client_id = 'https://client.example/' . str_repeat( 'x', 512 - 23 );
+		$state     = str_repeat( 's', 1024 );
+		$row       = array_merge(
+			$this->pending_row( str_repeat( 'p', 64 ) ),
+			array(
+				'client_id'    => $client_id,
+				'redirect_uri' => $client_id,
+				'resource'     => $client_id,
+				'scope'        => str_repeat( 'm', 256 ),
+				'state'        => $state,
+			)
+		);
+
+		$this->assertSame( 1, $this->insert( Schema::pending_table(), $row ) );
+		$this->assertSame( 1, $this->insert( Schema::clients_table(), $this->client_row( $client_id ) ) );
+
+		$pending = Schema::pending_table();
+		// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching, WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- Test reads its fixture row.
+		$stored = $wpdb->get_row( "SELECT client_id, state FROM {$pending}", ARRAY_A );
+		$this->assertSame(
+			array(
+				'client_id' => $client_id,
+				'state'     => $state,
+			),
+			$stored
+		);
 	}
 
 	/**
@@ -161,6 +313,62 @@ final class OauthSchemaIntegrationTest extends WP_UnitTestCase {
 
 		$this->assertSame( array_fill_keys( array( 'activated_at', 'absolute_expires_at', 'last_used_at', 'revoked_at' ), null ), $grant );
 		$this->assertSame( array_fill_keys( array( 'parent_id', 'used_at', 'revoked_at' ), null ), $token );
+
+		$this->insert( Schema::clients_table(), $this->client_row( 'https://client.example/null.json' ) );
+		$this->insert( Schema::pending_table(), $this->pending_row( 'pending-null' ) );
+		$this->insert( Schema::codes_table(), $this->code_row( str_repeat( 'e', 64 ) ) );
+		$clients = Schema::clients_table();
+		$pending = Schema::pending_table();
+		$codes   = Schema::codes_table();
+		// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching, WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- Test reads its fixture row.
+		$client = $wpdb->get_row( "SELECT metadata_expires_at, last_authorized_at FROM {$clients}", ARRAY_A );
+		// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching, WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- Test reads its fixture row.
+		$request = $wpdb->get_row( "SELECT grant_id, status FROM {$pending}", ARRAY_A );
+		// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching, WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- Test reads its fixture row.
+		$code = $wpdb->get_var( "SELECT used_at FROM {$codes}" );
+
+		$this->assertSame( array_fill_keys( array( 'metadata_expires_at', 'last_authorized_at' ), null ), $client );
+		$this->assertSame(
+			array(
+				'grant_id' => null,
+				'status'   => 'pending',
+			),
+			$request,
+			'A new request starts pending.'
+		);
+		$this->assertNull( $code );
+	}
+
+	/**
+	 * A site on schema 1.0.0 (O1) gets the new tables on upgrade and keeps its grants and tokens.
+	 *
+	 * @return void
+	 */
+	public function test_upgrade_from_1_0_0_adds_tables_and_keeps_rows(): void {
+		global $wpdb;
+
+		Schema::install();
+		foreach ( array( Schema::clients_table(), Schema::pending_table(), Schema::codes_table() ) as $table ) {
+			// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching, WordPress.DB.DirectDatabaseQuery.SchemaChange, WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- Test rebuilds the 1.0.0 state.
+			$wpdb->query( "DROP TABLE IF EXISTS {$table}" );
+		}
+		update_option( Schema::OPTION_VERSION, '1.0.0' );
+		$this->insert( Schema::grants_table(), $this->grant_row( 'pending-old' ) );
+		$this->insert( Schema::tokens_table(), $this->token_row( str_repeat( 'f', 64 ) ) );
+		$this->assertSame( array(), $this->columns( Schema::codes_table() ), 'Precondition: 1.0.0 has no codes table.' );
+
+		Schema::maybe_upgrade();
+
+		foreach ( $this->all_tables() as $table ) {
+			$this->assertNotEmpty( $this->columns( $table ), $table );
+		}
+		$grants = Schema::grants_table();
+		$tokens = Schema::tokens_table();
+		// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching, WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- Test counts its fixture rows.
+		$this->assertSame( '1', $wpdb->get_var( "SELECT COUNT(*) FROM {$grants}" ) );
+		// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching, WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- Test counts its fixture rows.
+		$this->assertSame( '1', $wpdb->get_var( "SELECT COUNT(*) FROM {$tokens}" ) );
+		$this->assertSame( '1.1.0', get_option( Schema::OPTION_VERSION ) );
 	}
 
 	/**
@@ -174,8 +382,9 @@ final class OauthSchemaIntegrationTest extends WP_UnitTestCase {
 
 		Schema::maybe_upgrade();
 
-		$this->assertNotEmpty( $this->columns( Schema::grants_table() ) );
-		$this->assertNotEmpty( $this->columns( Schema::tokens_table() ) );
+		foreach ( $this->all_tables() as $table ) {
+			$this->assertNotEmpty( $this->columns( $table ), $table );
+		}
 		$this->assertSame( Schema::VERSION, get_option( Schema::OPTION_VERSION ) );
 	}
 
@@ -218,7 +427,7 @@ final class OauthSchemaIntegrationTest extends WP_UnitTestCase {
 	}
 
 	/**
-	 * Drop removes both tables and the version option.
+	 * Drop removes every table and the version option.
 	 *
 	 * @return void
 	 */
@@ -227,8 +436,9 @@ final class OauthSchemaIntegrationTest extends WP_UnitTestCase {
 
 		Schema::drop();
 
-		$this->assertSame( array(), $this->columns( Schema::grants_table() ) );
-		$this->assertSame( array(), $this->columns( Schema::tokens_table() ) );
+		foreach ( $this->all_tables() as $table ) {
+			$this->assertSame( array(), $this->columns( $table ), $table );
+		}
 		$this->assertFalse( get_option( Schema::OPTION_VERSION ) );
 	}
 
@@ -247,18 +457,22 @@ final class OauthSchemaIntegrationTest extends WP_UnitTestCase {
 
 		Schema::install();
 		$this->insert( Schema::grants_table(), $this->grant_row( 'pending-main' ) );
-		$main = Schema::grants_table();
+		$this->insert( Schema::pending_table(), $this->pending_row( 'pending-main' ) );
+		$main = $this->all_tables();
 
 		$site = self::factory()->blog->create();
 		switch_to_blog( $site );
 		Schema::install();
-		$other = Schema::grants_table();
-		// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching, WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- Test counts rows on the other site.
-		$count = $wpdb->get_var( "SELECT COUNT(*) FROM {$other}" );
+		$other  = $this->all_tables();
+		$counts = array();
+		foreach ( $other as $table ) {
+			// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching, WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- Test counts rows on the other site.
+			$counts[] = $wpdb->get_var( "SELECT COUNT(*) FROM {$table}" );
+		}
 		Schema::drop();
 		restore_current_blog();
 
-		$this->assertNotSame( $main, $other );
-		$this->assertSame( '0', $count );
+		$this->assertSame( array(), array_intersect( $main, $other ) );
+		$this->assertSame( array_fill( 0, 5, '0' ), $counts );
 	}
 }
