@@ -43,6 +43,56 @@ export const isLocalSite = ( url ) => {
 };
 
 /**
+ * Whether an address can never be reached from the public internet, where a hosted client's servers fetch it.
+ * Reserved names: localhost, test, invalid, example (RFC 6761 §6), local (RFC 6762), home.arpa (RFC 8375),
+ * internal (reserved for private use by ICANN), and single-label names. Ranges: loopback, private (RFC 1918),
+ * shared (RFC 6598), link-local, unspecified, and IPv6 unique-local and link-local (RFC 4193, RFC 4291).
+ *
+ * @param {string} url An endpoint address.
+ * @return {boolean} True when the host is local or private.
+ */
+export const isPrivateHost = ( url ) => {
+	let host;
+	try {
+		host = new URL( url ).hostname.toLowerCase().replace( /\.$/, '' );
+	} catch ( failure ) {
+		return false;
+	}
+
+	// The URL parser keeps the brackets of an IPv6 host and has already normalised IPv4 forms.
+	if ( host.startsWith( '[' ) ) {
+		const ip = host.slice( 1, -1 );
+		return (
+			'::1' === ip ||
+			'::' === ip ||
+			/^f[cd][0-9a-f]{0,2}:/.test( ip ) ||
+			/^fe[89ab][0-9a-f]?:/.test( ip )
+		);
+	}
+
+	const ipv4 = host.match( /^(\d+)\.(\d+)\.\d+\.\d+$/ );
+	if ( ipv4 ) {
+		const [ a, b ] = [ Number( ipv4[ 1 ] ), Number( ipv4[ 2 ] ) ];
+		return (
+			0 === a ||
+			10 === a ||
+			127 === a ||
+			( 100 === a && b >= 64 && b <= 127 ) ||
+			( 169 === a && 254 === b ) ||
+			( 172 === a && b >= 16 && b <= 31 ) ||
+			( 192 === a && 168 === b )
+		);
+	}
+
+	return (
+		! host.includes( '.' ) ||
+		/(^|\.)(localhost|local|test|invalid|example|internal|home\.arpa)$/.test(
+			host
+		)
+	);
+};
+
+/**
  * Why WordPress will not make an application password, in a sentence.
  *
  * @param {string} reason Reason code from the overview.
@@ -113,6 +163,9 @@ export const HostedSetup = ( { client, products, onNavigateTab } ) => {
 				oauth?.products?.[ product.slug ]?.canonical_url || '',
 		} ) )
 		.filter( ( product ) => product.endpoint_url );
+	const unreachable = canonical.some( ( product ) =>
+		isPrivateHost( product.endpoint_url )
+	);
 	const snippet = buildSnippet( client, {
 		products: canonical,
 		username: '',
@@ -157,6 +210,17 @@ export const HostedSetup = ( { client, products, onNavigateTab } ) => {
 			{ loadError && (
 				<div className="shaped-kit-connect-error" role="alert">
 					{ loadError }
+				</div>
+			) }
+			{ unreachable && (
+				<div
+					className="shaped-kit-notice shaped-kit-notice-bad"
+					role="alert"
+				>
+					{ __(
+						'This site’s address is local or private. Hosted apps connect from their own servers on the internet, so they can never reach it, even when the discovery test passes in your browser. Connect from a site with a public HTTPS address.',
+						'shaped-kit'
+					) }
 				</div>
 			) }
 			{ oauth && ! oauth.enabled && (

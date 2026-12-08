@@ -7,7 +7,7 @@
  */
 import { createRoot } from '@wordpress/element';
 import { act } from 'react';
-import ConnectPanel, { isLocalSite } from './ConnectPanel';
+import ConnectPanel, { isLocalSite, isPrivateHost } from './ConnectPanel';
 import {
 	createAppPassword,
 	fetchOauthSettings,
@@ -126,13 +126,13 @@ beforeEach( () => {
 
 describe( 'hosted OAuth clients', () => {
 	// The server's canonical address differs from the product's own one here, as it can on a real site.
-	const CANONICAL = 'https://home.test/wp-json/location-weather/mcp';
-	const settings = ( enabled = true ) => ( {
+	const CANONICAL = 'https://home.example.com/wp-json/location-weather/mcp';
+	const settings = ( enabled = true, canonical = CANONICAL ) => ( {
 		enabled,
 		products: {
 			'location-weather': {
 				name: 'Location Weather',
-				canonical_url: CANONICAL,
+				canonical_url: canonical,
 			},
 		},
 	} );
@@ -155,10 +155,25 @@ describe( 'hosted OAuth clients', () => {
 		expect( container.textContent ).toContain( '160.79.104.0/21' );
 		expect( container.textContent ).toContain( 'Claude-User' );
 		expect( container.textContent ).not.toContain( 'OAuth is off' );
+		expect( container.textContent ).not.toContain( 'local or private' );
 
 		await openTab( /ChatGPT/ );
 		expect( snippet() ).toContain( `URL: ${ CANONICAL }` );
 		expect( container.textContent ).not.toContain( '160.79.104.0/21' );
+	} );
+
+	test( 'warn that a local or private site address can never be reached, and keep the test', async () => {
+		fetchOauthSettings.mockResolvedValue(
+			settings( true, 'https://smart-store.local/wp-json/location-weather/mcp' )
+		);
+		await render( overview() );
+		await openTab( /ChatGPT/ );
+
+		const alert = [ ...container.querySelectorAll( '[role="alert"]' ) ].find(
+			( node ) => node.textContent.includes( 'local or private' )
+		);
+		expect( alert ).toBeDefined();
+		expect( button( /Test discovery/ ) ).toBeDefined();
 	} );
 
 	test( 'never fall back to the product URL when the canonical one cannot be read', async () => {
@@ -243,6 +258,55 @@ afterEach( () => {
 		container.remove();
 		root = undefined;
 	}
+} );
+
+describe( 'isPrivateHost', () => {
+	test.each( [
+		[ 'https://smart-store.local/wp-json/x', true ],
+		[ 'http://localhost:10003/x', true ],
+		[ 'https://app.localhost/x', true ],
+		[ 'https://site.test/x', true ],
+		[ 'https://site.example/x', true ],
+		[ 'https://site.invalid/x', true ],
+		[ 'https://wp.internal/x', true ],
+		[ 'https://nas.home.arpa/x', true ],
+		[ 'https://intranet/x', true ],
+		[ 'https://site.local./x', true ],
+		[ 'http://127.0.0.1/x', true ],
+		[ 'http://0x7f.1/x', true ],
+		[ 'http://0.0.0.0/x', true ],
+		[ 'http://10.1.2.3/x', true ],
+		[ 'http://100.64.0.1/x', true ],
+		[ 'http://100.127.255.255/x', true ],
+		[ 'http://169.254.1.1/x', true ],
+		[ 'http://172.16.0.1/x', true ],
+		[ 'http://172.31.255.255/x', true ],
+		[ 'http://192.168.1.10/x', true ],
+		[ 'http://[::1]/x', true ],
+		[ 'http://[::]/x', true ],
+		[ 'http://[fd12:3456::1]/x', true ],
+		[ 'http://[fc00::1]/x', true ],
+		[ 'http://[fe80::1]/x', true ],
+		[ 'https://example.com/x', false ],
+		[ 'https://mahbubs.example.com/x', false ],
+		[ 'https://local.example.com/x', false ],
+		[ 'https://test.example.com/x', false ],
+		[ 'https://notlocalhost.com/x', false ],
+		[ 'https://mylocal/x', true ],
+		[ 'http://8.8.8.8/x', false ],
+		[ 'http://100.63.255.255/x', false ],
+		[ 'http://100.128.0.1/x', false ],
+		[ 'http://172.15.255.255/x', false ],
+		[ 'http://172.32.0.1/x', false ],
+		[ 'http://169.253.1.1/x', false ],
+		[ 'http://192.169.1.1/x', false ],
+		[ 'http://11.0.0.1/x', false ],
+		[ 'http://[2001:db8::1]/x', false ],
+		[ 'http://[fe00::1]/x', false ],
+		[ 'not a url', false ],
+	] )( '%s → %s', ( url, expected ) => {
+		expect( isPrivateHost( url ) ).toBe( expected );
+	} );
 } );
 
 describe( 'isLocalSite', () => {
