@@ -389,9 +389,22 @@ const StorePanel = () => {
 
 	if ( loading && ! catalog ) {
 		return (
-			<div className="shaped-kit-loading" style={ { padding: '40px 0', textAlign: 'center' } }>
-				<span className="spinner is-active" style={ { float: 'none', margin: '0 8px 0 0' } } />
-				{ __( 'Loading catalog…', 'shaped-kit' ) }
+			<div className="shaped-kit-store-skeleton" aria-busy="true">
+				<span className="screen-reader-text">{ __( 'Loading catalog…', 'shaped-kit' ) }</span>
+				<div className="shaped-kit-skeleton-line is-title" aria-hidden="true" />
+				<div className="shaped-kit-skeleton-line is-wide" aria-hidden="true" />
+				<div className="shaped-kit-store-skeleton-toolbar" aria-hidden="true">
+					<span />
+					<span />
+					<span />
+					<span />
+					<span className="is-search" />
+				</div>
+				<div className="shaped-kit-store-skeleton-rows" aria-hidden="true">
+					<span />
+					<span />
+					<span />
+				</div>
 			</div>
 		);
 	}

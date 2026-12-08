@@ -16,6 +16,7 @@ jest.mock( './api', () => ( {
 	fetchOauthConnections: jest.fn( () => Promise.resolve( [] ) ),
 	fetchOauthPolicy: jest.fn( () => Promise.resolve( { policy: { mode: 'any', origins: [], cimd_urls: [] } } ) ),
 	fetchOauthSettings: jest.fn( () => Promise.resolve( { enabled: false, live_connections: 0, connect_capability: 'manage_options' } ) ),
+	fetchLogs: jest.fn( () => Promise.resolve( { items: [], total: 0, total_pages: 1 } ) ),
 	fetchOverview: jest.fn(),
 	switchProduct: jest.fn(),
 } ) );
@@ -52,6 +53,7 @@ const loaded = () => container.querySelector( '[data-loaded="true"]' );
 beforeEach( () => {
 	fetchOverview.mockReset();
 	switchProduct.mockReset();
+	window.localStorage.clear();
 	delete window.shapedKitAdmin;
 } );
 
@@ -469,5 +471,31 @@ describe( 'the Store tab', () => {
 			container.querySelector( '.shaped-kit-oauth-panel' )
 		).not.toBeNull();
 		expect( container.textContent ).toContain( 'OAuth connections' );
+	} );
+
+	test( 'keeps visited tab panels mounted and restores the active tab after refresh', async () => {
+		fetchOverview.mockResolvedValue( site( true ) );
+		await mount();
+
+		const logsTab = [ ...container.querySelectorAll( '.nav-tab' ) ].find(
+			( tab ) => tab.textContent === 'Activity Log'
+		);
+		await act( async () => logsTab.click() );
+		await settle();
+		expect( container.querySelector( '[data-tab-panel="logs"]' ) ).not.toBeNull();
+
+		const oauthTab = [ ...container.querySelectorAll( '.nav-tab' ) ].find(
+			( tab ) => tab.textContent === 'OAuth'
+		);
+		await act( async () => oauthTab.click() );
+		expect( container.querySelector( '[data-tab-panel="logs"]' ).hidden ).toBe( true );
+		expect( container.querySelector( '[data-tab-panel="oauth"]' ).hidden ).toBe( false );
+
+		act( () => root.unmount() );
+		container.remove();
+		await mount();
+		expect(
+			container.querySelector( '.nav-tab-active' ).textContent
+		).toBe( 'OAuth' );
 	} );
 } );

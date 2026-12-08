@@ -170,13 +170,22 @@ describe( 'hosted OAuth clients', () => {
 		expect( container.textContent ).not.toContain( product().endpoint_url );
 	} );
 
-	test( 'say when OAuth is off, and still offer the test', async () => {
+	test( 'say when OAuth is off, offer OAuth navigation, and keep the discovery test next to Copy URL', async () => {
 		fetchOauthSettings.mockResolvedValue( settings( false ) );
-		await render( overview() );
+		const onNavigateTab = jest.fn();
+		await render( overview(), { onNavigateTab } );
 		await openTab( /Claude \(web and mobile\)/ );
 
 		expect( container.textContent ).toContain( 'OAuth is off' );
 		expect( button( /Test discovery/ ) ).toBeDefined();
+		expect(
+			container
+				.querySelector( '.shaped-kit-snippet-actions' )
+				.textContent
+		).toContain( 'Test discovery' );
+
+		await act( async () => button( /Open OAuth settings/ ).click() );
+		expect( onNavigateTab ).toHaveBeenCalledWith( 'oauth' );
 	} );
 
 	test( 'run the discovery test and show each step once', async () => {

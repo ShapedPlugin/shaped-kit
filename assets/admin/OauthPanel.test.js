@@ -227,6 +227,27 @@ describe( 'OauthPanel', () => {
 		expect( text() ).toContain( 'Connected apps' );
 	} );
 
+	test( 'keeps the OAuth card shell while settings are loading', async () => {
+		let resolveSettings;
+		const settingsPromise = new Promise( ( resolve ) => {
+			resolveSettings = resolve;
+		} );
+		fetchOauthSettings.mockReturnValueOnce( settingsPromise );
+
+		await act( async () => root.render( <OauthPanel /> ) );
+
+		expect(
+			container.querySelector( '.shaped-kit-oauth-panel' )
+		).not.toBeNull();
+		expect(
+			container.querySelector( '.shaped-kit-oauth-card' )
+		).not.toBeNull();
+		expect( text() ).toContain( 'Loading OAuth settings…' );
+		expect( text() ).not.toContain( 'No connected apps.' );
+
+		resolveSettings( settings );
+	} );
+
 	describe( 'the switch', () => {
 		beforeEach( mount );
 

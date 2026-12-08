@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from '@wordpress/element';
+import { useCallback, useEffect, useRef, useState } from '@wordpress/element';
 import { __, sprintf } from '@wordpress/i18n';
 import { describeError, fetchLogs } from './api';
 
@@ -21,10 +21,12 @@ const ActivityLog = ( { products = [] } ) => {
 	const [ perPage, setPerPage ] = useState( 15 );
 	const [ selectedProduct, setSelectedProduct ] = useState( '' );
 	const [ selectedOutcome, setSelectedOutcome ] = useState( '' );
-	const [ loading, setLoading ] = useState( false );
+	const [ loading, setLoading ] = useState( true );
 	const [ error, setError ] = useState( '' );
+	const latestRequest = useRef( 0 );
 
 	const loadLogs = useCallback( () => {
+		const request = ++latestRequest.current;
 		setLoading( true );
 		setError( '' );
 
@@ -35,15 +37,22 @@ const ActivityLog = ( { products = [] } ) => {
 			outcome: selectedOutcome,
 		} )
 			.then( ( data ) => {
+				if ( request !== latestRequest.current ) {
+					return;
+				}
 				setLogs( data.items || [] );
 				setTotal( data.total || 0 );
 				setTotalPages( data.total_pages || 1 );
 			} )
 			.catch( ( err ) => {
-				setError( describeError( err ) );
+				if ( request === latestRequest.current ) {
+					setError( describeError( err ) );
+				}
 			} )
 			.finally( () => {
-				setLoading( false );
+				if ( request === latestRequest.current ) {
+					setLoading( false );
+				}
 			} );
 	}, [ page, perPage, selectedProduct, selectedOutcome ] );
 
@@ -182,12 +191,19 @@ const ActivityLog = ( { products = [] } ) => {
 						</tr>
 					</thead>
 					<tbody>
-						{ loading && (
-							<tr>
-								<td colSpan="6" className="shaped-kit-log-empty">
-									{ __( 'Loading activity logs…', 'shaped-kit' ) }
-								</td>
-							</tr>
+						{ loading && logs.length === 0 && (
+							<>
+								<tr className="shaped-kit-log-skeleton-announcement">
+									<td colSpan="6">
+										<span className="screen-reader-text">{ __( 'Loading activity logs…', 'shaped-kit' ) }</span>
+									</td>
+								</tr>
+								{ [ 1, 2, 3, 4, 5 ].map( ( row ) => (
+									<tr key={ `log-skeleton-${ row }` } className="shaped-kit-log-skeleton" aria-hidden="true">
+										<td colSpan="6"><span /></td>
+									</tr>
+								) ) }
+							</>
 						) }
 
 						{ ! loading && logs.length === 0 && (

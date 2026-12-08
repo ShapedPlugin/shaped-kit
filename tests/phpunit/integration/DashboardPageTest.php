@@ -199,7 +199,7 @@ final class DashboardPageTest extends WP_UnitTestCase {
 	public function test_a_missing_build_says_why_instead_of_leaving_a_bare_heading(): void {
 		$html = $this->rendered( '/no/such/index.asset.php' );
 
-		$this->assertStringContainsString( '<div id="shaped-kit-dashboard"><h1>AI &amp; MCP</h1>', $html );
+		$this->assertStringContainsString( '<div id="shaped-kit-dashboard"><h1>AI &amp; MCP Hub</h1>', $html );
 		$this->assertStringContainsString( 'class="notice notice-error inline"', $html );
 		$this->assertStringContainsString( 'Source code', $html, 'It names the likely cause.' );
 		$this->assertStringContainsString( 'href="' . DashboardPage::RELEASES_URL . '"', $html, 'It links to the right zip.' );
@@ -209,7 +209,7 @@ final class DashboardPageTest extends WP_UnitTestCase {
 	public function test_a_present_build_prints_the_bare_mount_point_only(): void {
 		$html = $this->rendered( $this->asset_file );
 
-		$this->assertSame( '<div class="wrap"><div id="shaped-kit-dashboard"><h1>AI &amp; MCP</h1></div></div>', $html );
+		$this->assertSame( '<div class="wrap"><div id="shaped-kit-dashboard"><h1>AI &amp; MCP Hub</h1></div></div>', $html );
 	}
 
 	/**
@@ -260,7 +260,7 @@ final class DashboardPageTest extends WP_UnitTestCase {
 		foreach ( $hooks as $hook ) {
 			$html = $this->page_as_wordpress_runs_it( $hook );
 
-			$this->assertSame( '<div class="wrap"><div id="shaped-kit-dashboard"><h1>AI &amp; MCP</h1></div></div>', $html, $hook );
+			$this->assertSame( '<div class="wrap"><div id="shaped-kit-dashboard"><h1>AI &amp; MCP Hub</h1></div></div>', $html, $hook );
 		}
 	}
 

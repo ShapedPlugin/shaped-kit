@@ -43,6 +43,43 @@ export const pickProduct = ( current, products, requested ) => {
 	return products[ 0 ]?.slug || '';
 };
 
+const TAB_STORAGE_KEY = 'shapedKit.dashboardTab';
+const TABS = [ 'products', 'store', 'oauth', 'diagnostics', 'logs' ];
+
+const storedTab = ( storeLive ) => {
+	try {
+		const tab = window.localStorage.getItem( TAB_STORAGE_KEY );
+		if ( TABS.includes( tab ) && ( 'store' !== tab || storeLive ) ) {
+			return tab;
+		}
+	} catch ( error ) {
+		// Storage can be disabled; the dashboard still works for this visit.
+	}
+	return 'products';
+};
+
+const DashboardSkeleton = () => (
+	<div className="shaped-kit-dashboard-skeleton" aria-busy="true">
+		<span className="screen-reader-text">{ __( 'Loading…', 'shaped-kit' ) }</span>
+		<div className="shaped-kit-skeleton-tabs" aria-hidden="true">
+			<span />
+			<span />
+			<span />
+			<span />
+		</div>
+		<div className="shaped-kit-skeleton-card">
+			<span className="shaped-kit-skeleton-line is-title" />
+			<span className="shaped-kit-skeleton-line is-wide" />
+			<span className="shaped-kit-skeleton-line is-medium" />
+			<div className="shaped-kit-skeleton-grid">
+				<span />
+				<span />
+				<span />
+			</div>
+		</div>
+	</div>
+);
+
 /**
  * The "AI & MCP" dashboard: the overview strip, product cards, connect panel, and activity log.
  *
@@ -59,7 +96,10 @@ const App = () => {
 	// The server sends '1' or '0' (wp_localize_script() makes every scalar a string). The Store has a tab only
 	// while it is on; until then its catalog is placeholder data and its buttons would lead nowhere.
 	const storeLive = window.shapedKitAdmin?.storeLive === '1';
-	const [ activeTab, setActiveTab ] = useState( 'products' );
+	const [ activeTab, setActiveTab ] = useState( () => storedTab( storeLive ) );
+	const [ visitedTabs, setVisitedTabs ] = useState(
+		() => new Set( [ storedTab( storeLive ) ] )
+	);
 	const [ selectedProductSlug, setSelectedProductSlug ] = useState( '' );
 	const [ overview, setOverview ] = useState( null );
 	const [ error, setError ] = useState( '' );
@@ -72,6 +112,21 @@ const App = () => {
 
 	// Counted, not flagged: a read whose answer is dropped as old must still end its own "loading".
 	const isLoading = pendingLoads > 0;
+
+	const selectTab = useCallback( ( tab ) => {
+		setActiveTab( tab );
+		setVisitedTabs( ( current ) => {
+			if ( current.has( tab ) ) {
+				return current;
+			}
+			return new Set( [ ...current, tab ] );
+		} );
+		try {
+			window.localStorage.setItem( TAB_STORAGE_KEY, tab );
+		} catch ( error ) {
+			// Storage can be disabled; tab selection remains in memory.
+		}
+	}, [] );
 
 	const load = useCallback( () => {
 		const request = ++latest.current;
@@ -156,7 +211,7 @@ const App = () => {
 	return (
 		<div className="shaped-kit-app">
 			<div className="shaped-kit-header">
-				<h1>{ __( 'AI & MCP', 'shaped-kit' ) }</h1>
+				<h1>{ __( 'AI & MCP Hub', 'shaped-kit' ) }</h1>
 				<button
 					type="button"
 					className="shaped-kit-iconbtn"
@@ -199,11 +254,7 @@ const App = () => {
 				</div>
 			) }
 
-			{ ! overview && ! error && (
-				<p className="shaped-kit-loading">
-					{ __( 'Loading…', 'shaped-kit' ) }
-				</p>
-			) }
+			{ ! overview && ! error && <DashboardSkeleton /> }
 
 			{ overview && (
 				<div className="shaped-kit-body" data-loaded="true">
@@ -230,7 +281,7 @@ const App = () => {
 							className={ `nav-tab ${
 								activeTab === 'products' ? 'nav-tab-active' : ''
 							}` }
-							onClick={ () => setActiveTab( 'products' ) }
+							onClick={ () => selectTab( 'products' ) }
 						>
 							{ __( 'AI & MCP', 'shaped-kit' ) }
 						</button>
@@ -244,7 +295,7 @@ const App = () => {
 										? 'nav-tab-active'
 										: ''
 								}` }
-								onClick={ () => setActiveTab( 'store' ) }
+								onClick={ () => selectTab( 'store' ) }
 							>
 								{ __( 'Products & Store', 'shaped-kit' ) }
 							</button>
@@ -256,7 +307,7 @@ const App = () => {
 							className={ `nav-tab ${
 								activeTab === 'oauth' ? 'nav-tab-active' : ''
 							}` }
-							onClick={ () => setActiveTab( 'oauth' ) }
+							onClick={ () => selectTab( 'oauth' ) }
 						>
 							{ __( 'OAuth', 'shaped-kit' ) }
 						</button>
@@ -269,7 +320,7 @@ const App = () => {
 									? 'nav-tab-active'
 									: ''
 							}` }
-							onClick={ () => setActiveTab( 'diagnostics' ) }
+							onClick={ () => selectTab( 'diagnostics' ) }
 						>
 							{ __( 'Diagnostics', 'shaped-kit' ) }
 						</button>
@@ -280,7 +331,7 @@ const App = () => {
 							className={ `nav-tab ${
 								activeTab === 'logs' ? 'nav-tab-active' : ''
 							}` }
-							onClick={ () => setActiveTab( 'logs' ) }
+							onClick={ () => selectTab( 'logs' ) }
 						>
 							{ __( 'Activity Log', 'shaped-kit' ) }
 						</button>
@@ -320,25 +371,37 @@ const App = () => {
 								<ConnectPanel
 									overview={ overview }
 									selectedProductSlug={ selectedProductSlug }
-									onNavigateTab={ setActiveTab }
+								onNavigateTab={ selectTab }
 								/>
 							</div>
 						</>
 					) }
 
-					{ storeLive && activeTab === 'store' && <StorePanel /> }
-
-					{ activeTab === 'oauth' && <OauthPanel /> }
-
-					{ activeTab === 'diagnostics' && (
-						<DiagnosticsPanel
-							overview={ overview }
-							onNavigateTab={ setActiveTab }
-						/>
+					{ storeLive && visitedTabs.has( 'store' ) && (
+						<div hidden={ activeTab !== 'store' } data-tab-panel="store">
+							<StorePanel />
+						</div>
 					) }
 
-					{ activeTab === 'logs' && (
-						<ActivityLog products={ overview.products || [] } />
+					{ visitedTabs.has( 'oauth' ) && (
+						<div hidden={ activeTab !== 'oauth' } data-tab-panel="oauth">
+							<OauthPanel />
+						</div>
+					) }
+
+					{ visitedTabs.has( 'diagnostics' ) && (
+						<div hidden={ activeTab !== 'diagnostics' } data-tab-panel="diagnostics">
+							<DiagnosticsPanel
+								overview={ overview }
+								onNavigateTab={ selectTab }
+							/>
+						</div>
+					) }
+
+					{ visitedTabs.has( 'logs' ) && (
+						<div hidden={ activeTab !== 'logs' } data-tab-panel="logs">
+							<ActivityLog products={ overview.products || [] } />
+						</div>
 					) }
 				</div>
 			) }

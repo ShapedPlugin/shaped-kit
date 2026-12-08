@@ -341,9 +341,34 @@ const OauthPanel = () => {
 			);
 		}
 		return (
-			<p className="shaped-kit-loading">
-				{ __( 'Loading OAuth settings…', 'shaped-kit' ) }
-			</p>
+			<section
+				className="shaped-kit-oauth-panel"
+				aria-label={ __( 'OAuth settings', 'shaped-kit' ) }
+				aria-busy="true"
+			>
+				<div className="shaped-kit-oauth-card">
+					<span className="screen-reader-text">
+						{ __( 'Loading OAuth settings…', 'shaped-kit' ) }
+					</span>
+					<div className="shaped-kit-oauth-skeleton" aria-hidden="true">
+						<span className="shaped-kit-skeleton-line is-title" />
+						<span className="shaped-kit-skeleton-line is-wide" />
+						<span className="shaped-kit-oauth-skeleton-toggle" />
+						<span className="shaped-kit-skeleton-line is-medium" />
+						<span className="shaped-kit-skeleton-line is-short" />
+						<div className="shaped-kit-oauth-skeleton-fields">
+							<span />
+							<span />
+						</div>
+						<span className="shaped-kit-skeleton-line is-title" />
+						<div className="shaped-kit-oauth-skeleton-table">
+							<span />
+							<span />
+							<span />
+						</div>
+					</div>
+				</div>
+			</section>
 		);
 	}
 

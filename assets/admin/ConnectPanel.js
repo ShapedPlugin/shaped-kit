@@ -80,12 +80,13 @@ const unavailableText = ( reason ) => {
  * The URL is only the server's canonical one (OAuth settings route): a token is bound to that exact address,
  * so the product's own URL, which can differ (site vs home address, plain permalinks), is never offered.
  *
- * @param {Object}   props          Props.
- * @param {string}   props.client   Client key.
- * @param {Object[]} props.products Products in scope.
+ * @param {Object}   props                Props.
+ * @param {string}   props.client         Client key.
+ * @param {Object[]} props.products       Products in scope.
+ * @param {Function} [props.onNavigateTab] Tab navigation callback.
  * @return {Element} The hosted-client setup.
  */
-export const HostedSetup = ( { client, products } ) => {
+export const HostedSetup = ( { client, products, onNavigateTab } ) => {
 	const [ oauth, setOauth ] = useState( null );
 	const [ loadError, setLoadError ] = useState( '' );
 	const [ copied, setCopied ] = useState( false );
@@ -138,22 +139,49 @@ export const HostedSetup = ( { client, products } ) => {
 			.finally( () => setTesting( false ) );
 	};
 
+	const discoveryButton = (
+		<button
+			type="button"
+			className="button"
+			onClick={ test }
+			disabled={ testing }
+		>
+			{ testing
+				? __( 'Testing discovery…', 'shaped-kit' )
+				: __( 'Test discovery', 'shaped-kit' ) }
+		</button>
+	);
+
 	return (
 		<div className="shaped-kit-hosted-setup">
 			{ loadError && (
-				<div className="shaped-kit-error" role="alert">
+				<div className="shaped-kit-connect-error" role="alert">
 					{ loadError }
 				</div>
 			) }
 			{ oauth && ! oauth.enabled && (
-				<p className="shaped-kit-oauth-warning">
-					{ __(
-						'OAuth is off. Turn it on in the OAuth tab before you connect. You can run the discovery test first.',
-						'shaped-kit'
+				<div
+					className="shaped-kit-notice shaped-kit-notice-warn shaped-kit-hosted-notice"
+					role="status"
+				>
+					<span>
+						{ __(
+							'OAuth is off. Turn it on in the OAuth tab before you connect. You can run the discovery test first.',
+							'shaped-kit'
+						) }
+					</span>
+					{ onNavigateTab && (
+						<button
+							type="button"
+							className="button"
+							onClick={ () => onNavigateTab( 'oauth' ) }
+						>
+							{ __( 'Open OAuth settings', 'shaped-kit' ) }
+						</button>
 					) }
-				</p>
+				</div>
 			) }
-			{ snippet && (
+			{ snippet ? (
 				<div className="shaped-kit-snippet">
 					<pre>
 						<code>{ snippet }</code>
@@ -168,72 +196,92 @@ export const HostedSetup = ( { client, products } ) => {
 								? __( 'Copied', 'shaped-kit' )
 								: __( 'Copy URL', 'shaped-kit' ) }
 						</button>
+						{ discoveryButton }
 					</div>
 				</div>
-			) }
-			<p>
-				<button
-					type="button"
-					className="button"
-					onClick={ test }
-					disabled={ testing }
-				>
-					{ testing
-						? __( 'Testing discovery…', 'shaped-kit' )
-						: __( 'Test discovery', 'shaped-kit' ) }
-				</button>
-			</p>
-			{ testError && <p role="alert">{ testError }</p> }
-			{ outcome?.guidanceKey && (
-				<p role="alert">{ guidance[ outcome.guidanceKey ] }</p>
-			) }
-			{ outcome?.results?.map( ( result ) => (
-				<div key={ result.slug }>
-					<strong>{ result.name }</strong>
-					<ul className="shaped-kit-results" role="status">
-						{ result.steps.map( ( item ) => (
-							<li
-								key={ item.key }
-								className={ `shaped-kit-result shaped-kit-result-${
-									item.ok ? 'good' : 'bad'
-								}` }
-							>
-								{ item.message }
-							</li>
-						) ) }
-					</ul>
+			) : (
+				<div className="shaped-kit-snippet-actions">
+					{ discoveryButton }
 				</div>
-			) ) }
+			) }
+			{ testError && (
+				<div
+					className="shaped-kit-notice shaped-kit-notice-bad"
+					role="alert"
+				>
+					{ testError }
+				</div>
+			) }
+			{ outcome?.guidanceKey && (
+				<div
+					className="shaped-kit-notice shaped-kit-notice-warn"
+					role="alert"
+				>
+					{ guidance[ outcome.guidanceKey ] }
+				</div>
+			) }
+			{ outcome?.results?.length > 0 && (
+				<div className="shaped-kit-hosted-results">
+					{ outcome.results.map( ( result ) => (
+						<div key={ result.slug }>
+							<strong>{ result.name }</strong>
+							<ul className="shaped-kit-results" role="status">
+								{ result.steps.map( ( item ) => (
+									<li
+										key={ item.key }
+										className={ `shaped-kit-result shaped-kit-result-${
+											item.ok ? 'good' : 'bad'
+										}` }
+									>
+										{ item.message }
+									</li>
+								) ) }
+							</ul>
+						</div>
+					) ) }
+				</div>
+			) }
 			{ outcome?.passed && (
-				<p>
+				<div
+					className="shaped-kit-notice shaped-kit-notice-good"
+					role="status"
+				>
 					{ __(
 						'Discovery passed. If the OAuth tab is waiting for this test, return to it within two minutes.',
 						'shaped-kit'
 					) }
-				</p>
+				</div>
 			) }
 			<div className="shaped-kit-discovery-guidance" role="note">
-				{ client === 'claude-web' && (
-					<p>
-						{ __(
-							'Claude connects from the address range 160.79.104.0/21. A firewall or security plugin must allow it.',
-							'shaped-kit'
+				<span className="dashicons dashicons-info" aria-hidden="true" />
+				<div className="shaped-kit-discovery-guidance-body">
+					<strong>
+						{ __( 'Proxy & firewall requirements', 'shaped-kit' ) }
+					</strong>
+					<ul>
+						{ client === 'claude-web' && (
+							<li>
+								{ __(
+									'Claude connects from the address range 160.79.104.0/21. A firewall or security plugin must allow it.',
+									'shaped-kit'
+								) }
+							</li>
 						) }
-					</p>
-				) }
-				<p>
-					{ __(
-						'A reverse proxy must pass the Authorization header to WordPress, must not replace 401 responses or remove their WWW-Authenticate header, and must not cache /wp-json/ or /.well-known/ answers.',
-						'shaped-kit'
-					) }
-				</p>
-				<p>
-					{ __(
-						'If your CDN blocks AI bots, allow the client’s user agent (Claude uses “Claude-User”) or turn the blocking off for /wp-json/ and /.well-known/. Sign-in can then succeed while every later call fails before WordPress runs.',
-						'shaped-kit'
-					) }
-				</p>
-				<p>{ guidance.ai_bot_limitation }</p>
+						<li>
+							{ __(
+								'A reverse proxy must pass the Authorization header to WordPress, must not replace 401 responses or remove their WWW-Authenticate header, and must not cache /wp-json/ or /.well-known/ answers.',
+								'shaped-kit'
+							) }
+						</li>
+						<li>
+							{ __(
+								'If your CDN blocks AI bots, allow the client’s user agent (Claude uses “Claude-User”) or turn the blocking off for /wp-json/ and /.well-known/. Sign-in can then succeed while every later call fails before WordPress runs.',
+								'shaped-kit'
+							) }
+						</li>
+						<li>{ guidance.ai_bot_limitation }</li>
+					</ul>
+				</div>
 			</div>
 		</div>
 	);
@@ -717,7 +765,11 @@ const ConnectPanel = ( { overview, selectedProductSlug, onNavigateTab } ) => {
 				) }
 
 				{ isHostedClient ? (
-					<HostedSetup client={ client } products={ products } />
+					<HostedSetup
+						client={ client }
+						products={ products }
+						onNavigateTab={ onNavigateTab }
+					/>
 				) : snippet ? (
 					<div className="shaped-kit-snippet">
 						<pre>

@@ -180,7 +180,7 @@ final class DashboardPage {
 
 		printf(
 			'<div class="wrap"><div id="shaped-kit-dashboard"><h1>%s</h1>',
-			esc_html__( 'AI & MCP', 'shaped-kit' )
+			esc_html__( 'AI & MCP Hub', 'shaped-kit' )
 		);
 
 		if ( ! is_readable( $asset_file ) ) {
