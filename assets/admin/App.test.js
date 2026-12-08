@@ -6,7 +6,7 @@
  */
 import { createRoot } from '@wordpress/element';
 import { act } from 'react';
-import App, { pickProduct, requestedProduct } from './App';
+import App, { pickProduct, requestedProduct, requestedTab } from './App';
 import { fetchOverview, switchProduct } from './api';
 
 global.IS_REACT_ACT_ENVIRONMENT = true;
@@ -55,6 +55,7 @@ beforeEach( () => {
 	switchProduct.mockReset();
 	window.localStorage.clear();
 	delete window.shapedKitAdmin;
+	window.history.replaceState( {}, '', '/' );
 } );
 
 /** An overview with one product that is on or off, as the server would report it. */
@@ -497,5 +498,21 @@ describe( 'the Store tab', () => {
 		expect(
 			container.querySelector( '.nav-tab-active' ).textContent
 		).toBe( 'OAuth' );
+	} );
+
+	test( 'opens the tab requested by the URL before the stored tab', async () => {
+		window.localStorage.setItem( 'shapedKit.dashboardTab', 'logs' );
+		window.history.replaceState( {}, '', '/wp-admin/admin.php?page=shaped-kit&tab=oauth' );
+		fetchOverview.mockResolvedValue( site( true ) );
+
+		await mount();
+
+		expect( container.querySelector( '.nav-tab-active' ).textContent ).toBe( 'OAuth' );
+	} );
+
+	test( 'rejects unknown URL tabs and unavailable Store tabs', () => {
+		expect( requestedTab( '?tab=oauth', false ) ).toBe( 'oauth' );
+		expect( requestedTab( '?tab=unknown', true ) ).toBe( '' );
+		expect( requestedTab( '?tab=store', false ) ).toBe( '' );
 	} );
 } );

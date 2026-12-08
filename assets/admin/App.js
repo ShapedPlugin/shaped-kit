@@ -46,6 +46,18 @@ export const pickProduct = ( current, products, requested ) => {
 const TAB_STORAGE_KEY = 'shapedKit.dashboardTab';
 const TABS = [ 'products', 'store', 'oauth', 'diagnostics', 'logs' ];
 
+/**
+ * The tab a dashboard link requested in its URL, accepted only from the known tab list.
+ *
+ * @param {string}  search    `window.location.search`.
+ * @param {boolean} storeLive Whether the Store tab is available on this site.
+ * @return {string} Requested tab, or ''.
+ */
+export const requestedTab = ( search = '', storeLive = false ) => {
+	const tab = new URLSearchParams( search ).get( 'tab' ) || '';
+	return TABS.includes( tab ) && ( 'store' !== tab || storeLive ) ? tab : '';
+};
+
 const storedTab = ( storeLive ) => {
 	try {
 		const tab = window.localStorage.getItem( TAB_STORAGE_KEY );
@@ -57,6 +69,9 @@ const storedTab = ( storeLive ) => {
 	}
 	return 'products';
 };
+
+const initialTab = ( storeLive, search ) =>
+	requestedTab( search, storeLive ) || storedTab( storeLive );
 
 const DashboardSkeleton = () => (
 	<div className="shaped-kit-dashboard-skeleton" aria-busy="true">
@@ -96,9 +111,9 @@ const App = () => {
 	// The server sends '1' or '0' (wp_localize_script() makes every scalar a string). The Store has a tab only
 	// while it is on; until then its catalog is placeholder data and its buttons would lead nowhere.
 	const storeLive = window.shapedKitAdmin?.storeLive === '1';
-	const [ activeTab, setActiveTab ] = useState( () => storedTab( storeLive ) );
+	const [ activeTab, setActiveTab ] = useState( () => initialTab( storeLive, window.location.search ) );
 	const [ visitedTabs, setVisitedTabs ] = useState(
-		() => new Set( [ storedTab( storeLive ) ] )
+		() => new Set( [ initialTab( storeLive, window.location.search ) ] )
 	);
 	const [ selectedProductSlug, setSelectedProductSlug ] = useState( '' );
 	const [ overview, setOverview ] = useState( null );

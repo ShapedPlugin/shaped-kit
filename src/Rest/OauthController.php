@@ -37,6 +37,7 @@ namespace ShapedKit\Rest;
 
 use ShapedKit\Audit\LogListener;
 use ShapedKit\Admin\AuthorizePage;
+use ShapedKit\Admin\DashboardPage;
 use ShapedKit\Mcp\ProductRegistry;
 use ShapedKit\Oauth\Authorization;
 use ShapedKit\Oauth\BrowserDiscovery;
@@ -79,6 +80,34 @@ final class OauthController {
 		add_action( 'rest_api_init', array( __CLASS__, 'register_routes' ) );
 		add_filter( 'rest_pre_dispatch', array( __CLASS__, 'guard_registration' ), 10, 3 );
 		add_filter( 'shaped_kit/oauth_connect_capability', array( __CLASS__, 'configured_connect_capability' ), 5 );
+		add_filter( 'shaped_kit/oauth_status', array( __CLASS__, 'oauth_status' ), 10, 2 );
+	}
+
+	/**
+	 * OAuth status for a product's own settings screen, asked through the filter
+	 * `apply_filters( 'shaped_kit/oauth_status', null, $slug )` (products never call Kit code, D6). Null for a
+	 * slug the Kit does not know, so the product hides its card. Nothing here is secret: the canonical URL is
+	 * public discovery data, and the switch can only be changed in the Kit, after its checks (D-O13).
+	 *
+	 * Verified sources (C1): apply_filters( $hook_name, $value, ...$args ) wp-includes/plugin.php:174;
+	 * admin_url() wp-includes/link-template.php:3573.
+	 *
+	 * @param mixed $status Value from earlier callbacks, null by default.
+	 * @param mixed $slug   Product slug.
+	 * @return array{enabled:bool,canonical_url:string,settings_url:string}|null
+	 */
+	public static function oauth_status( $status, $slug = '' ) {
+		foreach ( ProductRegistry::all() as $entry ) {
+			if ( $slug === $entry['slug'] ) {
+				return array(
+					'enabled'       => Endpoint::enabled(),
+					'canonical_url' => Endpoint::endpoint_url( $slug ),
+					'settings_url'  => admin_url( 'admin.php?page=' . DashboardPage::SLUG . '&tab=oauth' ),
+				);
+			}
+		}
+
+		return $status;
 	}
 
 	/**
