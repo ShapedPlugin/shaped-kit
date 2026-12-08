@@ -140,7 +140,7 @@ final class LogListenerIntegrationTest extends WP_UnitTestCase {
 			)
 		);
 
-		$this->assertSame( 'Claude Code on MacBook', LogListener::get_current_app_password_name() );
+		$this->assertSame( 'App password: Claude Code on MacBook', LogListener::get_current_app_password_name() );
 
 		// Now trigger tool call action.
 		do_action(
@@ -159,12 +159,13 @@ final class LogListenerIntegrationTest extends WP_UnitTestCase {
 
 		$this->assertNotNull( $row );
 		$this->assertSame( 'real-testimonials', $row->product );
-		$this->assertSame( 'Claude Code on MacBook', $row->app_password_name );
+		$this->assertSame( 'App password: Claude Code on MacBook', $row->app_password_name );
 	}
 
 	/**
-	 * PRD E334: an Application Password cannot be named to pass for an OAuth connection. Any name that reads
-	 * "OAuth" once spaces, control and format characters are ignored gets a prefix; other names are kept.
+	 * PRD E334: an Application Password cannot be named to pass for an OAuth connection. Every name gets the
+	 * prefix, so a look-alike letter from another script (Cyrillic "О") or a hidden character cannot get past
+	 * a pattern, and a name too long for the column is clipped after the prefix.
 	 *
 	 * @return void
 	 */
@@ -175,8 +176,10 @@ final class LogListenerIntegrationTest extends WP_UnitTestCase {
 			'oauth claude'           => 'App password: oauth claude',
 			"O\u{200B}Auth : Claude" => "App password: O\u{200B}Auth : Claude",
 			' O Auth: Claude'        => 'App password: O Auth: Claude',
-			'Claude OAuth: helper'   => 'Claude OAuth: helper',
-			'Claude Desktop'         => 'Claude Desktop',
+			"\u{041E}Auth: Claude"   => "App password: \u{041E}Auth: Claude",
+			'Claude OAuth: helper'   => 'App password: Claude OAuth: helper',
+			'Claude Desktop'         => 'App password: Claude Desktop',
+			str_repeat( 'x', 300 )   => 'App password: ' . str_repeat( 'x', 255 - strlen( 'App password: ' ) ),
 		);
 
 		foreach ( $cases as $name => $stored ) {

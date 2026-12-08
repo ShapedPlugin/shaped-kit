@@ -73,14 +73,9 @@ final class LogListener {
 	 */
 	public static function on_app_password_authenticated( $user, array $item ): void {
 		if ( ! empty( $item['name'] ) && is_string( $item['name'] ) ) {
-			$name = sanitize_text_field( $item['name'] );
-			// "OAuth: …" is reserved for OAuth connections (on_oauth_authenticated()), so an Application
-			// Password cannot be named to pass for one. Spaces, control and format characters are ignored
-			// when matching, so "O\u{200B}Auth :" is caught too (PRD E334).
-			$probe = strtolower( (string) preg_replace( '/[\p{Cc}\p{Cf}\p{Z}]+/u', '', $name ) );
-			if ( 0 === strpos( $probe, 'oauth' ) ) {
-				$name = __( 'App password:', 'shaped-kit' ) . ' ' . $name;
-			}
+			// Every Application Password row carries this prefix, so no name, however spelled (look-alike
+			// letters from another script included), can pass for an "OAuth: …" row (PRD E334).
+			$name = __( 'App password:', 'shaped-kit' ) . ' ' . sanitize_text_field( $item['name'] );
 
 			self::$current_app_password_name = self::clip( $name, self::MAX_APP_PASSWORD_NAME );
 		}
