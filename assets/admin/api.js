@@ -20,6 +20,9 @@ export const routeUrl = ( base, suffix ) =>
 
 const base = () => window.shapedKitAdmin?.restUrl || '';
 
+// The OAuth routes sit at the namespace root, beside /mcp, not under it.
+const oauthBase = () => window.shapedKitAdmin?.oauthRestUrl || '';
+
 /**
  * What the dashboard shows: adapter, products, and whether a password can be made.
  *
@@ -66,6 +69,96 @@ export const revokeAppPasswords = () =>
 	apiFetch( {
 		url: routeUrl( base(), 'app-password' ),
 		method: 'DELETE',
+	} );
+
+/**
+ * Read the OAuth switch and connection capability.
+ *
+ * @return {Promise<Object>} OAuth settings and server checks.
+ */
+export const fetchOauthSettings = () =>
+	apiFetch( { url: routeUrl( oauthBase(), 'settings' ) } );
+
+/**
+ * Issue the short-lived browser credential used by the discovery tester.
+ *
+ * @return {Promise<{credential: string, products: Array}>} Discovery inputs.
+ */
+export const runOauthDiscoveryTest = () =>
+	apiFetch( {
+		url: routeUrl( oauthBase(), 'discovery-test' ),
+		method: 'POST',
+		data: {},
+	} );
+
+/**
+ * Save one or more OAuth settings.
+ *
+ * @param {Object} settings REST fields accepted by the OAuth settings route.
+ * @return {Promise<Object>} The saved settings.
+ */
+export const saveOauthSettings = ( settings ) =>
+	apiFetch( {
+		url: routeUrl( oauthBase(), 'settings' ),
+		method: 'POST',
+		data: settings,
+	} );
+
+/**
+ * Read the OAuth trust policy and apps it would affect.
+ *
+ * @return {Promise<Object>} Policy and affected apps.
+ */
+export const fetchOauthPolicy = () =>
+	apiFetch( { url: routeUrl( oauthBase(), 'policy' ) } );
+
+/**
+ * Save an OAuth trust policy, optionally confirming its disclosed app list.
+ *
+ * @param {Object} policy Policy fields and optional confirmation fields.
+ * @return {Promise<Object>} The saved policy response.
+ */
+export const saveOauthPolicy = ( policy ) =>
+	apiFetch( {
+		url: routeUrl( oauthBase(), 'policy' ),
+		method: 'POST',
+		data: policy,
+	} );
+
+/**
+ * Read active OAuth connections.
+ *
+ * @return {Promise<Array>} Connected app rows.
+ */
+export const fetchOauthConnections = () =>
+	apiFetch( { url: routeUrl( oauthBase(), 'connections' ) } );
+
+/**
+ * Disconnect one active OAuth connection.
+ *
+ * @param {number} id Grant id.
+ * @return {Promise<Object>} Disconnection result.
+ */
+export const disconnectOauthConnection = ( id ) =>
+	apiFetch( {
+		url: routeUrl(
+			oauthBase(),
+			`connections/${ encodeURIComponent( id ) }`
+		),
+		method: 'DELETE',
+	} );
+
+/**
+ * Disconnect every active OAuth connection after explicit confirmation.
+ *
+ * @param {boolean} confirm Confirmation supplied by the owner.
+ * @return {Promise<Object>} Disconnection result or confirmation error.
+ */
+export const disconnectAllOauthConnections = ( confirm = false ) =>
+	apiFetch( {
+		url: routeUrl( oauthBase(), 'connections' ),
+		method: 'DELETE',
+		data: { confirm: Boolean( confirm ) },
 	} );
 
 /**

@@ -1,7 +1,13 @@
 import { useEffect, useMemo, useRef, useState } from '@wordpress/element';
 import { __, _n, sprintf } from '@wordpress/i18n';
-import { createAppPassword, describeError, revokeAppPasswords } from './api';
+import {
+	createAppPassword,
+	describeError,
+	fetchOauthSettings,
+	revokeAppPasswords,
+} from './api';
 import { resultTone, summariseHeader, testConnection } from './connectionTest';
+import { guidance, runDiscovery } from './discoveryTest';
 import {
 	PASSWORD_TTL_MS,
 	clearPassword,
@@ -68,6 +74,172 @@ const unavailableText = ( reason ) => {
 };
 
 /**
+ * Setup for a hosted client that signs in with OAuth (the web and mobile clients): the URL to
+ * paste, the browser discovery test, and what the test cannot see.
+ *
+ * The URL is only the server's canonical one (OAuth settings route): a token is bound to that exact address,
+ * so the product's own URL, which can differ (site vs home address, plain permalinks), is never offered.
+ *
+ * @param {Object}   props          Props.
+ * @param {string}   props.client   Client key.
+ * @param {Object[]} props.products Products in scope.
+ * @return {Element} The hosted-client setup.
+ */
+export const HostedSetup = ( { client, products } ) => {
+	const [ oauth, setOauth ] = useState( null );
+	const [ loadError, setLoadError ] = useState( '' );
+	const [ copied, setCopied ] = useState( false );
+	const [ testing, setTesting ] = useState( false );
+	const [ outcome, setOutcome ] = useState( null );
+	const [ testError, setTestError ] = useState( '' );
+
+	useEffect( () => {
+		let live = true;
+		fetchOauthSettings()
+			.then( ( settings ) => live && setOauth( settings ) )
+			.catch(
+				( failure ) => live && setLoadError( describeError( failure ) )
+			);
+		return () => {
+			live = false;
+		};
+	}, [] );
+
+	const canonical = products
+		.map( ( product ) => ( {
+			...product,
+			endpoint_url:
+				oauth?.products?.[ product.slug ]?.canonical_url || '',
+		} ) )
+		.filter( ( product ) => product.endpoint_url );
+	const snippet = buildSnippet( client, {
+		products: canonical,
+		username: '',
+		password: '',
+	} );
+
+	const copy = async () => {
+		try {
+			await navigator.clipboard.writeText( snippet );
+			setCopied( true );
+			setTimeout( () => setCopied( false ), 2000 );
+		} catch ( failure ) {
+			setCopied( false );
+		}
+	};
+
+	const test = () => {
+		setTesting( true );
+		setTestError( '' );
+		setOutcome( null );
+		runDiscovery()
+			.then( setOutcome )
+			.catch( ( failure ) => setTestError( describeError( failure ) ) )
+			.finally( () => setTesting( false ) );
+	};
+
+	return (
+		<div className="shaped-kit-hosted-setup">
+			{ loadError && (
+				<div className="shaped-kit-error" role="alert">
+					{ loadError }
+				</div>
+			) }
+			{ oauth && ! oauth.enabled && (
+				<p className="shaped-kit-oauth-warning">
+					{ __(
+						'OAuth is off. Turn it on in the OAuth tab before you connect. You can run the discovery test first.',
+						'shaped-kit'
+					) }
+				</p>
+			) }
+			{ snippet && (
+				<div className="shaped-kit-snippet">
+					<pre>
+						<code>{ snippet }</code>
+					</pre>
+					<div className="shaped-kit-snippet-actions">
+						<button
+							type="button"
+							className="button"
+							onClick={ copy }
+						>
+							{ copied
+								? __( 'Copied', 'shaped-kit' )
+								: __( 'Copy URL', 'shaped-kit' ) }
+						</button>
+					</div>
+				</div>
+			) }
+			<p>
+				<button
+					type="button"
+					className="button"
+					onClick={ test }
+					disabled={ testing }
+				>
+					{ testing
+						? __( 'Testing discovery…', 'shaped-kit' )
+						: __( 'Test discovery', 'shaped-kit' ) }
+				</button>
+			</p>
+			{ testError && <p role="alert">{ testError }</p> }
+			{ outcome?.guidanceKey && (
+				<p role="alert">{ guidance[ outcome.guidanceKey ] }</p>
+			) }
+			{ outcome?.results?.map( ( result ) => (
+				<div key={ result.slug }>
+					<strong>{ result.name }</strong>
+					<ul className="shaped-kit-results" role="status">
+						{ result.steps.map( ( item ) => (
+							<li
+								key={ item.key }
+								className={ `shaped-kit-result shaped-kit-result-${
+									item.ok ? 'good' : 'bad'
+								}` }
+							>
+								{ item.message }
+							</li>
+						) ) }
+					</ul>
+				</div>
+			) ) }
+			{ outcome?.passed && (
+				<p>
+					{ __(
+						'Discovery passed. If the OAuth tab is waiting for this test, return to it within two minutes.',
+						'shaped-kit'
+					) }
+				</p>
+			) }
+			<div className="shaped-kit-discovery-guidance" role="note">
+				{ client === 'claude-web' && (
+					<p>
+						{ __(
+							'Claude connects from the address range 160.79.104.0/21. A firewall or security plugin must allow it.',
+							'shaped-kit'
+						) }
+					</p>
+				) }
+				<p>
+					{ __(
+						'A reverse proxy must pass the Authorization header to WordPress, must not replace 401 responses or remove their WWW-Authenticate header, and must not cache /wp-json/ or /.well-known/ answers.',
+						'shaped-kit'
+					) }
+				</p>
+				<p>
+					{ __(
+						'If your CDN blocks AI bots, allow the client’s user agent (Claude uses “Claude-User”) or turn the blocking off for /wp-json/ and /.well-known/. Sign-in can then succeed while every later call fails before WordPress runs.',
+						'shaped-kit'
+					) }
+				</p>
+				<p>{ guidance.ai_bot_limitation }</p>
+			</div>
+		</div>
+	);
+};
+
+/**
  * "Connect a client": the credentials, the client tabs, and the text to paste.
  *
  * Only products that are on go into the text, because the route of a product that is off does not
@@ -114,6 +286,7 @@ const ConnectPanel = ( { overview, selectedProductSlug, onNavigateTab } ) => {
 	const [ pendingTests, setPendingTests ] = useState( 0 );
 	const latestTest = useRef( 0 );
 	const isTesting = pendingTests > 0;
+	const isHostedClient = client === 'claude-web' || client === 'chatgpt';
 
 	const env = overview?.environment || {};
 	const envType = env.type || 'production';
@@ -303,57 +476,59 @@ const ConnectPanel = ( { overview, selectedProductSlug, onNavigateTab } ) => {
 						</p>
 					</div>
 
-					<div className="shaped-kit-create">
-						<button
-							type="button"
-							className="button button-primary"
-							onClick={ create }
-							disabled={ ! support.available || isCreating }
-						>
-							{ isCreating
-								? __( 'Creating…', 'shaped-kit' )
-								: __(
-										'Create application password',
-										'shaped-kit'
-								  ) }
-						</button>
-						<button
-							type="button"
-							className="button"
-							onClick={ handleRevoke }
-							disabled={ ! support.available || isRevoking }
-							title={ __(
-								'Delete every password Shaped Kit made for your user, including the one saved in this browser. Passwords you made yourself are not touched.',
-								'shaped-kit'
-							) }
-						>
-							{ isRevoking
-								? __( 'Revoking…', 'shaped-kit' )
-								: __(
-										'Revoke all Shaped Kit passwords',
-										'shaped-kit'
-								  ) }
-						</button>
-						{ support.manage_url && (
-							<a
-								href={ support.manage_url }
-								className="button"
-								target="_blank"
-								rel="noopener noreferrer"
+					{ ! isHostedClient && (
+						<div className="shaped-kit-create">
+							<button
+								type="button"
+								className="button button-primary"
+								onClick={ create }
+								disabled={ ! support.available || isCreating }
 							>
-								{ __( 'Manage passwords', 'shaped-kit' ) }
-							</a>
-						) }
-					</div>
+								{ isCreating
+									? __( 'Creating…', 'shaped-kit' )
+									: __(
+											'Create application password',
+											'shaped-kit'
+									  ) }
+							</button>
+							<button
+								type="button"
+								className="button"
+								onClick={ handleRevoke }
+								disabled={ ! support.available || isRevoking }
+								title={ __(
+									'Delete every password Shaped Kit made for your user, including the one saved in this browser. Passwords you made yourself are not touched.',
+									'shaped-kit'
+								) }
+							>
+								{ isRevoking
+									? __( 'Revoking…', 'shaped-kit' )
+									: __(
+											'Revoke all Shaped Kit passwords',
+											'shaped-kit'
+									  ) }
+							</button>
+							{ support.manage_url && (
+								<a
+									href={ support.manage_url }
+									className="button"
+									target="_blank"
+									rel="noopener noreferrer"
+								>
+									{ __( 'Manage passwords', 'shaped-kit' ) }
+								</a>
+							) }
+						</div>
+					) }
 				</header>
 
-				{ ! support.available && (
+				{ ! isHostedClient && ! support.available && (
 					<p className="shaped-kit-card-note">
 						{ unavailableText( support.reason ) }
 					</p>
 				) }
 
-				{ created && (
+				{ ! isHostedClient && created && (
 					<p className="shaped-kit-created" role="status">
 						{ sprintf(
 							/* translators: %s: the name the password was given. */
@@ -366,7 +541,7 @@ const ConnectPanel = ( { overview, selectedProductSlug, onNavigateTab } ) => {
 					</p>
 				) }
 
-				{ revokedNotice && (
+				{ ! isHostedClient && revokedNotice && (
 					<p className="shaped-kit-created" role="status">
 						{ revokedNotice }
 					</p>
@@ -378,64 +553,66 @@ const ConnectPanel = ( { overview, selectedProductSlug, onNavigateTab } ) => {
 					</p>
 				) }
 
-				<div className="shaped-kit-credentials">
-					<label>
-						<span>{ __( 'Username', 'shaped-kit' ) }</span>
-						<input
-							type="text"
-							value={ username }
-							autoComplete="off"
-							onChange={ ( event ) =>
-								setUsername( event.target.value )
-							}
-						/>
-					</label>
-					<label>
-						<span>
-							{ __( 'Application password', 'shaped-kit' ) }
-						</span>
-						<span className="shaped-kit-password">
+				{ ! isHostedClient && (
+					<div className="shaped-kit-credentials">
+						<label>
+							<span>{ __( 'Username', 'shaped-kit' ) }</span>
 							<input
-								type={ showPassword ? 'text' : 'password' }
-								value={ password }
-								// "off" is ignored by password managers. "new-password" is not: it stops
-								// a saved login being dropped into the field without React hearing of it,
-								// which left the field and the text below it disagreeing.
-								autoComplete="new-password"
+								type="text"
+								value={ username }
+								autoComplete="off"
 								onChange={ ( event ) =>
-									updatePassword( event.target.value )
+									setUsername( event.target.value )
 								}
 							/>
-							<button
-								type="button"
-								className="button"
-								aria-pressed={ showPassword }
-								onClick={ () =>
-									setShowPassword( ! showPassword )
-								}
-							>
-								{ showPassword
-									? __( 'Hide', 'shaped-kit' )
-									: __( 'Show', 'shaped-kit' ) }
-							</button>
-							{ password && (
+						</label>
+						<label>
+							<span>
+								{ __( 'Application password', 'shaped-kit' ) }
+							</span>
+							<span className="shaped-kit-password">
+								<input
+									type={ showPassword ? 'text' : 'password' }
+									value={ password }
+									// "off" is ignored by password managers. "new-password" is not: it stops
+									// a saved login being dropped into the field without React hearing of it,
+									// which left the field and the text below it disagreeing.
+									autoComplete="new-password"
+									onChange={ ( event ) =>
+										updatePassword( event.target.value )
+									}
+								/>
 								<button
 									type="button"
 									className="button"
-									title={ __(
-										'Remove the password from this page and this browser',
-										'shaped-kit'
-									) }
-									onClick={ () => updatePassword( '' ) }
+									aria-pressed={ showPassword }
+									onClick={ () =>
+										setShowPassword( ! showPassword )
+									}
 								>
-									{ __( 'Clear', 'shaped-kit' ) }
+									{ showPassword
+										? __( 'Hide', 'shaped-kit' )
+										: __( 'Show', 'shaped-kit' ) }
 								</button>
-							) }
-						</span>
-					</label>
-				</div>
+								{ password && (
+									<button
+										type="button"
+										className="button"
+										title={ __(
+											'Remove the password from this page and this browser',
+											'shaped-kit'
+										) }
+										onClick={ () => updatePassword( '' ) }
+									>
+										{ __( 'Clear', 'shaped-kit' ) }
+									</button>
+								) }
+							</span>
+						</label>
+					</div>
+				) }
 
-				{ expiresAt > 0 && (
+				{ ! isHostedClient && expiresAt > 0 && (
 					<p className="shaped-kit-card-note shaped-kit-password-note">
 						{ sprintf(
 							/* translators: %d: hours the password stays in this browser. */
@@ -539,7 +716,9 @@ const ConnectPanel = ( { overview, selectedProductSlug, onNavigateTab } ) => {
 					</div>
 				) }
 
-				{ snippet ? (
+				{ isHostedClient ? (
+					<HostedSetup client={ client } products={ products } />
+				) : snippet ? (
 					<div className="shaped-kit-snippet">
 						<pre>
 							<code>{ snippet }</code>

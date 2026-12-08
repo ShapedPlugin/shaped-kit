@@ -90,6 +90,7 @@ const ActivityLog = ( { products = [] } ) => {
 							} }
 						>
 							<option value="">{ __( 'All Products', 'shaped-kit' ) }</option>
+							<option value="oauth">{ __( 'OAuth', 'shaped-kit' ) }</option>
 							{ products.map( ( p ) => (
 								<option key={ p.slug } value={ p.slug }>
 									{ p.name }
@@ -174,7 +175,7 @@ const ActivityLog = ( { products = [] } ) => {
 						<tr>
 							<th style={ { padding: '12px 18px', fontWeight: 600, width: '170px' } }>{ __( 'Timestamp (UTC)', 'shaped-kit' ) }</th>
 							<th style={ { padding: '12px 16px', fontWeight: 600 } }>{ __( 'Product & Ability', 'shaped-kit' ) }</th>
-							<th style={ { padding: '12px 16px', fontWeight: 600, width: '160px' } }>{ __( 'Client / Key', 'shaped-kit' ) }</th>
+							<th style={ { padding: '12px 16px', fontWeight: 600, width: '160px' } }>{ __( 'Signed in with', 'shaped-kit' ) }</th>
 							<th style={ { padding: '12px 16px', fontWeight: 600, width: '140px' } }>{ __( 'Parameters', 'shaped-kit' ) }</th>
 							<th style={ { padding: '12px 16px', fontWeight: 600, width: '90px' } }>{ __( 'Duration', 'shaped-kit' ) }</th>
 							<th style={ { padding: '12px 18px', fontWeight: 600, width: '110px', textAlign: 'center' } }>{ __( 'Outcome', 'shaped-kit' ) }</th>

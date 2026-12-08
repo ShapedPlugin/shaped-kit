@@ -33,6 +33,7 @@
 
 namespace ShapedKit\Oauth;
 
+use ShapedKit\Audit\LogListener;
 use WP_Error;
 
 defined( 'ABSPATH' ) || exit;
@@ -251,7 +252,7 @@ final class Tokens {
 		}
 
 		if ( null !== $row->used_at ) {
-			return self::refuse_reuse( (int) $row->grant_id, $now );
+			return self::refuse_reuse( (int) $row->grant_id, $now, 'code_reused' );
 		}
 
 		// Answered alike, so the reply never says whether a code exists for another client (plan 4.3).
@@ -263,6 +264,11 @@ final class Tokens {
 			return self::oauth_error( 'invalid_target', __( 'The resource does not match the one this code was issued for.', 'shaped-kit' ) );
 		}
 
+		// A code can outlive a trust-policy change; re-check the current registration before activating its grant.
+		if ( ! Policy::client_passes( $client ) ) {
+			return self::invalid_grant();
+		}
+
 		// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching, WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- Table name is the site prefix plus a constant.
 		$used = $wpdb->query( $wpdb->prepare( "UPDATE {$codes} SET used_at = %d WHERE id = %d AND used_at IS NULL AND expires_at > %d", $now, $row->id, $now ) );
 
@@ -272,7 +278,7 @@ final class Tokens {
 
 		// A parallel exchange of the same code got there first: that is a second use.
 		if ( 1 !== $used ) {
-			return self::refuse_reuse( (int) $row->grant_id, $now );
+			return self::refuse_reuse( (int) $row->grant_id, $now, 'code_reused' );
 		}
 
 		$grants = Schema::grants_table();
@@ -289,7 +295,14 @@ final class Tokens {
 			return self::invalid_grant();
 		}
 
-		return self::issue_pair( (int) $row->grant_id, null, (string) $row->resource, (string) $row->scope, $now, $now + self::ABSOLUTE_TTL );
+		$answer = self::issue_pair( (int) $row->grant_id, null, (string) $row->resource, (string) $row->scope, $now, $now + self::ABSOLUTE_TTL );
+
+		// Queued only once the tokens exist, and sent outside this request (D-O11, PRD E337).
+		if ( ! is_wp_error( $answer ) ) {
+			ConnectEmail::schedule( (int) $row->grant_id, (string) $row->redirect_uri );
+		}
+
+		return $answer;
 	}
 
 	/**
@@ -364,7 +377,7 @@ final class Tokens {
 
 		// A parallel refresh with the same token got there first: that is reuse.
 		if ( 1 !== $used ) {
-			return self::refuse_reuse( (int) $row->grant_id, $now );
+			return self::refuse_reuse( (int) $row->grant_id, $now, 'refresh_token_reused' );
 		}
 
 		return self::issue_pair( (int) $row->grant_id, (int) $row->id, (string) $row->resource, (string) $row->scope, $now, (int) $row->absolute_expires_at );
@@ -411,7 +424,17 @@ final class Tokens {
 		}
 
 		if ( $refresh ) {
-			return is_wp_error( self::revoke_grant( (int) $row->grant_id, $now ) ) ? self::unavailable() : true;
+			$revoked = self::revoke_grant( (int) $row->grant_id, $now );
+			if ( is_wp_error( $revoked ) ) {
+				return self::unavailable();
+			}
+
+			// Logged only when this call ended the grant, so a repeated revoke writes nothing (PRD E333).
+			if ( 1 === $revoked ) {
+				self::log_grant_event( (int) $row->grant_id, 'disconnected', array( 'grant_id' ), 'client_revoked' );
+			}
+
+			return true;
 		}
 
 		// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching, WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- Table name is the site prefix plus a constant.
@@ -426,7 +449,7 @@ final class Tokens {
 	 *
 	 * @param int $grant_id Grant id.
 	 * @param int $now      Current UTC Unix time.
-	 * @return true|WP_Error
+	 * @return int|WP_Error Rows changed: 1 when this call revoked the grant, 0 when it was already revoked.
 	 */
 	public static function revoke_grant( int $grant_id, int $now ) {
 		global $wpdb;
@@ -436,7 +459,7 @@ final class Tokens {
 		// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching, WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- Table name is the site prefix plus a constant.
 		$revoked = $wpdb->query( $wpdb->prepare( "UPDATE {$grants} SET revoked_at = %d WHERE id = %d AND revoked_at IS NULL", $now, $grant_id ) );
 
-		return false === $revoked ? self::server_error() : true;
+		return false === $revoked ? self::server_error() : (int) $revoked;
 	}
 
 	/**
@@ -454,7 +477,7 @@ final class Tokens {
 		$absolute = (int) $row->absolute_expires_at;
 
 		if ( $now - (int) $row->used_at > self::RETRY_GRACE || $absolute <= $now ) {
-			return self::refuse_reuse( (int) $row->grant_id, $now );
+			return self::refuse_reuse( (int) $row->grant_id, $now, 'refresh_token_reused' );
 		}
 
 		// phpcs:disable WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching, WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- Table name is the site prefix plus a constant.
@@ -471,7 +494,7 @@ final class Tokens {
 		}
 
 		if ( 2 !== $revoked ) {
-			return self::refuse_reuse( (int) $row->grant_id, $now );
+			return self::refuse_reuse( (int) $row->grant_id, $now, 'refresh_token_reused' );
 		}
 
 		return self::issue_pair( (int) $row->grant_id, (int) $row->id, (string) $row->resource, (string) $row->scope, $now, $absolute );
@@ -480,14 +503,52 @@ final class Tokens {
 	/**
 	 * A code or refresh token was used twice: revoke the grant and answer `invalid_grant`.
 	 *
-	 * @param int $grant_id Grant id.
-	 * @param int $now      Current UTC Unix time.
+	 * @param int    $grant_id Grant id.
+	 * @param int    $now      Current UTC Unix time.
+	 * @param string $event    Security event name.
 	 * @return WP_Error
 	 */
-	private static function refuse_reuse( int $grant_id, int $now ): WP_Error {
+	private static function refuse_reuse( int $grant_id, int $now, string $event ): WP_Error {
 		$revoked = self::revoke_grant( $grant_id, $now );
+		if ( is_wp_error( $revoked ) ) {
+			return $revoked;
+		}
 
-		return is_wp_error( $revoked ) ? $revoked : self::invalid_grant();
+		// The token endpoint is public: a replay of a grant this or an earlier call already ended writes no
+		// row, so one leaked code or refresh token cannot flood the capped audit log (PRD E333).
+		if ( 1 === $revoked ) {
+			self::log_grant_event( $grant_id, $event, array( 'grant_id' ), 'invalid_grant' );
+		}
+
+		return self::invalid_grant();
+	}
+
+	/**
+	 * Write a security event for one grant, named by the grant's app and user. The audit write never
+	 * changes the OAuth answer.
+	 *
+	 * @param int      $grant_id Grant id.
+	 * @param string   $event    Event name.
+	 * @param string[] $keys     Argument key names.
+	 * @param string   $error_id Error or reason label.
+	 * @return void
+	 */
+	private static function log_grant_event( int $grant_id, string $event, array $keys, string $error_id ): void {
+		global $wpdb;
+
+		$grants = Schema::grants_table();
+		// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching, WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- Table name is the site prefix plus a constant; the id is prepared.
+		$row = $wpdb->get_row( $wpdb->prepare( "SELECT client_name, user_id FROM {$grants} WHERE id = %d LIMIT 1", $grant_id ) );
+
+		LogListener::on_oauth_event(
+			array(
+				'event'         => $event,
+				'client_name'   => $row ? (string) $row->client_name : '',
+				'user_id'       => $row ? (int) $row->user_id : 0,
+				'argument_keys' => $keys,
+				'error_id'      => $error_id,
+			)
+		);
 	}
 
 	/**

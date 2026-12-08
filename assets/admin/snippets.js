@@ -27,6 +27,22 @@ export const clients = () => [
 		),
 	},
 	{
+		key: 'claude-web',
+		label: __( 'Claude (web and mobile)', 'shaped-kit' ),
+		note: __(
+			'In Claude, open Customize → Connectors → Add custom connector, paste the URL below, and complete the sign-in approval. This connection uses OAuth; do not add an Application Password header.',
+			'shaped-kit'
+		),
+	},
+	{
+		key: 'chatgpt',
+		label: __( 'ChatGPT', 'shaped-kit' ),
+		note: __(
+			'In ChatGPT developer mode, add a custom MCP server, paste the URL below, and complete the OAuth sign-in approval. This connection uses OAuth; do not add an Application Password header.',
+			'shaped-kit'
+		),
+	},
+	{
 		key: 'codex',
 		label: __( 'Codex', 'shaped-kit' ),
 		note: __(
@@ -181,6 +197,20 @@ export const buildSnippet = (
 	const basic = `Basic ${ header }`;
 
 	switch ( client ) {
+		case 'claude-web':
+		case 'chatgpt':
+			return list
+				.map( ( product ) =>
+					[
+						`URL: ${ product.endpoint_url }`,
+						__(
+							'Sign-in: the client opens this site’s sign-in and approval page.',
+							'shaped-kit'
+						),
+					].join( '\n' )
+				)
+				.join( '\n\n' );
+
 		case 'claude-code':
 			return list
 				.map( ( product ) => {

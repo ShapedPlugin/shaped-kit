@@ -9,6 +9,7 @@
  * @package ShapedKit
  */
 
+use ShapedKit\Oauth\BrowserDiscovery;
 use ShapedKit\Oauth\BearerAuth;
 use ShapedKit\Oauth\Endpoint;
 use ShapedKit\Rest\OauthController;
@@ -176,6 +177,29 @@ final class OauthProtectedResourceIntegrationTest extends WP_UnitTestCase {
 
 		update_option( Endpoint::OPTION_ENABLED, '0' );
 		$this->assertSame( 404, $this->get( 'demo' )->get_status(), 'OAuth off.' );
+	}
+
+	/**
+	 * A valid browser discovery credential opens only the metadata route while OAuth is off and records it.
+	 *
+	 * @return void
+	 */
+	public function test_browser_discovery_credential_opens_and_records_the_metadata_route(): void {
+		$token = BrowserDiscovery::mint( 29 );
+		$_SERVER['HTTP_X_SHAPED_KIT_BROWSER_DISCOVERY'] = $token;
+		update_option( Endpoint::OPTION_ENABLED, '0' );
+
+		$response = $this->get( 'demo' );
+		$this->assertSame( 200, $response->get_status() );
+		$this->assertSame( Endpoint::endpoint_url( 'demo' ), $response->get_data()['resource'] );
+		$this->assertSame( 'no-store', $response->get_headers()['Cache-Control'], 'An answer given while OAuth is off is never cached.' );
+		$this->assertStringContainsString( BrowserDiscovery::HEADER, $response->get_headers()['Vary'] );
+		$this->assertTrue( BrowserDiscovery::passed( $token, 29, array( 'prm:demo' ) ) );
+
+		$_SERVER['HTTP_X_SHAPED_KIT_BROWSER_DISCOVERY'] = 'skdiscover_' . str_repeat( 'f', 32 );
+		$this->assertSame( 404, $this->get( 'demo' )->get_status(), 'Unknown credential.' );
+		BrowserDiscovery::consume( $token );
+		unset( $_SERVER['HTTP_X_SHAPED_KIT_BROWSER_DISCOVERY'] );
 	}
 
 	/**

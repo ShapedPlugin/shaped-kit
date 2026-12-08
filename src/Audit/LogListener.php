@@ -73,8 +73,75 @@ final class LogListener {
 	 */
 	public static function on_app_password_authenticated( $user, array $item ): void {
 		if ( ! empty( $item['name'] ) && is_string( $item['name'] ) ) {
-			self::$current_app_password_name = sanitize_text_field( $item['name'] );
+			$name = sanitize_text_field( $item['name'] );
+			// "OAuth: …" is reserved for OAuth connections (on_oauth_authenticated()), so an Application
+			// Password cannot be named to pass for one. Spaces, control and format characters are ignored
+			// when matching, so "O\u{200B}Auth :" is caught too (PRD E334).
+			$probe = strtolower( (string) preg_replace( '/[\p{Cc}\p{Cf}\p{Z}]+/u', '', $name ) );
+			if ( 0 === strpos( $probe, 'oauth' ) ) {
+				$name = __( 'App password:', 'shaped-kit' ) . ' ' . $name;
+			}
+
+			self::$current_app_password_name = self::clip( $name, self::MAX_APP_PASSWORD_NAME );
 		}
+	}
+
+	/**
+	 * Captures the OAuth client label after a bearer token validates.
+	 *
+	 * @param string $client_name Client name stored with the grant.
+	 * @return void
+	 */
+	public static function on_oauth_authenticated( string $client_name ): void {
+		self::$current_app_password_name = self::oauth_label( $client_name );
+	}
+
+	/**
+	 * The "OAuth: {client name}" label; an empty or unreadable name becomes "Unknown app".
+	 *
+	 * @param mixed $client_name Client name.
+	 * @return string
+	 */
+	private static function oauth_label( $client_name ): string {
+		$client_name = is_string( $client_name ) ? sanitize_text_field( $client_name ) : '';
+		if ( '' === $client_name ) {
+			$client_name = __( 'Unknown app', 'shaped-kit' );
+		}
+
+		return self::clip( 'OAuth: ' . $client_name, self::MAX_APP_PASSWORD_NAME );
+	}
+
+	/**
+	 * Records a security-relevant OAuth event without storing credential or identifier values.
+	 *
+	 * @param array $event Event name, outcome, client name and safe identifier keys.
+	 * @return bool True when the event was inserted.
+	 */
+	public static function on_oauth_event( array $event ): bool {
+		$allowed_events = array(
+			'connection_approved',
+			'connection_refused',
+			'code_reused',
+			'refresh_token_reused',
+			'disconnected',
+		);
+		$name           = isset( $event['event'] ) && is_string( $event['event'] ) ? sanitize_key( $event['event'] ) : '';
+		if ( ! in_array( $name, $allowed_events, true ) ) {
+			return false;
+		}
+
+		$outcome = 'connection_refused' === $name ? 'denied' : 'ok';
+		return self::on_tool_called(
+			array(
+				'product'           => 'oauth',
+				'ability'           => 'oauth/' . $name,
+				'outcome'           => $outcome,
+				'user_id'           => isset( $event['user_id'] ) ? absint( $event['user_id'] ) : get_current_user_id(),
+				'app_password_name' => self::oauth_label( $event['client_name'] ?? '' ),
+				'argument_keys'     => isset( $event['argument_keys'] ) && is_array( $event['argument_keys'] ) ? $event['argument_keys'] : array(),
+				'error_id'          => isset( $event['error_id'] ) && is_string( $event['error_id'] ) ? $event['error_id'] : null,
+			)
+		);
 	}
 
 	/**

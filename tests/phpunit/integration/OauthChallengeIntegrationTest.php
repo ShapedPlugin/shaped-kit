@@ -9,6 +9,7 @@
  * @package ShapedKit
  */
 
+use ShapedKit\Oauth\BrowserDiscovery;
 use ShapedKit\Oauth\BearerAuth;
 use ShapedKit\Oauth\Endpoint;
 use ShapedKit\Oauth\Schema;
@@ -253,6 +254,54 @@ final class OauthChallengeIntegrationTest extends WP_UnitTestCase {
 		$this->assertSame( 401, $result['status'] );
 		$this->assertArrayNotHasKey( 'WWW-Authenticate', $result['headers'], 'OAuth off.' );
 		$this->assertArrayHasKey( 'host_config_hint', $result['body'], 'E25 hint unchanged.' );
+	}
+
+	/**
+	 * A valid server self-check still receives the challenge while OAuth is off.
+	 *
+	 * @return void
+	 */
+	public function test_self_check_gets_a_challenge_while_oauth_is_off(): void {
+		$token = 'skcheck_' . str_repeat( 'a', 32 );
+		set_transient( 'shaped_kit_sc_' . hash( 'sha256', $token ), '1', 30 );
+		$_SERVER['HTTP_X_SHAPED_KIT_SELF_CHECK'] = $token;
+		update_option( Endpoint::OPTION_ENABLED, '0' );
+
+		$result = $this->serve( '/demo/mcp' );
+
+		$this->assertSame( 401, $result['status'] );
+		$this->assertSame( 'Bearer scope="mcp", resource_metadata="' . self::METADATA . '"', $result['headers']['WWW-Authenticate'] );
+		$this->assertSame( 'no-store', $result['headers']['Cache-Control'] );
+		delete_transient( 'shaped_kit_sc_' . hash( 'sha256', $token ) );
+	}
+
+	/**
+	 * The browser discovery credential gets only the challenge while OAuth is off; malformed or expired values do not.
+	 *
+	 * @return void
+	 */
+	public function test_browser_discovery_credential_gets_only_a_challenge_while_oauth_is_off(): void {
+		$token = BrowserDiscovery::mint( 17 );
+		$_SERVER['HTTP_X_SHAPED_KIT_BROWSER_DISCOVERY'] = $token;
+		update_option( Endpoint::OPTION_ENABLED, '0' );
+
+		$result = $this->serve( '/demo/mcp' );
+		$this->assertSame( 401, $result['status'] );
+		$this->assertSame( 'Bearer scope="mcp", resource_metadata="' . self::METADATA . '"', $result['headers']['WWW-Authenticate'] );
+		$this->assertSame( 'no-store', $result['headers']['Cache-Control'] );
+		$this->assertStringContainsString( BrowserDiscovery::HEADER, $result['headers']['Vary'], 'A cache must not serve this answer to anyone else.' );
+		$this->assertTrue( BrowserDiscovery::passed( $token, 17, array( 'mcp:demo' ) ) );
+		$this->assertFalse( BrowserDiscovery::passed( $token, 17, array( 'mcp:demo', 'prm:demo' ) ), 'Only the answer served is recorded.' );
+
+		$_SERVER['HTTP_X_SHAPED_KIT_BROWSER_DISCOVERY'] = 'skdiscover_' . str_repeat( 'b', 32 );
+		$result = $this->serve( '/demo/mcp' );
+		$this->assertArrayNotHasKey( 'WWW-Authenticate', $result['headers'], 'Unknown credential.' );
+
+		BrowserDiscovery::consume( $token );
+		$_SERVER['HTTP_X_SHAPED_KIT_BROWSER_DISCOVERY'] = $token;
+		$result = $this->serve( '/demo/mcp' );
+		$this->assertArrayNotHasKey( 'WWW-Authenticate', $result['headers'], 'Ended credential.' );
+		unset( $_SERVER['HTTP_X_SHAPED_KIT_BROWSER_DISCOVERY'] );
 	}
 
 	/**

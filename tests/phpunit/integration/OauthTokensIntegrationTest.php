@@ -8,8 +8,12 @@
  * @package ShapedKit
  */
 
+use ShapedKit\Audit\LogListener;
+use ShapedKit\Audit\LogTable;
 use ShapedKit\Oauth\Authorization;
 use ShapedKit\Oauth\Clients;
+use ShapedKit\Oauth\ConnectEmail;
+use ShapedKit\Oauth\Policy;
 use ShapedKit\Oauth\Schema;
 use ShapedKit\Oauth\Tokens;
 
@@ -34,6 +38,8 @@ final class OauthTokensIntegrationTest extends WP_UnitTestCase {
 	public function set_up(): void {
 		parent::set_up();
 		Schema::install();
+		LogTable::install();
+		LogListener::reset_state();
 	}
 
 	/**
@@ -42,6 +48,9 @@ final class OauthTokensIntegrationTest extends WP_UnitTestCase {
 	 * @return void
 	 */
 	public function tear_down(): void {
+		delete_option( Policy::OPTION );
+		LogTable::drop();
+		LogListener::reset_state();
 		Schema::drop();
 		parent::tear_down();
 	}
@@ -87,6 +96,18 @@ final class OauthTokensIntegrationTest extends WP_UnitTestCase {
 		$this->assertIsString( $token );
 
 		return $token;
+	}
+
+	/**
+	 * Audit rows written after consent, oldest first (each fixture code passes consent, which logs its approval).
+	 *
+	 * @return array[]
+	 */
+	private function events(): array {
+		global $wpdb;
+
+		// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching, WordPress.DB.PreparedSQL.NotPrepared -- Test reads the audit fixture table.
+		return $wpdb->get_results( 'SELECT ability, app_password_name, argument_keys, error_id FROM ' . LogTable::table_name() . " WHERE ability <> 'oauth/connection_approved' ORDER BY id ASC", ARRAY_A );
 	}
 
 	/**
@@ -553,6 +574,65 @@ final class OauthTokensIntegrationTest extends WP_UnitTestCase {
 	}
 
 	/**
+	 * The new-connection email (D-O11) is queued as one cron event once the first tokens exist, never sent
+	 * inside the token request, never for a refresh, and not when issuing the tokens failed (PRD E337).
+	 *
+	 * @return void
+	 */
+	public function test_a_first_exchange_queues_one_connect_email(): void {
+		global $wpdb;
+
+		wp_unschedule_hook( ConnectEmail::CRON_HOOK );
+		$sent = 0;
+		$mail = static function () use ( &$sent ) {
+			++$sent;
+			return true;
+		};
+		add_filter( 'pre_wp_mail', $mail );
+
+		$code  = $this->code();
+		$grant = (int) $this->rows( Schema::grants_table() )[0]['id'];
+		$first = Tokens::exchange_code( $this->exchange( $code ), self::NOW );
+		$this->assertIsArray( $first );
+		$this->assertSame( 0, $sent, 'No mail inside the token request.' );
+		$this->assertNotFalse( wp_next_scheduled( ConnectEmail::CRON_HOOK, array( $grant, 'app.example' ) ) );
+		$this->assertSame( 1, $this->queued_emails() );
+
+		$this->assertIsArray( Tokens::refresh( array( 'refresh_token' => $first['refresh_token'] ), self::NOW + 1 ) );
+		$this->assertSame( 1, $this->queued_emails(), 'A refresh queues nothing.' );
+
+		$tokens = Schema::tokens_table();
+		$break  = static function ( $query ) use ( $tokens ) {
+			return 0 === strpos( $query, "INSERT INTO `{$tokens}`" ) ? 'SELECT * FROM shaped_kit_missing_table' : $query;
+		};
+		$code   = $this->code();
+		add_filter( 'query', $break );
+		$suppress = $wpdb->suppress_errors();
+		$failed   = Tokens::exchange_code( $this->exchange( $code ), self::NOW + 2 );
+		$wpdb->suppress_errors( $suppress );
+		remove_filter( 'query', $break );
+		remove_filter( 'pre_wp_mail', $mail );
+
+		$this->assertWPError( $failed );
+		$this->assertSame( 1, $this->queued_emails(), 'No email for a connection whose tokens were never issued.' );
+		wp_unschedule_hook( ConnectEmail::CRON_HOOK );
+	}
+
+	/**
+	 * Count queued new-connection emails.
+	 *
+	 * @return int
+	 */
+	private function queued_emails(): int {
+		$count = 0;
+		foreach ( _get_cron_array() as $hooks ) {
+			$count += isset( $hooks[ ConnectEmail::CRON_HOOK ] ) ? count( $hooks[ ConnectEmail::CRON_HOOK ] ) : 0;
+		}
+
+		return $count;
+	}
+
+	/**
 	 * Every failed binding answers the same, uses nothing, and leaves the code good for the real client.
 	 *
 	 * @return void
@@ -584,6 +664,26 @@ final class OauthTokensIntegrationTest extends WP_UnitTestCase {
 		$this->assertNull( $this->rows( Schema::codes_table() )[0]['used_at'] );
 		$this->assertSame( array(), $this->rows( Schema::tokens_table() ) );
 		$this->assertIsArray( Tokens::exchange_code( $this->exchange( $code, array( 'resource' => null ) ), self::NOW ) );
+	}
+
+	/**
+	 * Tightening trust after consent prevents an unexchanged code from activating a grant.
+	 *
+	 * @return void
+	 */
+	public function test_code_exchange_rechecks_the_current_trust_policy(): void {
+		$code = $this->code();
+		update_option(
+			Policy::OPTION,
+			array(
+				'mode'    => Policy::MODE_ONLY,
+				'origins' => array( 'https://trusted.example' ),
+			)
+		);
+
+		$this->assertOauthError( Tokens::exchange_code( $this->exchange( $code ), self::NOW ), 'invalid_grant' );
+		$this->assertNull( $this->rows( Schema::codes_table() )[0]['used_at'] );
+		$this->assertNull( $this->rows( Schema::grants_table() )[0]['activated_at'] );
 	}
 
 	/**
@@ -633,6 +733,8 @@ final class OauthTokensIntegrationTest extends WP_UnitTestCase {
 	 * @return void
 	 */
 	public function test_a_reused_code_revokes_the_grant(): void {
+		global $wpdb;
+
 		$code   = $this->code();
 		$answer = Tokens::exchange_code( $this->exchange( $code ), self::NOW );
 
@@ -641,6 +743,13 @@ final class OauthTokensIntegrationTest extends WP_UnitTestCase {
 		$this->assertSame( (string) ( self::NOW + 5 ), $this->rows( Schema::grants_table() )[0]['revoked_at'] );
 		$this->assertWPError( Tokens::validate( $answer['access_token'], self::RESOURCE, self::NOW + 6 ) );
 		$this->assertOauthError( Tokens::refresh( array( 'refresh_token' => $answer['refresh_token'] ), self::NOW + 6 ), 'invalid_grant' );
+		$table = LogTable::table_name();
+		// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching, WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- Test reads the reuse event.
+		$event = $wpdb->get_row( "SELECT ability, app_password_name, argument_keys, error_id FROM {$table} ORDER BY id DESC LIMIT 1", ARRAY_A );
+		$this->assertSame( 'oauth/code_reused', $event['ability'] );
+		$this->assertSame( 'OAuth: App', $event['app_password_name'] );
+		$this->assertSame( '["grant_id"]', $event['argument_keys'] );
+		$this->assertSame( 'invalid_grant', $event['error_id'] );
 	}
 
 	/**
@@ -1098,5 +1207,65 @@ final class OauthTokensIntegrationTest extends WP_UnitTestCase {
 		);
 		$this->assertOauthError( $result, Tokens::ERROR_SERVER, 500, 'Access insert' );
 		$this->assertCount( $before, $this->rows( Schema::tokens_table() ), 'No refresh token stored without its access token' );
+	}
+
+	/**
+	 * PRD E333: the token endpoint is public, so replays of a used code write one audit row, by the call
+	 * that ended the grant, and none after it.
+	 *
+	 * @return void
+	 */
+	public function test_replayed_codes_log_once(): void {
+		$code = $this->code();
+		$this->assertIsArray( Tokens::exchange_code( $this->exchange( $code ), self::NOW ) );
+
+		for ( $i = 1; $i <= 5; $i++ ) {
+			$this->assertOauthError( Tokens::exchange_code( $this->exchange( $code ), self::NOW + $i ), 'invalid_grant' );
+		}
+
+		$this->assertSame( array( 'oauth/code_reused' ), array_column( $this->events(), 'ability' ) );
+	}
+
+	/**
+	 * Refresh-token reuse after the grace window logs `refresh_token_reused` once; a retry inside the window
+	 * logs nothing; further replays log nothing.
+	 *
+	 * @return void
+	 */
+	public function test_refresh_reuse_is_logged_once(): void {
+		$first = $this->pair();
+		$next  = Tokens::refresh( array( 'refresh_token' => $first['refresh_token'] ), self::NOW + 10 );
+		$this->assertIsArray( $next );
+		$this->assertIsArray( Tokens::refresh( array( 'refresh_token' => $first['refresh_token'] ), self::NOW + 11 ), 'One retry inside the window.' );
+		$this->assertSame( array(), $this->events() );
+
+		$late = self::NOW + 10 + Tokens::RETRY_GRACE + 1;
+		$this->assertOauthError( Tokens::refresh( array( 'refresh_token' => $first['refresh_token'] ), $late ), 'invalid_grant' );
+		$this->assertOauthError( Tokens::refresh( array( 'refresh_token' => $first['refresh_token'] ), $late + 1 ), 'invalid_grant' );
+
+		$events = $this->events();
+		$this->assertSame( array( 'oauth/refresh_token_reused' ), array_column( $events, 'ability' ) );
+		$this->assertSame( 'OAuth: App', $events[0]['app_password_name'] );
+		$this->assertSame( '["grant_id"]', $events[0]['argument_keys'] );
+	}
+
+	/**
+	 * A client revoking its refresh token (RFC 7009) is a disconnect, logged once; revoking an access token
+	 * alone ends no connection and is not logged.
+	 *
+	 * @return void
+	 */
+	public function test_client_revocation_is_logged_once(): void {
+		$pair = $this->pair();
+		$this->assertTrue( Tokens::revoke( array( 'token' => $pair['access_token'] ), self::NOW ) );
+		$this->assertSame( array(), $this->events() );
+
+		$this->assertTrue( Tokens::revoke( array( 'token' => $pair['refresh_token'] ), self::NOW + 1 ) );
+		$this->assertTrue( Tokens::revoke( array( 'token' => $pair['refresh_token'] ), self::NOW + 2 ) );
+
+		$events = $this->events();
+		$this->assertSame( array( 'oauth/disconnected' ), array_column( $events, 'ability' ) );
+		$this->assertSame( 'OAuth: App', $events[0]['app_password_name'] );
+		$this->assertSame( 'client_revoked', $events[0]['error_id'] );
 	}
 }

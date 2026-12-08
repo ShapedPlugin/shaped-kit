@@ -8,6 +8,8 @@
  */
 
 use ShapedKit\Oauth\Authorization;
+use ShapedKit\Audit\LogListener;
+use ShapedKit\Audit\LogTable;
 use ShapedKit\Oauth\ClientMetadata;
 use ShapedKit\Oauth\Clients;
 use ShapedKit\Oauth\Policy;
@@ -43,6 +45,8 @@ final class OauthAuthorizationIntegrationTest extends WP_UnitTestCase {
 
 		parent::set_up();
 		Schema::install();
+		LogTable::install();
+		LogListener::reset_state();
 		update_option( 'home', 'https://site.example' );
 		add_filter( 'shaped_kit/products', array( $this, 'products' ) );
 
@@ -67,6 +71,8 @@ final class OauthAuthorizationIntegrationTest extends WP_UnitTestCase {
 	 */
 	public function tear_down(): void {
 		delete_option( Policy::OPTION );
+		LogTable::drop();
+		LogListener::reset_state();
 		Schema::drop();
 		parent::tear_down();
 	}
@@ -600,6 +606,55 @@ final class OauthAuthorizationIntegrationTest extends WP_UnitTestCase {
 	}
 
 	/**
+	 * Approved and denied decisions produce security events without storing OAuth values.
+	 *
+	 * @return void
+	 */
+	public function test_approved_and_denied_decisions_are_audited(): void {
+		global $wpdb;
+
+		$denied_id = $this->open();
+		Authorization::decide( $denied_id, self::USER, false, '', self::NOW );
+		Authorization::decide( $denied_id, self::USER, false, '', self::NOW + 1 );
+		$approved_id = $this->open();
+		Authorization::decide( $approved_id, self::USER, true, '', self::NOW );
+		$this->assertSame( 'redirect', Authorization::decide( $approved_id, self::USER, true, '', self::NOW + 1 )['type'], 'A repeated Allow still answers (E271).' );
+
+		$table = LogTable::table_name();
+		// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching, WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- Test reads security events.
+		$rows = $wpdb->get_results( "SELECT ability, outcome, app_password_name, argument_keys, error_id FROM {$table} ORDER BY id ASC", ARRAY_A );
+
+		$this->assertCount( 2, $rows, 'A repeated Deny or Allow logs nothing more.' );
+		$this->assertSame( 'oauth/connection_refused', $rows[0]['ability'] );
+		$this->assertSame( 'denied', $rows[0]['outcome'] );
+		$this->assertSame( 'OAuth: EvilApp', $rows[0]['app_password_name'] );
+		$this->assertSame( 'access_denied', $rows[0]['error_id'] );
+		$this->assertSame( 'oauth/connection_approved', $rows[1]['ability'] );
+		$this->assertSame( 'OAuth: EvilApp', $rows[1]['app_password_name'] );
+		$this->assertSame( '["client_id","grant_id"]', $rows[1]['argument_keys'] );
+		$this->assertStringNotContainsString( self::CLIENT, wp_json_encode( $rows ) );
+	}
+
+	/**
+	 * A Deny whose client can no longer be read is logged as "Unknown app", never under its client id.
+	 *
+	 * @return void
+	 */
+	public function test_a_deny_for_an_unreadable_client_logs_no_identifier(): void {
+		global $wpdb;
+
+		$id = $this->open();
+		// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching -- Fixture change: the registration is gone.
+		$wpdb->delete( Schema::clients_table(), array( 'client_id' => self::CLIENT ) );
+		Authorization::decide( $id, self::USER, false, '', self::NOW );
+
+		$table = LogTable::table_name();
+		// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching, WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- Test reads security events.
+		$rows = $wpdb->get_results( "SELECT app_password_name FROM {$table}", ARRAY_A );
+		$this->assertSame( array( array( 'app_password_name' => 'OAuth: Unknown app' ) ), $rows );
+	}
+
+	/**
 	 * A decision at the expiry second is refused; one second before is accepted.
 	 *
 	 * @return void
@@ -866,6 +921,9 @@ final class OauthAuthorizationIntegrationTest extends WP_UnitTestCase {
 		$this->assertSame( 'redirect', $denied['type'] );
 		$this->assertSame( 'access_denied', $this->query( $denied['url'] )['error'] );
 
+		global $wpdb;
+		// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching -- Fixture change: every registered redirect is now listed.
+		$wpdb->update( Schema::clients_table(), array( 'redirect_uris' => wp_json_encode( array( self::REDIRECT ) ) ), array( 'client_id' => self::CLIENT ) );
 		update_option(
 			Policy::OPTION,
 			array(
@@ -875,5 +933,30 @@ final class OauthAuthorizationIntegrationTest extends WP_UnitTestCase {
 		);
 		$id = $this->open();
 		$this->assertSame( 'redirect', Authorization::decide( $id, self::USER, true, '', self::NOW )['type'] );
+	}
+
+	/**
+	 * PRD E317: a client with one listed and one unlisted redirect is refused at the request and on Allow, even
+	 * through the listed redirect, so consent never passes an app whose code exchange would then fail.
+	 *
+	 * @return void
+	 */
+	public function test_a_partly_listed_client_is_refused_at_request_and_on_allow(): void {
+		$id = $this->open();
+		update_option(
+			Policy::OPTION,
+			array(
+				'mode'    => Policy::MODE_ONLY,
+				'origins' => array( 'https://app.example' ),
+			)
+		);
+
+		$this->assertPageError( Authorization::decide( $id, self::USER, true, '', self::NOW ), 'unauthorized_client' );
+		$this->assertSame( array(), $this->rows( Schema::grants_table() ) );
+
+		$result = Authorization::request( $this->params(), self::USER, self::NOW );
+		$this->assertWPError( $result );
+		$this->assertSame( 'unauthorized_client', $result->get_error_code() );
+		$this->assertCount( 1, $this->rows( Schema::pending_table() ) );
 	}
 }

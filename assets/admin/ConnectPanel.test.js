@@ -8,7 +8,11 @@
 import { createRoot } from '@wordpress/element';
 import { act } from 'react';
 import ConnectPanel, { isLocalSite } from './ConnectPanel';
-import { createAppPassword, revokeAppPasswords } from './api';
+import {
+	createAppPassword,
+	fetchOauthSettings,
+	revokeAppPasswords,
+} from './api';
 import { testConnection } from './connectionTest';
 
 global.IS_REACT_ACT_ENVIRONMENT = true;
@@ -17,7 +21,18 @@ jest.mock( './api', () => ( {
 	describeError: jest.fn( ( error ) => `described: ${ error.message }` ),
 	createAppPassword: jest.fn(),
 	revokeAppPasswords: jest.fn(),
+	fetchOauthSettings: jest.fn(),
 } ) );
+
+jest.mock( './discoveryTest', () => ( {
+	guidance: {
+		no_product: 'Switch on a product first.',
+		ai_bot_limitation: 'This browser test cannot detect AI-bot or IP blocking.',
+	},
+	runDiscovery: jest.fn(),
+} ) );
+
+import { runDiscovery } from './discoveryTest';
 
 // Only the network call is replaced; the pure helpers (tone, header summary) stay real.
 jest.mock( './connectionTest', () => ( {
@@ -104,7 +119,113 @@ beforeEach( () => {
 	window.sessionStorage.clear();
 	createAppPassword.mockReset();
 	revokeAppPasswords.mockReset();
+	fetchOauthSettings.mockReset();
+	runDiscovery.mockReset();
 	testConnection.mockReset();
+} );
+
+describe( 'hosted OAuth clients', () => {
+	// The server's canonical address differs from the product's own one here, as it can on a real site.
+	const CANONICAL = 'https://home.test/wp-json/location-weather/mcp';
+	const settings = ( enabled = true ) => ( {
+		enabled,
+		products: {
+			'location-weather': {
+				name: 'Location Weather',
+				canonical_url: CANONICAL,
+			},
+		},
+	} );
+	const openTab = async ( label ) => {
+		const tab = [ ...container.querySelectorAll( '[role="tab"]' ) ].find(
+			( node ) => label.test( node.textContent )
+		);
+		await act( async () => tab.click() );
+		await settle();
+	};
+
+	test( 'show only the canonical URL, no password controls, and the Claude address range', async () => {
+		fetchOauthSettings.mockResolvedValue( settings() );
+		await render( overview() );
+
+		await openTab( /Claude \(web and mobile\)/ );
+		expect( container.querySelector( '.shaped-kit-credentials' ) ).toBeNull();
+		expect( snippet() ).toContain( `URL: ${ CANONICAL }` );
+		expect( snippet() ).not.toContain( product().endpoint_url );
+		expect( container.textContent ).toContain( '160.79.104.0/21' );
+		expect( container.textContent ).toContain( 'Claude-User' );
+		expect( container.textContent ).not.toContain( 'OAuth is off' );
+
+		await openTab( /ChatGPT/ );
+		expect( snippet() ).toContain( `URL: ${ CANONICAL }` );
+		expect( container.textContent ).not.toContain( '160.79.104.0/21' );
+	} );
+
+	test( 'never fall back to the product URL when the canonical one cannot be read', async () => {
+		fetchOauthSettings.mockRejectedValue( new Error( 'offline' ) );
+		await render( overview() );
+		await openTab( /Claude \(web and mobile\)/ );
+
+		expect( container.textContent ).toContain( 'described: offline' );
+		expect( container.textContent ).not.toContain( product().endpoint_url );
+	} );
+
+	test( 'say when OAuth is off, and still offer the test', async () => {
+		fetchOauthSettings.mockResolvedValue( settings( false ) );
+		await render( overview() );
+		await openTab( /Claude \(web and mobile\)/ );
+
+		expect( container.textContent ).toContain( 'OAuth is off' );
+		expect( button( /Test discovery/ ) ).toBeDefined();
+	} );
+
+	test( 'run the discovery test and show each step once', async () => {
+		fetchOauthSettings.mockResolvedValue( settings() );
+		runDiscovery.mockResolvedValue( {
+			passed: false,
+			guidanceKey: null,
+			results: [
+				{
+					slug: 'location-weather',
+					name: 'Location Weather',
+					passed: false,
+					steps: [
+						{ key: 'challenge', ok: true, message: 'Challenge fine.' },
+						{
+							key: 'authorization_server',
+							ok: false,
+							message: 'Metadata blocked.',
+							guidanceKey: 'metadata_blocked',
+						},
+					],
+				},
+			],
+		} );
+		await render( overview() );
+		await openTab( /Claude \(web and mobile\)/ );
+		await act( async () => button( /Test discovery/ ).click() );
+		await settle();
+
+		expect( runDiscovery ).toHaveBeenCalledTimes( 1 );
+		expect( container.textContent.split( 'Metadata blocked.' ) ).toHaveLength( 2 );
+		expect( container.textContent ).not.toContain( 'Discovery passed' );
+		expect( window.shapedKitBrowserDiscovery ).toBeUndefined();
+	} );
+
+	test( 'explain a run with no switched-on product', async () => {
+		fetchOauthSettings.mockResolvedValue( settings() );
+		runDiscovery.mockResolvedValue( {
+			passed: false,
+			guidanceKey: 'no_product',
+			results: [],
+		} );
+		await render( overview() );
+		await openTab( /Claude \(web and mobile\)/ );
+		await act( async () => button( /Test discovery/ ).click() );
+		await settle();
+
+		expect( container.textContent ).toContain( 'Switch on a product first.' );
+	} );
 } );
 
 afterEach( () => {
@@ -249,9 +370,10 @@ test( 'choosing a client changes the text, and Copy puts exactly that text on th
 	Object.assign( navigator, { clipboard: { writeText } } );
 	await render( overview() );
 
-	await act( async () =>
-		container.querySelectorAll( '[role="tab"]' )[ 3 ].click()
+	const cursorTab = [ ...container.querySelectorAll( '[role="tab"]' ) ].find(
+		( tab ) => /Cursor/.test( tab.textContent )
 	);
+	await act( async () => cursorTab.click() );
 	expect( snippet() ).toContain( '"mcpServers"' );
 	expect( snippet() ).toContain( '"type": "http"' );
 
@@ -279,10 +401,11 @@ test( 'a file-based client downloads a Kit-named file and is told to merge it an
 	// The default client is set up by command: no file to download.
 	expect( button( /Download as file/ ) ).toBeUndefined();
 
-	// A client with a configuration file (index 3).
-	await act( async () =>
-		container.querySelectorAll( '[role="tab"]' )[ 3 ].click()
+	// A client with a configuration file.
+	const desktopTab = [ ...container.querySelectorAll( '[role="tab"]' ) ].find(
+		( tab ) => /Claude Desktop/.test( tab.textContent )
 	);
+	await act( async () => desktopTab.click() );
 	const download = button( /Download as file/ );
 	expect( download ).toBeDefined();
 	const note = container.querySelector( '.shaped-kit-download-note' ).textContent;

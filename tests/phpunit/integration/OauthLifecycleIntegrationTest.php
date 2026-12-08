@@ -8,7 +8,9 @@
 
 use ShapedKit\Admin\AuthorizePage;
 use ShapedKit\Oauth\BearerAuth;
+use ShapedKit\Oauth\BrowserDiscovery;
 use ShapedKit\Oauth\Cleanup;
+use ShapedKit\Oauth\ConnectEmail;
 use ShapedKit\Oauth\Endpoint;
 use ShapedKit\Oauth\Lifecycle;
 use ShapedKit\Oauth\Policy;
@@ -22,11 +24,49 @@ use ShapedKit\Rest\OauthController;
 final class OauthLifecycleIntegrationTest extends WP_UnitTestCase {
 
 	/**
+	 * Options changed by the settings fixture.
+	 *
+	 * @var array<string,mixed>
+	 */
+	private $site_options = array();
+
+	/**
+	 * Answer for a self-check request sent with the foreign Host header.
+	 *
+	 * @var array
+	 */
+	private $spoofed = array();
+
+	/**
+	 * Save site URL options before the settings tests alter them.
+	 *
+	 * @return void
+	 */
+	public function set_up(): void {
+		parent::set_up();
+		foreach ( array( 'home', 'siteurl', 'permalink_structure' ) as $option ) {
+			$this->site_options[ $option ] = get_option( $option, '__shaped_kit_missing__' );
+		}
+	}
+
+	/**
 	 * Reset the REST server so routes are registered from the plugin's own hooks.
 	 *
 	 * @return void
 	 */
 	public function tear_down(): void {
+		unset( $_SERVER['HTTP_X_WP_NONCE'] );
+		$GLOBALS['wp_rest_auth_cookie'] = false;
+		wp_set_current_user( 0 );
+		foreach ( $this->site_options as $option => $value ) {
+			if ( '__shaped_kit_missing__' === $value ) {
+				delete_option( $option );
+			} else {
+				update_option( $option, $value );
+			}
+		}
+		delete_option( Policy::OPTION );
+		delete_option( OauthController::CONNECT_CAPABILITY_OPTION );
 		$GLOBALS['wp_rest_server'] = null;
 		Schema::drop();
 		parent::tear_down();
@@ -68,6 +108,8 @@ final class OauthLifecycleIntegrationTest extends WP_UnitTestCase {
 		$this->assertSame( 10, has_action( 'update_option_' . Endpoint::OPTION_ENABLED, array( Lifecycle::class, 'on_switch_changed' ) ) );
 		$this->assertSame( 10, has_action( 'init', array( Cleanup::class, 'register' ) ) );
 		$this->assertSame( 10, has_action( Cleanup::CRON_HOOK, array( Cleanup::class, 'run' ) ) );
+		$this->assertSame( 10, has_action( ConnectEmail::CRON_HOOK, array( ConnectEmail::class, 'send' ) ) );
+		$this->assertSame( 10, has_action( 'rest_api_init', array( OauthController::class, 'register_routes' ) ) );
 		$this->assertFalse( Endpoint::enabled(), 'OAuth is off on a fresh site (FR-S1).' );
 	}
 
@@ -79,11 +121,13 @@ final class OauthLifecycleIntegrationTest extends WP_UnitTestCase {
 	public function test_deactivation_removes_the_cleanup_schedule(): void {
 		Schema::install();
 		Cleanup::register();
+		ConnectEmail::schedule( 1, 'https://app.example/cb' );
 		$this->assertNotFalse( wp_next_scheduled( Cleanup::CRON_HOOK ) );
 
 		do_action( 'deactivate_' . plugin_basename( SHAPED_KIT_FILE ), false );
 
 		$this->assertFalse( wp_next_scheduled( Cleanup::CRON_HOOK ) );
+		$this->assertFalse( wp_next_scheduled( ConnectEmail::CRON_HOOK, array( 1, 'app.example' ) ), 'Unsent emails are dropped.' );
 		$this->assertTrue( $this->exists( Schema::grants_table() ) );
 	}
 
@@ -121,7 +165,11 @@ final class OauthLifecycleIntegrationTest extends WP_UnitTestCase {
 			Schema::install();
 			update_option( Endpoint::OPTION_ENABLED, '1' );
 			update_option( Policy::OPTION, array( 'mode' => Policy::MODE_ONLY ) );
+			update_option( OauthController::CONNECT_CAPABILITY_OPTION, 'edit_posts' );
+			update_option( OauthController::CHECKS_SKIPPED_OPTION, '1' );
+			BrowserDiscovery::mint( 1 );
 			Cleanup::register();
+			ConnectEmail::schedule( 1, 'https://app.example/cb' );
 			$this->assertTrue( $this->exists( Schema::tokens_table() ), "Site {$site} has the tables before uninstall." );
 			$this->assertNotFalse( wp_next_scheduled( Cleanup::CRON_HOOK ), "Site {$site} has the cleanup before uninstall." );
 			if ( is_multisite() ) {
@@ -147,7 +195,12 @@ final class OauthLifecycleIntegrationTest extends WP_UnitTestCase {
 				'version' => get_option( Schema::OPTION_VERSION ),
 				'switch'  => get_option( Endpoint::OPTION_ENABLED ),
 				'policy'  => get_option( Policy::OPTION ),
+				'cap'     => get_option( OauthController::CONNECT_CAPABILITY_OPTION ),
+				'skipped' => get_option( OauthController::CHECKS_SKIPPED_OPTION ),
+				// Read from the table: the uninstall deletes these rows with SQL, past the option cache.
+				'browser' => (int) $GLOBALS['wpdb']->get_var( $GLOBALS['wpdb']->prepare( "SELECT COUNT(*) FROM {$GLOBALS['wpdb']->options} WHERE option_name LIKE %s", '%' . $GLOBALS['wpdb']->esc_like( BrowserDiscovery::PREFIX ) . '%' ) ), // phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching -- Test reads the rows the uninstall removes.
 				'cleanup' => wp_next_scheduled( Cleanup::CRON_HOOK ),
+				'email'   => wp_next_scheduled( ConnectEmail::CRON_HOOK, array( 1, 'app.example' ) ),
 			);
 			if ( is_multisite() ) {
 				restore_current_blog();
@@ -163,7 +216,11 @@ final class OauthLifecycleIntegrationTest extends WP_UnitTestCase {
 					'version' => false,
 					'switch'  => false,
 					'policy'  => false,
+					'cap'     => false,
+					'skipped' => false,
+					'browser' => 0,
 					'cleanup' => false,
+					'email'   => false,
 				),
 				$left,
 				"Site {$site}."
@@ -196,8 +253,646 @@ final class OauthLifecycleIntegrationTest extends WP_UnitTestCase {
 				'/shaped-kit/v1' . OauthController::REVOKE_ROUTE   => array( array( 'POST' ) ),
 				'/shaped-kit/v1' . AuthorizePage::DECISION_ROUTE   => array( array( 'POST' ) ),
 				'/shaped-kit/v1' . OauthController::METADATA_ROUTE => array( array( 'GET' ) ),
+				'/shaped-kit/v1' . OauthController::SETTINGS_ROUTE => array( array( 'GET' ), array( 'POST' ) ),
+				'/shaped-kit/v1' . OauthController::DISCOVERY_ROUTE => array( array( 'POST' ) ),
+				'/shaped-kit/v1' . OauthController::POLICY_ROUTE   => array( array( 'GET' ), array( 'POST' ) ),
+				'/shaped-kit/v1' . OauthController::CONNECTIONS_ROUTE => array( array( 'GET' ), array( 'DELETE' ) ),
+				'/shaped-kit/v1' . OauthController::CONNECTIONS_ROUTE . '/(?P<id>\\d+)' => array( array( 'DELETE' ) ),
 			),
 			$oauth
+		);
+	}
+
+	/**
+	 * The discovery-test route requires an administrator's REST cookie nonce and returns only live products.
+	 *
+	 * @return void
+	 */
+	public function test_discovery_test_issues_a_bound_short_lived_credential(): void {
+		$request  = new WP_REST_Request( 'POST', '/shaped-kit/v1' . OauthController::DISCOVERY_ROUTE );
+		$response = rest_do_request( $request );
+		$this->assertContains( $response->get_status(), array( 401, 403 ) );
+
+		$user = self::factory()->user->create( array( 'role' => 'administrator' ) );
+		wp_set_current_user( $user );
+		$GLOBALS['wp_rest_auth_cookie'] = true;
+		$_SERVER['HTTP_X_WP_NONCE']     = wp_create_nonce( 'wp_rest' );
+		update_option( 'home', 'https://site.example' );
+		update_option( 'siteurl', 'https://site.example' );
+		add_filter(
+			'shaped_kit/products',
+			function () {
+				return array(
+					array(
+						'slug'        => 'demo',
+						'name'        => 'Demo',
+						'mcp_enabled' => true,
+					),
+					array(
+						'slug'        => 'offp',
+						'name'        => 'Off',
+						'mcp_enabled' => false,
+					),
+				);
+			}
+		);
+		$response = rest_do_request( $request );
+		$this->assertSame( 200, $response->get_status() );
+		$data = $response->get_data();
+		$this->assertMatchesRegularExpression( '/^skdiscover_[a-f0-9]{32}$/D', $data['credential'] );
+		$this->assertSame( 120, $data['expires_in'] );
+		$this->assertSame( Endpoint::enabled(), $data['oauth_enabled'] );
+		$this->assertCount( 1, $data['products'] );
+		$this->assertSame( 'https://site.example/wp-json/demo/mcp', $data['products'][0]['canonical_url'] );
+		$this->assertSame( 'https://site.example/wp-json/shaped-kit/v1/oauth/protected-resource/demo', $data['products'][0]['protected_resource_url'] );
+		$this->assertSame( 'https://site.example/.well-known/oauth-protected-resource/wp-json/demo/mcp', $data['products'][0]['path_inserted_resource_url'] );
+		$this->assertSame( 'https://site.example/.well-known/oauth-authorization-server', $data['products'][0]['authorization_server_url'] );
+		$this->assertTrue( BrowserDiscovery::passed( $data['credential'], $user, array() ), 'The credential is live and bound to this administrator.' );
+		$this->assertFalse( BrowserDiscovery::passed( $data['credential'], $user + 1, array() ) );
+		remove_all_filters( 'shaped_kit/products' );
+	}
+
+	/**
+	 * Recording an answer never extends the credential (PRD E347): each answer lives only for what is left of
+	 * the lifetime fixed at mint time, and the run itself is not rewritten.
+	 *
+	 * @return void
+	 */
+	public function test_recording_never_extends_the_browser_credential(): void {
+		global $wpdb;
+		update_option( Endpoint::OPTION_ENABLED, '0' );
+		$token = BrowserDiscovery::mint( 5 );
+		$run   = BrowserDiscovery::PREFIX . hash( 'sha256', $token );
+		// The credential was minted 115 seconds ago: five seconds are left.
+		set_transient(
+			$run,
+			array(
+				'user_id' => 5,
+				'expires' => time() + 5,
+			),
+			5
+		);
+		$timeout = static function ( $name ) use ( $wpdb ) {
+			// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching -- Reads the stored expiry itself.
+			return (int) $wpdb->get_var( $wpdb->prepare( "SELECT option_value FROM {$wpdb->options} WHERE option_name = %s", '_transient_timeout_' . $name ) );
+		};
+
+		$before = $timeout( $run );
+
+		$_SERVER['HTTP_X_SHAPED_KIT_BROWSER_DISCOVERY'] = $token;
+		$this->assertIsArray( WellKnown::answer( 'GET', '/.well-known/oauth-authorization-server' ) );
+		unset( $_SERVER['HTTP_X_SHAPED_KIT_BROWSER_DISCOVERY'] );
+
+		$this->assertSame( $before, $timeout( $run ), 'The run keeps its expiry.' );
+		$this->assertLessThanOrEqual( time() + 5, $timeout( $run . '_' . md5( 'as' ) ), 'The answer ends with the run.' );
+		$this->assertTrue( BrowserDiscovery::passed( $token, 5, array( 'as' ) ) );
+		BrowserDiscovery::consume( $token );
+	}
+
+	/**
+	 * The settings route is administrator-only and the REST cookie nonce remains the browser credential.
+	 *
+	 * @return void
+	 */
+	public function test_settings_route_requires_manage_options_and_rest_nonce(): void {
+		$request  = new WP_REST_Request( 'GET', '/shaped-kit/v1' . OauthController::SETTINGS_ROUTE );
+		$response = rest_do_request( $request );
+		$this->assertContains( $response->get_status(), array( 401, 403 ) );
+
+		$user = self::factory()->user->create( array( 'role' => 'administrator' ) );
+		wp_set_current_user( $user );
+		$GLOBALS['wp_rest_auth_cookie'] = true;
+		$_SERVER['HTTP_X_WP_NONCE']     = wp_create_nonce( 'wp_rest' );
+		$response                       = rest_do_request( $request );
+		$this->assertSame( 200, $response->get_status() );
+		$this->assertArrayHasKey( 'checks', $response->get_data() );
+		$this->assertSame( 'manage_options', $response->get_data()['connect_capability'] );
+	}
+
+	/**
+	 * The loopback credential opens only discovery and the token POST while OAuth is off.
+	 *
+	 * @return void
+	 */
+	public function test_off_state_self_check_credential_is_scoped_to_loopback_routes(): void {
+		$token = 'skcheck_' . str_repeat( 'b', 32 );
+		$key   = 'shaped_kit_sc_' . hash( 'sha256', $token );
+		set_transient( $key, '1', 30 );
+		update_option( Endpoint::OPTION_ENABLED, '0' );
+		$_SERVER['HTTP_X_SHAPED_KIT_SELF_CHECK'] = $token;
+
+		$this->assertIsArray( WellKnown::answer( 'GET', WellKnown::AS_PATH ) );
+		$this->assertTrue(
+			OauthController::oauth_on(
+				new WP_REST_Request( 'POST', '/shaped-kit/v1' . OauthController::TOKEN_ROUTE )
+			)
+		);
+		$this->assertWPError(
+			OauthController::oauth_on(
+				new WP_REST_Request( 'GET', '/shaped-kit/v1' . OauthController::TOKEN_ROUTE )
+			)
+		);
+
+		$_SERVER['HTTP_X_SHAPED_KIT_SELF_CHECK'] = 'skcheck_' . str_repeat( 'c', 32 );
+		$this->assertNull( WellKnown::answer( 'GET', WellKnown::AS_PATH ) );
+		$this->assertWPError( OauthController::oauth_on( new WP_REST_Request( 'POST', '/shaped-kit/v1' . OauthController::TOKEN_ROUTE ) ) );
+
+		delete_transient( $key );
+	}
+
+	/**
+	 * The administrator may choose a valid capability, and the consent gate reads the saved value through its filter.
+	 *
+	 * @return void
+	 */
+	public function test_settings_route_saves_the_connection_capability(): void {
+		$user = self::factory()->user->create( array( 'role' => 'administrator' ) );
+		wp_set_current_user( $user );
+
+		$request = new WP_REST_Request( 'POST', '/shaped-kit/v1' . OauthController::SETTINGS_ROUTE );
+		$request->set_param( 'connect_capability', 'edit_posts' );
+		add_filter( 'pre_http_request', array( $this, 'self_check_success' ), 10, 3 );
+		$response = OauthController::save_settings( $request );
+		remove_filter( 'pre_http_request', array( $this, 'self_check_success' ), 10 );
+
+		$this->assertSame( 200, $response->get_status() );
+		$this->assertSame( 'edit_posts', $response->get_data()['connect_capability'] );
+		$this->assertSame( 'edit_posts', AuthorizePage::capability() );
+		$this->assertNull( get_option( Policy::OPTION, null ) );
+		$this->assertTrue( Policy::allows( array(), 'https://trusted.example/callback' ) );
+		$this->assertSame( 'edit_posts', get_option( OauthController::CONNECT_CAPABILITY_OPTION ) );
+
+		$request->set_param( 'connect_capability', 'not_a_capability' );
+		$error = OauthController::save_settings( $request );
+		$this->assertWPError( $error );
+		$this->assertSame( 'invalid_capability', $error->get_error_code() );
+	}
+
+	/**
+	 * Turning OAuth off requires confirmation when a live grant exists and then revokes it permanently.
+	 *
+	 * @return void
+	 */
+	public function test_settings_switch_off_requires_confirmation_and_revokes(): void {
+		update_option( 'home', 'https://site.example' );
+		update_option( 'siteurl', 'https://site.example' );
+		update_option( 'permalink_structure', '/%postname%/' );
+		Schema::install();
+		update_option( Endpoint::OPTION_ENABLED, '1' );
+		global $wpdb;
+		// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching -- Test fixture insertion.
+		$wpdb->insert(
+			Schema::grants_table(),
+			array(
+				'client_id'           => 'skc-settings',
+				'client_name'         => 'Settings test',
+				'user_id'             => 1,
+				'pending_id'          => 'settings-pending',
+				'created_at'          => 1700000000,
+				'activated_at'        => 1700000000,
+				'absolute_expires_at' => time() + 3600,
+			),
+			array( '%s', '%s', '%d', '%s', '%d', '%d', '%d' )
+		);
+
+		$request = new WP_REST_Request( 'POST', '/shaped-kit/v1' . OauthController::SETTINGS_ROUTE );
+		$request->set_param( 'enabled', false );
+		$error = OauthController::save_settings( $request );
+		$this->assertWPError( $error );
+		$this->assertSame( 'confirmation_required', $error->get_error_code() );
+		$this->assertTrue( Endpoint::enabled() );
+
+		$request->set_param( 'confirm_disable', true );
+		$response = OauthController::save_settings( $request );
+		$this->assertSame( 200, $response->get_status() );
+		$this->assertFalse( Endpoint::enabled() );
+		$this->assertSame( '0', (string) $wpdb->get_var( 'SELECT COUNT(*) FROM ' . Schema::grants_table() . ' WHERE revoked_at IS NULL' ) ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching, WordPress.DB.PreparedSQL.NotPrepared -- Test count from a fixed table.
+
+		$request->set_param( 'enabled', true );
+		$request->set_param( 'confirm_disable', false );
+		$request->set_param( 'turn_on_anyway', true );
+		$admin = self::factory()->user->create( array( 'role' => 'administrator' ) );
+		wp_set_current_user( $admin );
+		$credential = BrowserDiscovery::mint( $admin );
+		$request->set_param( 'browser_discovery_credential', $credential );
+		add_filter( 'pre_http_request', array( $this, 'self_check_success' ), 10, 3 );
+		$response = OauthController::save_settings( $request );
+		remove_filter( 'pre_http_request', array( $this, 'self_check_success' ), 10 );
+		$this->assertNotWPError( $response );
+		$this->assertSame( 200, $response->get_status() );
+		$this->assertTrue( Endpoint::enabled() );
+		$this->assertFalse( $response->get_data()['checks_skipped'] );
+		$this->assertSame( '0', (string) $wpdb->get_var( 'SELECT COUNT(*) FROM ' . Schema::grants_table() . ' WHERE revoked_at IS NULL' ) ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching, WordPress.DB.PreparedSQL.NotPrepared -- Test count from a fixed table.
+	}
+
+	/**
+	 * Tightening discloses a mixed-origin connection and requires confirmation before revoking it.
+	 *
+	 * @return void
+	 */
+	public function test_policy_tightening_discloses_and_revokes_affected_apps(): void {
+		Schema::install();
+		global $wpdb;
+		$now = time();
+		// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching -- Test fixture insertion.
+		$wpdb->insert(
+			Schema::clients_table(),
+			array(
+				'client_id_hash' => hash( 'sha256', 'skc-mixed' ),
+				'client_id'      => 'skc-mixed',
+				'client_name'    => 'Mixed app',
+				'type'           => 'dcr',
+				'redirect_uris'  => wp_json_encode( array( 'https://trusted.example/callback', 'https://other.example/callback' ) ),
+				'created_at'     => $now,
+			),
+			array( '%s', '%s', '%s', '%s', '%s', '%d' )
+		);
+		// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching -- Test fixture insertion.
+		$wpdb->insert(
+			Schema::grants_table(),
+			array(
+				'client_id'    => 'skc-mixed',
+				'client_name'  => 'Mixed app',
+				'user_id'      => 1,
+				'resource'     => 'https://site.example/wp-json/demo/mcp',
+				'pending_id'   => 'policy-pending',
+				'created_at'   => $now,
+				'activated_at' => $now,
+			),
+			array( '%s', '%s', '%d', '%s', '%s', '%d', '%d' )
+		);
+
+		$request = new WP_REST_Request( 'POST', '/shaped-kit/v1' . OauthController::POLICY_ROUTE );
+		$request->set_param( 'mode', Policy::MODE_ONLY );
+		$request->set_param( 'origins', array( 'https://trusted.example' ) );
+		$request->set_param( 'cimd_urls', array() );
+		$error = OauthController::save_policy( $request );
+		$this->assertWPError( $error );
+		$this->assertSame( 'confirmation_required', $error->get_error_code() );
+		$this->assertCount( 1, $error->get_error_data()['affected_apps'] );
+		$this->assertSame( array( 'skc-mixed' ), $error->get_error_data()['affected_client_ids'] );
+		$this->assertSame( 'The client registered a redirect outside the allowed list.', $error->get_error_data()['affected_apps'][0]['reason'] );
+		$this->assertNull( $wpdb->get_var( 'SELECT revoked_at FROM ' . Schema::grants_table() . ' LIMIT 1' ) ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching, WordPress.DB.PreparedSQL.NotPrepared -- Fixed test table read.
+
+		$request->set_param( 'confirm_tighten', true );
+		$request->set_param( 'affected_client_ids', array( 'skc-other' ) );
+		$error = OauthController::save_policy( $request );
+		$this->assertWPError( $error );
+		$this->assertSame( 'affected_apps_changed', $error->get_error_code() );
+		$this->assertSame( 409, $error->get_error_data()['status'] );
+		$this->assertSame( array( 'skc-mixed' ), $error->get_error_data()['affected_client_ids'] );
+		$this->assertNull( $wpdb->get_var( 'SELECT revoked_at FROM ' . Schema::grants_table() . ' LIMIT 1' ) ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching, WordPress.DB.PreparedSQL.NotPrepared -- Fixed test table read.
+
+		$request->set_param( 'affected_client_ids', array( 'skc-mixed' ) );
+		$response = OauthController::save_policy( $request );
+		$this->assertSame( 200, $response->get_status() );
+		$this->assertSame( Policy::MODE_ONLY, get_option( Policy::OPTION )['mode'] );
+		$this->assertNotNull( $wpdb->get_var( 'SELECT revoked_at FROM ' . Schema::grants_table() . ' LIMIT 1' ) ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching, WordPress.DB.PreparedSQL.NotPrepared -- Fixed test table read.
+	}
+
+	/**
+	 * The policy route shows the policy requests are judged by (PRD E345): an absent option is the open default
+	 * with nothing affected, not an empty allowlist that a save "as shown" would enforce; a stored policy reads
+	 * back as stored.
+	 *
+	 * @return void
+	 */
+	public function test_policy_route_shows_the_policy_in_force(): void {
+		Schema::install();
+		delete_option( Policy::OPTION );
+		global $wpdb;
+		$now = time();
+		// phpcs:disable WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching -- Test fixture insertion.
+		$wpdb->insert(
+			Schema::clients_table(),
+			array(
+				'client_id_hash' => hash( 'sha256', 'skc-live' ),
+				'client_id'      => 'skc-live',
+				'client_name'    => 'Live app',
+				'type'           => 'dcr',
+				'redirect_uris'  => wp_json_encode( array( 'https://app.example/callback' ) ),
+				'created_at'     => $now,
+			)
+		);
+		$wpdb->insert(
+			Schema::grants_table(),
+			array(
+				'client_id'           => 'skc-live',
+				'client_name'         => 'Live app',
+				'user_id'             => 1,
+				'resource'            => 'https://site.example/wp-json/demo/mcp',
+				'pending_id'          => 'policy-shown',
+				'created_at'          => $now,
+				'activated_at'        => $now,
+				'absolute_expires_at' => $now + 3600,
+			)
+		);
+		// phpcs:enable
+
+		$data = OauthController::get_policy()->get_data();
+		$this->assertSame( Policy::MODE_ANY, $data['policy']['mode'] );
+		$this->assertSame( array(), $data['affected_apps'] );
+		$this->assertFalse( $data['confirm_needed'] );
+		$this->assertFalse( get_option( Policy::OPTION ), 'Reading the policy stores nothing.' );
+
+		update_option(
+			Policy::OPTION,
+			array(
+				'mode'      => Policy::MODE_ONLY,
+				'origins'   => array( 'https://app.example' ),
+				'cimd_urls' => array(),
+			)
+		);
+		$data = OauthController::get_policy()->get_data();
+		$this->assertSame( Policy::MODE_ONLY, $data['policy']['mode'] );
+		$this->assertSame( array( 'https://app.example' ), $data['policy']['origins'] );
+		$this->assertSame( array(), $data['affected_apps'] );
+	}
+
+	/**
+	 * A database error while listing affected apps refuses the save: it must never read as "no affected apps",
+	 * which would save a tighter policy with no confirmation and no revocation.
+	 *
+	 * @return void
+	 */
+	public function test_policy_save_refuses_on_a_database_error(): void {
+		global $wpdb;
+		Schema::install();
+		// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching -- Test fixture insertion.
+		$wpdb->insert(
+			Schema::grants_table(),
+			array(
+				'client_id'    => 'skc-gone',
+				'client_name'  => 'Gone app',
+				'user_id'      => 1,
+				'pending_id'   => 'db-error-pending',
+				'created_at'   => time(),
+				'activated_at' => time(),
+			),
+			array( '%s', '%s', '%d', '%s', '%d', '%d' )
+		);
+
+		$grants  = Schema::grants_table();
+		$break   = static function ( $query ) use ( $grants ) {
+			return str_replace( "FROM {$grants} g", 'FROM shaped_kit_missing_table g', $query );
+		};
+		$request = new WP_REST_Request( 'POST', '/shaped-kit/v1' . OauthController::POLICY_ROUTE );
+		$request->set_param( 'mode', Policy::MODE_ONLY );
+		$request->set_param( 'origins', array() );
+		$request->set_param( 'cimd_urls', array() );
+
+		add_filter( 'query', $break );
+		$suppress = $wpdb->suppress_errors();
+		$result   = OauthController::save_policy( $request );
+		$read     = OauthController::get_policy();
+		$wpdb->suppress_errors( $suppress );
+		remove_filter( 'query', $break );
+
+		$this->assertWPError( $result );
+		$this->assertSame( 500, $result->get_error_data()['status'] );
+		$this->assertWPError( $read );
+		$this->assertNull( get_option( Policy::OPTION, null ) );
+		$this->assertNull( $wpdb->get_var( 'SELECT revoked_at FROM ' . Schema::grants_table() . ' LIMIT 1' ) ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching, WordPress.DB.PreparedSQL.NotPrepared -- Fixed test table read.
+	}
+
+	/**
+	 * With a product switched on, "turn on anyway" needs every answer the browser chain gets: the metadata,
+	 * and that product's challenge and protected-resource document. Any one missing refuses it.
+	 *
+	 * @return void
+	 */
+	public function test_turn_on_anyway_needs_every_product_answer(): void {
+		update_option( 'home', 'https://site.example' );
+		update_option( 'siteurl', 'https://site.example' );
+		update_option( 'permalink_structure', '/%postname%/' );
+		update_option( Endpoint::OPTION_ENABLED, '0' );
+		$products = static function ( $products ) {
+			$products[] = array(
+				'slug'        => 'demo',
+				'name'        => 'Demo',
+				'mcp_enabled' => true,
+			);
+			return $products;
+		};
+		$blocked  = static function () {
+			return new WP_Error( 'http_request_failed', 'Loopback blocked.' );
+		};
+		add_filter( 'shaped_kit/products', $products );
+		add_filter( 'pre_http_request', $blocked );
+		$admin = self::factory()->user->create( array( 'role' => 'administrator' ) );
+		wp_set_current_user( $admin );
+
+		$request = new WP_REST_Request( 'POST', '/shaped-kit/v1' . OauthController::SETTINGS_ROUTE );
+		$request->set_param( 'enabled', true );
+		$request->set_param( 'turn_on_anyway', true );
+		$results = array();
+		foreach ( array( 'as', 'prm:demo', 'mcp:demo' ) as $missing ) {
+			$credential = BrowserDiscovery::mint( $admin );
+			$request->set_param( 'browser_discovery_credential', $credential );
+			$_SERVER['HTTP_X_SHAPED_KIT_BROWSER_DISCOVERY'] = $credential;
+			foreach ( array_diff( array( 'as', 'prm:demo', 'mcp:demo' ), array( $missing ) ) as $answer ) {
+				BrowserDiscovery::record( $answer );
+			}
+			unset( $_SERVER['HTTP_X_SHAPED_KIT_BROWSER_DISCOVERY'] );
+			$results[ $missing ] = is_wp_error( OauthController::save_settings( $request ) );
+		}
+
+		$credential = BrowserDiscovery::mint( $admin );
+		$request->set_param( 'browser_discovery_credential', $credential );
+		$_SERVER['HTTP_X_SHAPED_KIT_BROWSER_DISCOVERY'] = $credential;
+		foreach ( array( 'as', 'prm:demo', 'mcp:demo' ) as $answer ) {
+			BrowserDiscovery::record( $answer );
+		}
+		unset( $_SERVER['HTTP_X_SHAPED_KIT_BROWSER_DISCOVERY'] );
+		$response = OauthController::save_settings( $request );
+		remove_filter( 'pre_http_request', $blocked );
+		remove_filter( 'shaped_kit/products', $products );
+
+		$this->assertSame(
+			array(
+				'as'       => true,
+				'prm:demo' => true,
+				'mcp:demo' => true,
+			),
+			$results,
+			'Each missing answer refuses the turn-on.'
+		);
+		$this->assertNotWPError( $response );
+		$this->assertTrue( Endpoint::enabled() );
+	}
+
+	/**
+	 * A host that blocks self-requests fails only some loopback checks when no product is on; "turn on anyway"
+	 * with a passed browser test still works. A failed non-loopback check is never overridden, and no self-check
+	 * credential outlives the checks.
+	 *
+	 * @return void
+	 */
+	public function test_turn_on_anyway_accepts_any_subset_of_loopback_failures(): void {
+		update_option( 'home', 'https://site.example' );
+		update_option( 'siteurl', 'https://site.example' );
+		update_option( 'permalink_structure', '/%postname%/' );
+		update_option( Endpoint::OPTION_ENABLED, '0' );
+		$blocked = static function () {
+			return new WP_Error( 'http_request_failed', 'Loopback blocked.' );
+		};
+
+		$request = new WP_REST_Request( 'POST', '/shaped-kit/v1' . OauthController::SETTINGS_ROUTE );
+		$request->set_param( 'enabled', true );
+		add_filter( 'pre_http_request', $blocked );
+		$error = OauthController::save_settings( $request );
+		$this->assertWPError( $error );
+		$this->assertSame( 'self_check_failed', $error->get_error_code() );
+		$this->assertSame( 'no_product_to_check', $error->get_error_data()['checks']['loopback_mcp']['code'] );
+		$this->assertSame( 0, $this->self_check_rows() );
+
+		$request->set_param( 'turn_on_anyway', true );
+		$admin = self::factory()->user->create( array( 'role' => 'administrator' ) );
+		wp_set_current_user( $admin );
+		$credential = BrowserDiscovery::mint( $admin );
+		$request->set_param( 'browser_discovery_credential', $credential );
+		$this->assertWPError( OauthController::save_settings( $request ), 'A credential whose browser was served nothing passes nothing.' );
+		$this->assertFalse( Endpoint::enabled() );
+
+		// The browser fetches the metadata through the real handler, which records the answer.
+		$_SERVER['HTTP_X_SHAPED_KIT_BROWSER_DISCOVERY'] = $credential;
+		$this->assertIsArray( WellKnown::answer( 'GET', '/.well-known/oauth-authorization-server' ) );
+		unset( $_SERVER['HTTP_X_SHAPED_KIT_BROWSER_DISCOVERY'] );
+
+		$other = self::factory()->user->create( array( 'role' => 'administrator' ) );
+		wp_set_current_user( $other );
+		$this->assertWPError( OauthController::save_settings( $request ), 'Another administrator cannot use this credential.' );
+		wp_set_current_user( $admin );
+
+		$response = OauthController::save_settings( $request );
+		$this->assertNotWPError( $response );
+		$this->assertTrue( Endpoint::enabled() );
+		$this->assertTrue( $response->get_data()['checks_skipped'] );
+		$this->assertSame( 0, $this->self_check_rows() );
+
+		update_option( Endpoint::OPTION_ENABLED, '0' );
+		$this->assertWPError( OauthController::save_settings( $request ), 'One credential turns OAuth on once.' );
+		$this->assertFalse( Endpoint::enabled() );
+
+		update_option( Endpoint::OPTION_ENABLED, '0' );
+		update_option( 'home', 'http://site.example' );
+		$error = OauthController::save_settings( $request );
+		remove_filter( 'pre_http_request', $blocked );
+		$this->assertWPError( $error );
+		$this->assertSame( 'self_check_failed', $error->get_error_code() );
+		$this->assertFalse( Endpoint::enabled() );
+	}
+
+	/**
+	 * Plan lesson L-2: the protected-resource check fails when the document follows the request Host, and a
+	 * foreign Host that the web server routes elsewhere is not counted against the site.
+	 *
+	 * @return void
+	 */
+	public function test_resource_check_catches_a_host_derived_resource(): void {
+		update_option( 'home', 'https://site.example' );
+		update_option( 'siteurl', 'https://site.example' );
+		update_option( 'permalink_structure', '/%postname%/' );
+		update_option( Endpoint::OPTION_ENABLED, '0' );
+		$products = static function ( $products ) {
+			$products[] = array(
+				'slug'        => 'demo',
+				'name'        => 'Demo',
+				'mcp_enabled' => true,
+			);
+			return $products;
+		};
+		add_filter( 'shaped_kit/products', $products );
+
+		$this->spoofed = array(
+			'response' => array( 'code' => 200 ),
+			'body'     => wp_json_encode( array( 'resource' => 'https://invalid.example/wp-json/demo/mcp' ) ),
+			'headers'  => array(),
+		);
+		$request       = new WP_REST_Request( 'POST', '/shaped-kit/v1' . OauthController::SETTINGS_ROUTE );
+		$request->set_param( 'enabled', true );
+		add_filter( 'pre_http_request', array( $this, 'self_check_with_spoofed_host' ), 10, 3 );
+		$error = OauthController::save_settings( $request );
+		$this->assertWPError( $error );
+		$this->assertSame( 'resource_from_host', $error->get_error_data()['checks']['loopback_prm']['code'] );
+		$this->assertFalse( Endpoint::enabled() );
+
+		$this->spoofed = array(
+			'response' => array( 'code' => 404 ),
+			'body'     => '',
+			'headers'  => array(),
+		);
+		$response      = OauthController::save_settings( $request );
+		remove_filter( 'pre_http_request', array( $this, 'self_check_with_spoofed_host' ), 10 );
+		remove_filter( 'shaped_kit/products', $products );
+		$this->assertNotWPError( $response );
+		$this->assertTrue( Endpoint::enabled() );
+	}
+
+	/**
+	 * The normal self-check answers, except a request carrying the foreign Host gets $this->spoofed.
+	 *
+	 * @param mixed  $preempt Preempted response.
+	 * @param array  $args    HTTP arguments.
+	 * @param string $url     Request URL.
+	 * @return array
+	 */
+	public function self_check_with_spoofed_host( $preempt, $args, $url ): array {
+		if ( 'invalid.example' === ( $args['headers']['Host'] ?? '' ) ) {
+			return $this->spoofed;
+		}
+
+		return $this->self_check_success( $preempt, $args, $url );
+	}
+
+	/**
+	 * Count stored self-check credentials.
+	 *
+	 * @return int
+	 */
+	private function self_check_rows(): int {
+		global $wpdb;
+		// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching -- Test reads the options table.
+		return (int) $wpdb->get_var( $wpdb->prepare( "SELECT COUNT(*) FROM {$wpdb->options} WHERE option_name LIKE %s", $wpdb->esc_like( '_transient_shaped_kit_sc_' ) . '%' ) );
+	}
+
+	/**
+	 * Return harmless discovery answers for the server self-check without making network requests.
+	 *
+	 * @param mixed  $preempt Preempted response.
+	 * @param array  $args    HTTP arguments.
+	 * @param string $url     Request URL.
+	 * @return array
+	 */
+	public function self_check_success( $preempt, $args, $url ): array {
+		if ( false !== strpos( $url, OauthController::TOKEN_ROUTE ) ) {
+			return array(
+				'response' => array( 'code' => 400 ),
+				'body'     => wp_json_encode( array( 'error' => 'invalid_request' ) ),
+				'headers'  => array(),
+			);
+		}
+
+		if ( false !== strpos( $url, WellKnown::AS_PATH ) ) {
+			return array(
+				'response' => array( 'code' => 200 ),
+				'body'     => '{}',
+				'headers'  => array(),
+			);
+		}
+
+		if ( false !== strpos( $url, WellKnown::PRM_PATH ) ) {
+			return array(
+				'response' => array( 'code' => 200 ),
+				'body'     => wp_json_encode( array( 'resource' => Endpoint::endpoint_url( 'demo' ) ) ),
+				'headers'  => array(),
+			);
+		}
+
+		return array(
+			'response' => array( 'code' => 401 ),
+			'body'     => '{}',
+			'headers'  => array( 'www-authenticate' => 'Bearer resource_metadata="x"' ),
 		);
 	}
 }

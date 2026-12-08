@@ -86,6 +86,31 @@ describe( 'buildSnippet', () => {
 		);
 	} );
 
+	test( 'hosted Claude and ChatGPT snippets carry only the URL they are given, no credentials', () => {
+		// The drawer passes the server's canonical URL as endpoint_url (HostedSetup).
+		const hosted = options( { products: [ weather ] } );
+
+		[ 'claude-web', 'chatgpt' ].forEach( ( client ) => {
+			const text = buildSnippet( client, hosted );
+
+			expect( text ).toContain( `URL: ${ weather.endpoint_url }` );
+			expect( text ).toContain( 'sign-in and approval page' );
+			expect( text ).not.toContain( 'Authorization' );
+			expect( text ).not.toContain( expected );
+		} );
+	} );
+
+	test( 'password clients keep the product URL even when a canonical one is present', () => {
+		const product = {
+			...weather,
+			canonical_url: 'https://home.test/wp-json/location-weather/mcp',
+		};
+		const text = buildSnippet( 'codex', options( { products: [ product ] } ) );
+
+		expect( text ).toContain( `URL:          ${ weather.endpoint_url }` );
+		expect( text ).not.toContain( product.canonical_url );
+	} );
+
 	test( 'Codex lists the fields to fill in', () => {
 		const text = buildSnippet( 'codex', options() );
 
@@ -291,6 +316,17 @@ describe( 'buildSnippet', () => {
 		expect( map[ 'claude-desktop' ].tip ).toMatch( /Restart required/ );
 		expect( map.cursor.tip ).toMatch( /Restart required/ );
 		expect( map.copilot.tip ).toMatch( /Restart required/ );
+	} );
+
+	test( 'hosted client tabs have distinct labels and setup instructions', () => {
+		const map = Object.fromEntries(
+			clients().map( ( item ) => [ item.key, item ] )
+		);
+
+		expect( map[ 'claude-web' ].label ).toMatch( /Claude/ );
+		expect( map[ 'claude-web' ].note ).toMatch( /Connectors/ );
+		expect( map.chatgpt.label ).toBe( 'ChatGPT' );
+		expect( map.chatgpt.note ).toMatch( /custom MCP server/ );
 	} );
 } );
 

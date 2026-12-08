@@ -35,13 +35,20 @@
 
 namespace ShapedKit\Rest;
 
+use ShapedKit\Audit\LogListener;
 use ShapedKit\Admin\AuthorizePage;
 use ShapedKit\Mcp\ProductRegistry;
 use ShapedKit\Oauth\Authorization;
+use ShapedKit\Oauth\BrowserDiscovery;
+use ShapedKit\Oauth\Clients;
 use ShapedKit\Oauth\Endpoint;
+use ShapedKit\Oauth\Lifecycle;
 use ShapedKit\Oauth\Params;
+use ShapedKit\Oauth\Policy;
 use ShapedKit\Oauth\Registration;
+use ShapedKit\Oauth\Schema;
 use ShapedKit\Oauth\Tokens;
+use ShapedKit\Oauth\WellKnown;
 use WP_Error;
 use WP_REST_Request;
 use WP_REST_Response;
@@ -71,6 +78,7 @@ final class OauthController {
 	public static function register(): void {
 		add_action( 'rest_api_init', array( __CLASS__, 'register_routes' ) );
 		add_filter( 'rest_pre_dispatch', array( __CLASS__, 'guard_registration' ), 10, 3 );
+		add_filter( 'shaped_kit/oauth_connect_capability', array( __CLASS__, 'configured_connect_capability' ), 5 );
 	}
 
 	/**
@@ -87,6 +95,32 @@ final class OauthController {
 	 * Route of the dynamic client registration endpoint.
 	 */
 	public const REGISTER_ROUTE = '/oauth/register';
+
+	/**
+	 * Dashboard settings route.
+	 */
+	public const SETTINGS_ROUTE = '/oauth/settings';
+
+	/** Dashboard trust-policy route. */
+	public const POLICY_ROUTE = '/oauth/policy';
+
+	/** Dashboard connected-apps route. */
+	public const CONNECTIONS_ROUTE = '/oauth/connections';
+
+	/** Site option containing the connection capability. */
+	public const CONNECT_CAPABILITY_OPTION = 'shaped_kit_oauth_connect_capability';
+
+	/** Header carrying the short-lived server self-check credential. */
+	public const SELF_CHECK_HEADER = 'X-Shaped-Kit-Self-Check';
+
+	/** Lifetime of one server self-check credential. */
+	public const SELF_CHECK_TTL = 30;
+
+	/** Browser-run discovery test route. */
+	public const DISCOVERY_ROUTE = '/oauth/discovery-test';
+
+	/** Site option noting that loopback self-checks were skipped. */
+	public const CHECKS_SKIPPED_OPTION = 'shaped_kit_oauth_checks_skipped';
 
 	/**
 	 * Register the metadata, decision, token and revocation routes.
@@ -156,6 +190,968 @@ final class OauthController {
 				'permission_callback' => '__return_true',
 			)
 		);
+
+		register_rest_route(
+			McpController::REST_NAMESPACE,
+			self::SETTINGS_ROUTE,
+			array(
+				array(
+					'methods'             => 'GET',
+					'callback'            => array( __CLASS__, 'get_settings' ),
+					'permission_callback' => array( McpController::class, 'can_manage' ),
+				),
+				array(
+					'methods'             => 'POST',
+					'callback'            => array( __CLASS__, 'save_settings' ),
+					'permission_callback' => array( McpController::class, 'can_manage' ),
+					'args'                => array(
+						'enabled'                      => array( 'type' => 'boolean' ),
+						'confirm_disable'              => array(
+							'type'    => 'boolean',
+							'default' => false,
+						),
+						'turn_on_anyway'               => array(
+							'type'    => 'boolean',
+							'default' => false,
+						),
+						'browser_discovery_credential' => array(
+							'type'      => 'string',
+							'maxLength' => 64,
+						),
+						'connect_capability'           => array(
+							'type'      => 'string',
+							'maxLength' => 100,
+						),
+					),
+				),
+			)
+		);
+
+		register_rest_route(
+			McpController::REST_NAMESPACE,
+			self::DISCOVERY_ROUTE,
+			array(
+				'methods'             => 'POST',
+				'callback'            => array( __CLASS__, 'discovery_test' ),
+				'permission_callback' => array( McpController::class, 'can_manage' ),
+			)
+		);
+
+		register_rest_route(
+			McpController::REST_NAMESPACE,
+			self::POLICY_ROUTE,
+			array(
+				array(
+					'methods'             => 'GET',
+					'callback'            => array( __CLASS__, 'get_policy' ),
+					'permission_callback' => array( McpController::class, 'can_manage' ),
+				),
+				array(
+					'methods'             => 'POST',
+					'callback'            => array( __CLASS__, 'save_policy' ),
+					'permission_callback' => array( McpController::class, 'can_manage' ),
+					'args'                => array(
+						'mode'                => array(
+							'type'      => 'string',
+							'required'  => true,
+							'maxLength' => 8,
+						),
+						'origins'             => array(
+							'type'     => 'array',
+							'default'  => array(),
+							'maxItems' => 100,
+						),
+						'cimd_urls'           => array(
+							'type'     => 'array',
+							'default'  => array(),
+							'maxItems' => 100,
+						),
+						'confirm_tighten'     => array(
+							'type'    => 'boolean',
+							'default' => false,
+						),
+						'affected_client_ids' => array(
+							'type'     => 'array',
+							'default'  => array(),
+							'maxItems' => 100,
+						),
+					),
+				),
+			)
+		);
+
+		register_rest_route(
+			McpController::REST_NAMESPACE,
+			self::CONNECTIONS_ROUTE,
+			array(
+				array(
+					'methods'             => 'GET',
+					'callback'            => array( __CLASS__, 'get_connections' ),
+					'permission_callback' => array( McpController::class, 'can_manage' ),
+				),
+				array(
+					'methods'             => 'DELETE',
+					'callback'            => array( __CLASS__, 'disconnect_all_connections' ),
+					'permission_callback' => array( McpController::class, 'can_manage' ),
+					'args'                => array(
+						'confirm' => array(
+							'type'    => 'boolean',
+							'default' => false,
+						),
+					),
+				),
+			)
+		);
+
+		register_rest_route(
+			McpController::REST_NAMESPACE,
+			self::CONNECTIONS_ROUTE . '/(?P<id>\d+)',
+			array(
+				'methods'             => 'DELETE',
+				'callback'            => array( __CLASS__, 'disconnect_connection' ),
+				'permission_callback' => array( McpController::class, 'can_manage' ),
+				'args'                => array(
+					'id' => array(
+						'required' => true,
+						'type'     => 'integer',
+						'min'      => 1,
+					),
+				),
+			)
+		);
+	}
+
+	/**
+	 * Return live OAuth connections for the administrator dashboard: activated, not revoked, before the
+	 * absolute end, and holding a refresh token that can still be used (a grant whose last refresh token
+	 * expired can never be used again, so it is not shown as connected).
+	 *
+	 * Each row says whether its user still exists and may still connect, so leftovers of a failed lifecycle
+	 * revoke (PRD E290) and users who lost the capability (E326) can be seen and disconnected by hand.
+	 *
+	 * @return WP_REST_Response|WP_Error
+	 */
+	public static function get_connections() {
+		if ( '' === (string) get_option( Schema::OPTION_VERSION, '' ) ) {
+			return rest_ensure_response( array() );
+		}
+
+		global $wpdb;
+		$grants  = Schema::grants_table();
+		$clients = Schema::clients_table();
+		$tokens  = Schema::tokens_table();
+		$now     = time();
+		// phpcs:disable WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching, WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- Table names are the site prefix plus constants; values are prepared.
+		$rows = $wpdb->get_results(
+			$wpdb->prepare(
+				"SELECT g.id, g.client_id, g.client_name, g.user_id, g.resource, g.activated_at, g.last_used_at, c.type, c.redirect_uris
+				FROM {$grants} g LEFT JOIN {$clients} c ON BINARY c.client_id = BINARY g.client_id
+				WHERE g.activated_at IS NOT NULL AND g.revoked_at IS NULL AND ( g.absolute_expires_at IS NULL OR g.absolute_expires_at > %d )
+					AND EXISTS ( SELECT 1 FROM {$tokens} t WHERE t.grant_id = g.id AND t.kind = 'refresh' AND t.used_at IS NULL AND t.revoked_at IS NULL AND t.expires_at > %d )
+				ORDER BY g.activated_at DESC, g.id DESC",
+				$now,
+				$now
+			)
+		);
+		// phpcs:enable
+		// get_results() returns an empty array on a failed query; last_error tells the two apart (PRD E322).
+		if ( '' !== $wpdb->last_error ) {
+			return new WP_Error( Tokens::ERROR_SERVER, __( 'The connected apps could not be loaded.', 'shaped-kit' ), array( 'status' => 500 ) );
+		}
+
+		cache_users( array_map( 'intval', wp_list_pluck( $rows, 'user_id' ) ) );
+		$capability = AuthorizePage::capability();
+		// The grant stores the product's endpoint URL; the owner reads the product's name (as ConnectEmail does).
+		$products = array();
+		foreach ( ProductRegistry::all() as $entry ) {
+			$products[ Endpoint::endpoint_url( $entry['slug'] ) ] = trim( wp_strip_all_tags( (string) $entry['name'] ) );
+		}
+		$connections = array();
+		foreach ( $rows as $row ) {
+			$type  = (string) $row->type;
+			$hosts = array();
+			foreach ( (array) json_decode( (string) $row->redirect_uris, true ) as $redirect_uri ) {
+				$host = is_string( $redirect_uri ) ? wp_parse_url( $redirect_uri, PHP_URL_HOST ) : null;
+				if ( is_string( $host ) && '' !== $host && ! in_array( strtolower( $host ), $hosts, true ) ) {
+					$hosts[] = strtolower( $host );
+				}
+			}
+			// A metadata-document client is identified by the host of its client ID URL (plan O3-13); a
+			// registered client has only its self-declared redirects, so every host is shown, not the first.
+			$publisher     = Clients::TYPE_CIMD === $type ? wp_parse_url( (string) $row->client_id, PHP_URL_HOST ) : null;
+			$user          = get_userdata( (int) $row->user_id );
+			$connections[] = array(
+				'id'               => (int) $row->id,
+				'client_id'        => (string) $row->client_id,
+				'client_name'      => (string) $row->client_name,
+				'client_type'      => $type,
+				'publisher_host'   => is_string( $publisher ) ? strtolower( $publisher ) : '',
+				'redirect_hosts'   => $hosts,
+				'resource'         => (string) $row->resource,
+				'product_name'     => $products[ (string) $row->resource ] ?? '',
+				'user_id'          => (int) $row->user_id,
+				'user_name'        => $user ? (string) $user->display_name : '',
+				'user_exists'      => false !== $user,
+				'user_can_connect' => false !== $user && user_can( $user, $capability ),
+				'connected_at'     => (int) $row->activated_at,
+				'last_used_at'     => null === $row->last_used_at ? null : (int) $row->last_used_at,
+			);
+		}
+
+		return rest_ensure_response( $connections );
+	}
+
+	/**
+	 * Disconnect one administrator-selected OAuth connection on the current site. One conditional UPDATE:
+	 * a missing or already revoked grant changes no row and answers 404, so a replay or a concurrent second
+	 * request never reports a disconnect it did not make.
+	 *
+	 * @param WP_REST_Request $request Request.
+	 * @return WP_REST_Response|WP_Error
+	 */
+	public static function disconnect_connection( WP_REST_Request $request ) {
+		$grant_id = (int) $request->get_param( 'id' );
+		$changed  = 0;
+		$grant    = null;
+
+		if ( $grant_id > 0 && '' !== (string) get_option( Schema::OPTION_VERSION, '' ) ) {
+			global $wpdb;
+			$grants = Schema::grants_table();
+			// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching, WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- Table name is the site prefix plus a constant; value is prepared.
+			$grant = $wpdb->get_row( $wpdb->prepare( "SELECT client_name, user_id FROM {$grants} WHERE id = %d AND revoked_at IS NULL", $grant_id ) );
+			if ( '' !== $wpdb->last_error ) {
+				return new WP_Error( Tokens::ERROR_SERVER, __( 'The OAuth connection could not be disconnected.', 'shaped-kit' ), array( 'status' => 500 ) );
+			}
+
+			if ( $grant ) {
+				// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching, WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- Table name is the site prefix plus a constant; values are prepared.
+				$changed = $wpdb->query( $wpdb->prepare( "UPDATE {$grants} SET revoked_at = %d WHERE id = %d AND revoked_at IS NULL", time(), $grant_id ) );
+			}
+		}
+
+		if ( false === $changed ) {
+			return new WP_Error( Tokens::ERROR_SERVER, __( 'The OAuth connection could not be disconnected.', 'shaped-kit' ), array( 'status' => 500 ) );
+		}
+
+		if ( 1 !== $changed ) {
+			return new WP_Error( 'connection_not_found', __( 'The OAuth connection was not found.', 'shaped-kit' ), array( 'status' => 404 ) );
+		}
+
+		// Filed under the administrator who acted; whose connection it was is the grant's own record.
+		LogListener::on_oauth_event(
+			array(
+				'event'         => 'disconnected',
+				'client_name'   => (string) $grant->client_name,
+				'user_id'       => get_current_user_id(),
+				'argument_keys' => array( 'grant_id', 'connection_user' ),
+				'error_id'      => 'admin_disconnect',
+			)
+		);
+
+		return rest_ensure_response(
+			array(
+				'disconnected' => true,
+				'id'           => $grant_id,
+			)
+		);
+	}
+
+	/**
+	 * Disconnect every OAuth connection on the current site. Like switching OAuth off, it needs an explicit
+	 * confirmation while live connections exist.
+	 *
+	 * @param WP_REST_Request $request Request.
+	 * @return WP_REST_Response|WP_Error
+	 */
+	public static function disconnect_all_connections( WP_REST_Request $request ) {
+		$count = self::live_grant_count();
+		if ( is_wp_error( $count ) ) {
+			return $count;
+		}
+
+		if ( $count > 0 && ! rest_sanitize_boolean( $request->get_param( 'confirm' ) ) ) {
+			return new WP_Error(
+				'confirmation_required',
+				__( 'Confirm that every connected app will be disconnected.', 'shaped-kit' ),
+				array(
+					'status'      => 400,
+					'connections' => $count,
+				)
+			);
+		}
+
+		// Lifecycle::revoke_all() writes the audit row, and only when it ended a grant.
+		if ( ! Lifecycle::revoke_all() ) {
+			return new WP_Error( Tokens::ERROR_SERVER, __( 'The OAuth connections could not be disconnected.', 'shaped-kit' ), array( 'status' => 500 ) );
+		}
+
+		return rest_ensure_response( array( 'disconnected' => true ) );
+	}
+
+	/**
+	 * Return OAuth switch state and the server-side checks required before enabling it.
+	 *
+	 * @return WP_REST_Response|WP_Error
+	 */
+	public static function get_settings() {
+		$count = self::live_grant_count();
+		if ( is_wp_error( $count ) ) {
+			return $count;
+		}
+
+		$products = array();
+		foreach ( ProductRegistry::all() as $entry ) {
+			$products[ $entry['slug'] ] = array(
+				'name'          => trim( wp_strip_all_tags( (string) $entry['name'] ) ),
+				'canonical_url' => Endpoint::endpoint_url( $entry['slug'] ),
+			);
+		}
+
+		return rest_ensure_response(
+			array(
+				'enabled'            => Endpoint::enabled(),
+				'live_connections'   => $count,
+				'connect_capability' => self::configured_connect_capability( 'manage_options' ),
+				'checks'             => array(),
+				'checks_skipped'     => '1' === (string) get_option( self::CHECKS_SKIPPED_OPTION, '0' ),
+				'products'           => $products,
+			)
+		);
+	}
+
+	/**
+	 * Issue a short-lived browser credential and return canonical discovery targets for switched-on products.
+	 *
+	 * The credential is returned once, is bound to the requesting administrator, and is accepted only by the
+	 * discovery endpoints in the next phase. It is never included in a URL.
+	 *
+	 * @return WP_REST_Response|WP_Error
+	 */
+	public static function discovery_test() {
+		$user_id = get_current_user_id();
+		if ( $user_id < 1 ) {
+			return new WP_Error( 'rest_forbidden', __( 'You are not allowed to run the discovery test.', 'shaped-kit' ), array( 'status' => 403 ) );
+		}
+
+		$token = BrowserDiscovery::mint( $user_id );
+
+		$products = array();
+		foreach ( ProductRegistry::all() as $entry ) {
+			if ( true !== $entry['enabled'] ) {
+				continue;
+			}
+
+			$resource = Endpoint::endpoint_url( $entry['slug'] );
+			$path     = wp_parse_url( $resource, PHP_URL_PATH );
+			if ( '' === $resource || ! is_string( $path ) || '' === $path ) {
+				continue;
+			}
+
+			$metadata      = Endpoint::rest_url( McpController::REST_NAMESPACE . '/oauth/protected-resource/' . $entry['slug'] );
+			$path_metadata = Endpoint::issuer() . WellKnown::PRM_PATH . $path;
+			$products[]    = array(
+				'slug'                       => $entry['slug'],
+				'name'                       => trim( wp_strip_all_tags( (string) $entry['name'] ) ),
+				'canonical_url'              => $resource,
+				'protected_resource_url'     => $metadata,
+				'path_inserted_resource_url' => $path_metadata,
+				'authorization_server_url'   => Endpoint::issuer() . WellKnown::AS_PATH,
+				'issuer'                     => Endpoint::issuer(),
+				'expected_resource'          => $resource,
+			);
+		}
+
+		return rest_ensure_response(
+			array(
+				'credential'    => $token,
+				'expires_in'    => BrowserDiscovery::TTL,
+				// While off, every answer must arrive uncached (no-store); the browser checks that.
+				'oauth_enabled' => Endpoint::enabled(),
+				'products'      => $products,
+			)
+		);
+	}
+
+	/**
+	 * Whether this administrator's browser was served every discovery answer the switched-on products need:
+	 * the authorization server metadata, and each product's MCP challenge and protected-resource document.
+	 *
+	 * @param string $token Browser credential.
+	 * @return bool
+	 */
+	private static function browser_discovery_passed( string $token ): bool {
+		if ( ! current_user_can( 'manage_options' ) ) {
+			return false;
+		}
+
+		$required = array( 'as' );
+		foreach ( ProductRegistry::all() as $entry ) {
+			if ( true === $entry['enabled'] ) {
+				$required[] = 'mcp:' . $entry['slug'];
+				$required[] = 'prm:' . $entry['slug'];
+			}
+		}
+
+		return BrowserDiscovery::passed( $token, get_current_user_id(), $required );
+	}
+
+	/**
+	 * Save the OAuth switch after the required confirmation or self-checks.
+	 *
+	 * @param WP_REST_Request $request Request.
+	 * @return WP_REST_Response|WP_Error
+	 */
+	public static function save_settings( WP_REST_Request $request ) {
+		$has_enabled    = null !== $request->get_param( 'enabled' );
+		$has_capability = null !== $request->get_param( 'connect_capability' );
+
+		if ( ! $has_enabled && ! $has_capability ) {
+			return new WP_Error( 'invalid_settings', __( 'No OAuth setting was supplied.', 'shaped-kit' ), array( 'status' => 400 ) );
+		}
+
+		if ( $has_capability ) {
+			$capability = trim( (string) $request->get_param( 'connect_capability' ) );
+			if ( '' === $capability || 1 === preg_match( '/[\x00-\x20\x7F]/', $capability ) || ! self::capability_is_registered( $capability ) ) {
+				return new WP_Error( 'invalid_capability', __( 'The connection capability is not registered on this site.', 'shaped-kit' ), array( 'status' => 400 ) );
+			}
+
+			if ( ! update_option( self::CONNECT_CAPABILITY_OPTION, $capability ) && self::configured_connect_capability( 'manage_options' ) !== $capability ) {
+				return new WP_Error( Tokens::ERROR_SERVER, __( 'The connection capability could not be saved.', 'shaped-kit' ), array( 'status' => 500 ) );
+			}
+		}
+
+		if ( ! $has_enabled ) {
+			return self::get_settings();
+		}
+
+		$enabled = rest_sanitize_boolean( $request->get_param( 'enabled' ) );
+
+		if ( ! $enabled ) {
+			$count = self::live_grant_count();
+			if ( is_wp_error( $count ) ) {
+				return $count;
+			}
+
+			if ( $count > 0 && ! rest_sanitize_boolean( $request->get_param( 'confirm_disable' ) ) ) {
+				return new WP_Error(
+					'confirmation_required',
+					__( 'Confirm that switching OAuth off will disconnect every connection.', 'shaped-kit' ),
+					array(
+						'status'      => 400,
+						'connections' => $count,
+					)
+				);
+			}
+
+			if ( Endpoint::enabled() && ! update_option( Endpoint::OPTION_ENABLED, '0' ) ) {
+				return new WP_Error( Tokens::ERROR_SERVER, __( 'The OAuth switch could not be turned off.', 'shaped-kit' ), array( 'status' => 500 ) );
+			}
+
+			// The switch change itself revokes through Lifecycle::on_switch_changed(), which logs; this call
+			// covers a switch that was already off and changes nothing otherwise.
+			if ( ! Lifecycle::revoke_all() ) {
+				return new WP_Error( Tokens::ERROR_SERVER, __( 'The OAuth connections could not be disconnected.', 'shaped-kit' ), array( 'status' => 500 ) );
+			}
+
+			delete_option( self::CHECKS_SKIPPED_OPTION );
+		} else {
+			$checks = self::self_checks();
+			$failed = array();
+			foreach ( $checks as $key => $check ) {
+				if ( ! $check['ok'] ) {
+					$failed[] = $key;
+				}
+			}
+
+			$anyway     = rest_sanitize_boolean( $request->get_param( 'turn_on_anyway' ) );
+			$credential = (string) $request->get_param( 'browser_discovery_credential' );
+			$browser    = self::browser_discovery_passed( $credential );
+			// Only loopback failures may be overridden; a host that blocks self-requests fails any subset of them.
+			$loopback_only = array() === array_diff( $failed, array( 'loopback_as', 'loopback_token', 'loopback_mcp', 'loopback_prm' ) );
+			if ( ! empty( $failed ) && ( ! $anyway || ! $browser || ! $loopback_only ) ) {
+				return new WP_Error(
+					'self_check_failed',
+					__( 'The OAuth self-checks did not pass.', 'shaped-kit' ),
+					array(
+						'status' => 400,
+						'checks' => $checks,
+					)
+				);
+			}
+
+			if ( ! update_option( Endpoint::OPTION_ENABLED, '1' ) && ! Endpoint::enabled() ) {
+				return new WP_Error( Tokens::ERROR_SERVER, __( 'The OAuth switch could not be turned on.', 'shaped-kit' ), array( 'status' => 500 ) );
+			}
+
+			if ( ! empty( $failed ) && $anyway ) {
+				update_option( self::CHECKS_SKIPPED_OPTION, '1' );
+				// One credential turns OAuth on once.
+				BrowserDiscovery::consume( $credential );
+			} else {
+				delete_option( self::CHECKS_SKIPPED_OPTION );
+			}
+		}
+
+		return self::get_settings();
+	}
+
+	/**
+	 * Read the configured connection capability while preserving the existing filter contract.
+	 *
+	 * @param mixed $fallback Filter value supplied by the caller.
+	 * @return string
+	 */
+	public static function configured_connect_capability( $fallback ): string {
+		$value = get_option( self::CONNECT_CAPABILITY_OPTION, $fallback );
+
+		return is_string( $value ) && '' !== $value && 1 !== preg_match( '/[\x00-\x20\x7F]/', $value ) ? $value : (string) $fallback;
+	}
+
+	/**
+	 * Whether a capability name exists on at least one current site role.
+	 *
+	 * @param string $capability Capability name.
+	 * @return bool
+	 */
+	private static function capability_is_registered( string $capability ): bool {
+		foreach ( wp_roles()->roles as $role ) {
+			if ( isset( $role['capabilities'] ) && is_array( $role['capabilities'] ) && array_key_exists( $capability, $role['capabilities'] ) ) {
+				return true;
+			}
+		}
+
+		return false;
+	}
+
+	/**
+	 * Return the normalized trust policy and active connections it would affect.
+	 *
+	 * @return WP_REST_Response|WP_Error
+	 */
+	public static function get_policy() {
+		// Not candidate( get_option( ..., array() ) ): an empty array normalizes to `only`, while an absent
+		// option is enforced as `any` (Policy.php read()), so the screen would show a policy no request uses.
+		$policy   = Policy::current();
+		$affected = self::affected_policy_clients( $policy );
+		if ( is_wp_error( $affected ) ) {
+			return $affected;
+		}
+
+		return rest_ensure_response(
+			array(
+				'policy'         => $policy,
+				'affected_apps'  => $affected,
+				'confirm_needed' => ! empty( $affected ),
+			)
+		);
+	}
+
+	/**
+	 * Save a trust policy after disclosing and confirming connections that would no longer pass it.
+	 *
+	 * @param WP_REST_Request $request Request.
+	 * @return WP_REST_Response|WP_Error
+	 */
+	public static function save_policy( WP_REST_Request $request ) {
+		$mode = (string) $request->get_param( 'mode' );
+		if ( Policy::MODE_ANY !== $mode && Policy::MODE_ONLY !== $mode ) {
+			return new WP_Error( 'invalid_policy', __( 'The trust policy mode is invalid.', 'shaped-kit' ), array( 'status' => 400 ) );
+		}
+
+		$candidate = Policy::candidate(
+			array(
+				'mode'      => $mode,
+				'origins'   => $request->get_param( 'origins' ),
+				'cimd_urls' => $request->get_param( 'cimd_urls' ),
+			)
+		);
+		$affected  = self::affected_policy_clients( $candidate );
+		if ( is_wp_error( $affected ) ) {
+			return $affected;
+		}
+
+		if ( ! empty( $affected ) && ! rest_sanitize_boolean( $request->get_param( 'confirm_tighten' ) ) ) {
+			return new WP_Error(
+				'confirmation_required',
+				__( 'Confirm that this policy will disconnect the listed apps.', 'shaped-kit' ),
+				array(
+					'status'              => 400,
+					'policy'              => $candidate,
+					'affected_apps'       => $affected,
+					'affected_client_ids' => wp_list_pluck( $affected, 'client_id' ),
+				)
+			);
+		}
+
+		if ( ! empty( $affected ) ) {
+			$confirmed_ids = $request->get_param( 'affected_client_ids' );
+			if ( ! is_array( $confirmed_ids ) || count( $confirmed_ids ) > 100 ) {
+				return new WP_Error( 'invalid_affected_apps', __( 'The affected app list is invalid.', 'shaped-kit' ), array( 'status' => 400 ) );
+			}
+
+			foreach ( $confirmed_ids as $confirmed_id ) {
+				if ( ! is_string( $confirmed_id ) || '' === $confirmed_id ) {
+					return new WP_Error( 'invalid_affected_apps', __( 'The affected app list is invalid.', 'shaped-kit' ), array( 'status' => 400 ) );
+				}
+			}
+
+			$confirmed_ids = array_values( array_unique( $confirmed_ids ) );
+			$affected_ids  = wp_list_pluck( $affected, 'client_id' );
+			sort( $confirmed_ids );
+			sort( $affected_ids );
+			if ( $confirmed_ids !== $affected_ids ) {
+				return new WP_Error(
+					'affected_apps_changed',
+					__( 'The affected app list changed. Review it again before saving.', 'shaped-kit' ),
+					array(
+						'status'              => 409,
+						'affected_apps'       => $affected,
+						'affected_client_ids' => wp_list_pluck( $affected, 'client_id' ),
+					)
+				);
+			}
+		}
+
+		$policy              = get_option( Policy::OPTION, array() );
+		$policy              = is_array( $policy ) ? $policy : array();
+		$policy['mode']      = $candidate['mode'];
+		$policy['origins']   = $candidate['origins'];
+		$policy['cimd_urls'] = $candidate['cimd_urls'];
+
+		if ( ! update_option( Policy::OPTION, $policy ) && Policy::candidate( get_option( Policy::OPTION, array() ) ) !== $candidate ) {
+			return new WP_Error( Tokens::ERROR_SERVER, __( 'The trust policy could not be saved.', 'shaped-kit' ), array( 'status' => 500 ) );
+		}
+
+		$affected = self::affected_policy_clients( $candidate );
+		if ( is_wp_error( $affected ) ) {
+			return $affected;
+		}
+
+		if ( ! empty( $affected ) && ! self::revoke_policy_clients( $affected ) ) {
+			return new WP_Error( Tokens::ERROR_SERVER, __( 'The affected app connections could not be disconnected.', 'shaped-kit' ), array( 'status' => 500 ) );
+		}
+
+		foreach ( $affected as $app ) {
+			LogListener::on_oauth_event(
+				array(
+					'event'         => 'disconnected',
+					'client_name'   => (string) $app['client_name'],
+					'user_id'       => get_current_user_id(),
+					'argument_keys' => array( 'client_id' ),
+					'error_id'      => 'policy_tightened',
+				)
+			);
+		}
+
+		return self::get_policy();
+	}
+
+	/**
+	 * Run the checks that can be performed by the server without changing site state.
+	 *
+	 * @return array<string,array{ok:bool,code:string}>
+	 */
+	private static function self_checks(): array {
+		$headers = self::self_check_headers();
+		$home    = wp_parse_url( (string) get_option( 'home' ) );
+		$siteurl = wp_parse_url( (string) get_option( 'siteurl' ) );
+		$home_ok = self::secure_or_local_url( $home );
+		$site_ok = self::secure_or_local_url( $siteurl );
+
+		$checks = array(
+			'home_https'    => array(
+				'ok'   => $home_ok,
+				'code' => $home_ok ? 'ok' : 'home_not_https',
+			),
+			'siteurl_https' => array(
+				'ok'   => $site_ok,
+				'code' => $site_ok ? 'ok' : 'siteurl_not_https',
+			),
+			'pretty_urls'   => array(
+				'ok'   => '' !== (string) get_option( 'permalink_structure', '' ),
+				'code' => '' !== (string) get_option( 'permalink_structure', '' ) ? 'ok' : 'plain_permalinks',
+			),
+			'host_root'     => array(
+				'ok'   => self::root_url( $home ) && self::root_url( $siteurl ),
+				'code' => self::root_url( $home ) && self::root_url( $siteurl ) ? 'ok' : 'subdirectory_install',
+			),
+		);
+
+		$issuer                = Endpoint::issuer();
+		$as                    = self::remote_json( $issuer . WellKnown::AS_PATH, 'GET', $headers );
+		$checks['loopback_as'] = array(
+			'ok'   => ! is_wp_error( $as ) && 200 === $as['status'],
+			'code' => is_wp_error( $as ) ? 'request_failed' : ( 200 === $as['status'] ? 'ok' : 'unexpected_status' ),
+		);
+
+		$token                    = self::remote_json( Endpoint::rest_url( McpController::REST_NAMESPACE . self::TOKEN_ROUTE ), 'POST', $headers );
+		$checks['loopback_token'] = array(
+			'ok'   => ! is_wp_error( $token ) && 400 === $token['status'] && is_array( $token['body'] ) && isset( $token['body']['error'] ),
+			'code' => is_wp_error( $token ) ? 'request_failed' : ( 400 === $token['status'] && is_array( $token['body'] ) && isset( $token['body']['error'] ) ? 'ok' : 'unexpected_status' ),
+		);
+
+		$product = null;
+		foreach ( ProductRegistry::all() as $entry ) {
+			if ( true === $entry['enabled'] ) {
+				$product = $entry;
+				break;
+			}
+		}
+		if ( null === $product ) {
+			$checks['loopback_mcp'] = array(
+				'ok'   => true,
+				'code' => 'no_product_to_check',
+			);
+			$checks['loopback_prm'] = array(
+				'ok'   => true,
+				'code' => 'no_product_to_check',
+			);
+		} else {
+			$mcp                    = self::remote_json( Endpoint::endpoint_url( $product['slug'] ), 'GET', $headers );
+			$checks['loopback_mcp'] = array(
+				'ok'   => ! is_wp_error( $mcp ) && 401 === $mcp['status'] && false !== strpos( strtolower( (string) ( $mcp['headers']['www-authenticate'] ?? '' ) ), 'resource_metadata=' ),
+				'code' => is_wp_error( $mcp ) ? 'request_failed' : ( 401 === $mcp['status'] ? 'ok' : 'unexpected_status' ),
+			);
+
+			$resource = Endpoint::endpoint_url( $product['slug'] );
+			$prm_url  = $issuer . WellKnown::PRM_PATH . wp_parse_url( $resource, PHP_URL_PATH );
+			$prm      = self::remote_json( $prm_url, 'GET', $headers );
+			$prm_ok   = ! is_wp_error( $prm ) && 200 === $prm['status'] && ( $prm['body']['resource'] ?? '' ) === $resource;
+
+			// Plan lesson L-2: the resource must come from the stored home, never the request Host. Name-based
+			// hosting may route a foreign Host elsewhere, so only a 200 that names another resource fails.
+			$spoofed   = $prm_ok ? self::remote_json( $prm_url, 'GET', array_merge( $headers, array( 'Host' => 'invalid.example' ) ) ) : null;
+			$from_host = is_array( $spoofed ) && 200 === $spoofed['status'] && ( $spoofed['body']['resource'] ?? '' ) !== $resource;
+
+			$checks['loopback_prm'] = array(
+				'ok'   => $prm_ok && ! $from_host,
+				'code' => is_wp_error( $prm ) ? 'request_failed' : ( $from_host ? 'resource_from_host' : ( $prm_ok ? 'ok' : 'unexpected_status' ) ),
+			);
+		}
+
+		// The credential is needed only for the requests above.
+		delete_transient( self::self_check_key( $headers[ self::SELF_CHECK_HEADER ] ) );
+
+		return $checks;
+	}
+
+	/**
+	 * Make one bounded JSON self-check request.
+	 *
+	 * @param string $url     URL.
+	 * @param string $method  HTTP method.
+	 * @param array  $headers Optional headers.
+	 * @return array{status:int,headers:array,body:array}|WP_Error
+	 */
+	private static function remote_json( string $url, string $method, array $headers = array() ) {
+		if ( '' === $url ) {
+			return new WP_Error( 'invalid_url' );
+		}
+
+		$args     = array(
+			'timeout'   => 5,
+			'sslverify' => true,
+			'headers'   => $headers,
+		);
+		$response = 'POST' === $method ? wp_remote_post( $url, $args ) : wp_remote_get( $url, $args );
+		if ( is_wp_error( $response ) ) {
+			return $response;
+		}
+
+		$body = json_decode( (string) wp_remote_retrieve_body( $response ), true );
+		return array(
+			'status'  => (int) wp_remote_retrieve_response_code( $response ),
+			'headers' => (array) wp_remote_retrieve_headers( $response ),
+			'body'    => is_array( $body ) ? $body : array(),
+		);
+	}
+
+	/**
+	 * Create the temporary credential used only by this request's loopback checks.
+	 *
+	 * @return array<string,string>
+	 */
+	private static function self_check_headers(): array {
+		$token = 'skcheck_' . bin2hex( random_bytes( 16 ) );
+		set_transient( self::self_check_key( $token ), '1', self::SELF_CHECK_TTL );
+
+		return array( self::SELF_CHECK_HEADER => $token );
+	}
+
+	/**
+	 * Whether the current request carries a valid short-lived self-check credential.
+	 *
+	 * @return bool
+	 */
+	public static function self_check_allowed(): bool {
+		// phpcs:ignore WordPress.Security.ValidatedSanitizedInput.InputNotSanitized -- Credential is compared byte-for-byte.
+		$token = isset( $_SERVER['HTTP_X_SHAPED_KIT_SELF_CHECK'] ) && is_string( $_SERVER['HTTP_X_SHAPED_KIT_SELF_CHECK'] ) ? wp_unslash( $_SERVER['HTTP_X_SHAPED_KIT_SELF_CHECK'] ) : '';
+		return 1 === preg_match( '/^skcheck_[a-f0-9]{32}$/D', $token ) && '1' === get_transient( self::self_check_key( $token ) );
+	}
+
+	/**
+	 * Keep the temporary credential's option key within WordPress's transient key limit.
+	 *
+	 * @param string $token Credential.
+	 * @return string
+	 */
+	private static function self_check_key( string $token ): string {
+		return 'shaped_kit_sc_' . hash( 'sha256', $token );
+	}
+
+	/**
+	 * The token route may answer the internal self-check while OAuth is still off.
+	 *
+	 * @param WP_REST_Request|null $request REST request.
+	 * @return true|WP_Error
+	 */
+	public static function oauth_on( $request = null ) {
+		if ( Endpoint::enabled() ) {
+			return true;
+		}
+
+		if ( $request instanceof WP_REST_Request && '/' . McpController::REST_NAMESPACE . self::TOKEN_ROUTE === $request->get_route() && 'POST' === $request->get_method() && self::self_check_allowed() ) {
+			return true;
+		}
+
+		if ( $request instanceof WP_REST_Request && '/' . McpController::REST_NAMESPACE . self::METADATA_ROUTE === $request->get_route() && 'GET' === $request->get_method() && BrowserDiscovery::allowed() ) {
+			return true;
+		}
+
+		return new WP_Error( 'rest_no_route', __( 'No route was found matching the URL and request method.', 'shaped-kit' ), array( 'status' => 404 ) );
+	}
+
+	/**
+	 * List active client registrations that fail a candidate policy.
+	 *
+	 * @param array $policy Normalized candidate policy.
+	 * @return array<int,array{client_id:string,client_name:string,connections:int,reason:string}>|WP_Error
+	 */
+	private static function affected_policy_clients( array $policy ) {
+		if ( '' === (string) get_option( Schema::OPTION_VERSION, '' ) ) {
+			return array();
+		}
+
+		global $wpdb;
+		$grants  = Schema::grants_table();
+		$clients = Schema::clients_table();
+		$query   = "SELECT g.client_id, MAX(g.client_name) AS client_name, COUNT(*) AS connections, c.type, c.redirect_uris
+			FROM {$grants} g LEFT JOIN {$clients} c ON BINARY c.client_id = BINARY g.client_id
+			WHERE g.activated_at IS NOT NULL AND g.revoked_at IS NULL
+			GROUP BY g.client_id, c.type, c.redirect_uris";
+		// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching, WordPress.DB.PreparedSQL.InterpolatedNotPrepared, WordPress.DB.PreparedSQL.NotPrepared -- Table names are the site prefix plus constants; the query has no values.
+		$rows = $wpdb->get_results( $query );
+		// get_results() returns an empty array on a failed query (wp-includes/class-wpdb.php:3213-3221); only
+		// last_error, cleared by flush() at the start of every query (:2237), tells failure from "no rows".
+		if ( ! is_array( $rows ) || '' !== $wpdb->last_error ) {
+			return new WP_Error( Tokens::ERROR_SERVER, __( 'The OAuth connections could not be checked.', 'shaped-kit' ), array( 'status' => 500 ) );
+		}
+
+		$affected = array();
+		foreach ( $rows as $row ) {
+			$client = array(
+				'client_id'     => (string) $row->client_id,
+				'client_name'   => (string) $row->client_name,
+				'type'          => (string) $row->type,
+				'redirect_uris' => json_decode( (string) $row->redirect_uris, true ),
+			);
+			if ( ! Policy::client_passes_under( $client, $policy ) ) {
+				$affected[] = array(
+					'client_id'   => $client['client_id'],
+					'client_name' => $client['client_name'],
+					'connections' => (int) $row->connections,
+					'reason'      => self::policy_failure_reason( $client ),
+				);
+			}
+		}
+
+		return $affected;
+	}
+
+	/**
+	 * Explain why a connected client fails a restrictive policy.
+	 *
+	 * @param array $client Client registration shape.
+	 * @return string
+	 */
+	private static function policy_failure_reason( array $client ): string {
+		if ( ! isset( $client['type'] ) || '' === $client['type'] || ! is_array( $client['redirect_uris'] ?? null ) ) {
+			return __( 'The client registration is no longer available.', 'shaped-kit' );
+		}
+
+		if ( Clients::TYPE_CIMD === $client['type'] ) {
+			return __( 'The client metadata URL is not in the allowed list.', 'shaped-kit' );
+		}
+
+		return __( 'The client registered a redirect outside the allowed list.', 'shaped-kit' );
+	}
+
+	/**
+	 * Revoke all active grants belonging to the disclosed clients in one set-based update.
+	 *
+	 * @param array $affected Affected client disclosure rows.
+	 * @return bool
+	 */
+	private static function revoke_policy_clients( array $affected ): bool {
+		global $wpdb;
+		$ids = array_values( array_unique( array_map( 'strval', wp_list_pluck( $affected, 'client_id' ) ) ) );
+		if ( array() === $ids ) {
+			return true;
+		}
+
+		$placeholders = implode( ', ', array_fill( 0, count( $ids ), '%s' ) );
+		$values       = array_merge( array( time() ), $ids );
+		// phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared, WordPress.DB.PreparedSQL.NotPrepared -- The table name is the site prefix plus a constant and the placeholder list is generated from the client count.
+		$query = $wpdb->prepare( 'UPDATE ' . Schema::grants_table() . " SET revoked_at = %d WHERE revoked_at IS NULL AND client_id IN ({$placeholders})", $values );
+		// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching, WordPress.DB.PreparedSQL.NotPrepared -- Prepared above; this is a deliberate set-based revocation.
+		return false !== $wpdb->query( $query );
+	}
+
+	/**
+	 * Count live grants on the current site.
+	 *
+	 * @return int|WP_Error
+	 */
+	private static function live_grant_count() {
+		if ( '' === (string) get_option( Schema::OPTION_VERSION, '' ) ) {
+			return 0;
+		}
+
+		global $wpdb;
+		$table = Schema::grants_table();
+		$count = $wpdb->get_var( $wpdb->prepare( "SELECT COUNT(*) FROM {$table} WHERE activated_at IS NOT NULL AND ( absolute_expires_at IS NULL OR absolute_expires_at > %d ) AND revoked_at IS NULL", time() ) ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching, WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- Table name is the site prefix plus a constant; the value is prepared.
+		if ( null === $count ) {
+			return new WP_Error( Tokens::ERROR_SERVER, __( 'The OAuth connections could not be counted.', 'shaped-kit' ), array( 'status' => 500 ) );
+		}
+
+		return (int) $count;
+	}
+
+	/**
+	 * Whether a parsed URL is HTTPS or a local development URL.
+	 *
+	 * @param array|false $parts Parsed URL.
+	 * @return bool
+	 */
+	private static function secure_or_local_url( $parts ): bool {
+		if ( ! is_array( $parts ) || empty( $parts['host'] ) ) {
+			return false;
+		}
+
+		$host = strtolower( rtrim( (string) $parts['host'], '.' ) );
+		return 'https' === strtolower( (string) ( $parts['scheme'] ?? '' ) )
+			|| in_array( $host, array( 'localhost', '127.0.0.1', '::1' ), true )
+			|| ( 'local' === wp_get_environment_type() && ( false !== strpos( $host, '.local' ) || false !== strpos( $host, '.test' ) ) );
+	}
+
+	/**
+	 * Whether a parsed URL has no path component.
+	 *
+	 * @param array|false $parts Parsed URL.
+	 * @return bool
+	 */
+	private static function root_url( $parts ): bool {
+		return is_array( $parts ) && '' === untrailingslashit( (string) ( $parts['path'] ?? '' ) );
 	}
 
 	/**
@@ -230,32 +1226,55 @@ final class OauthController {
 	 * @return WP_REST_Response|WP_Error
 	 */
 	public static function protected_resource( WP_REST_Request $request ) {
-		$slug    = (string) $request->get_param( 'slug' );
-		$product = Endpoint::enabled() ? self::live_product( $slug ) : null;
+		$slug     = (string) $request->get_param( 'slug' );
+		$browser  = ! Endpoint::enabled() && BrowserDiscovery::allowed();
+		$document = ( Endpoint::enabled() || $browser ) ? self::resource_document( $slug ) : null;
+
+		if ( null === $document ) {
+			return new WP_Error( 'rest_no_route', __( 'No route was found matching the URL and request method.', 'shaped-kit' ), array( 'status' => 404 ) );
+		}
+
+		$response = new WP_REST_Response( $document );
+		if ( Endpoint::enabled() ) {
+			$response->header( 'Cache-Control', 'max-age=' . self::MAX_AGE );
+		} else {
+			foreach ( BrowserDiscovery::no_cache_headers() as $name => $value ) {
+				$response->header( $name, $value );
+			}
+			BrowserDiscovery::record( 'prm:' . $slug );
+		}
+
+		return $response;
+	}
+
+	/**
+	 * The protected resource metadata document for a switched-on product, or null. The REST route and the
+	 * `/.well-known/` path form both serve this one document, so the two can never differ.
+	 *
+	 * @param string $slug Product slug.
+	 * @return array|null
+	 */
+	public static function resource_document( string $slug ): ?array {
+		$product = self::live_product( $slug );
 		$url     = null === $product ? '' : Endpoint::endpoint_url( $slug );
 		$parts   = '' === $url ? false : wp_parse_url( $url );
 
-		if ( ! is_array( $parts ) ) {
-			return new WP_Error( 'rest_no_route', __( 'No route was found matching the URL and request method.', 'shaped-kit' ), array( 'status' => 404 ) );
+		if ( ! is_array( $parts ) || empty( $parts['scheme'] ) || empty( $parts['host'] ) ) {
+			return null;
 		}
 
 		// The issuer is the site origin (D-O6: sites in a subfolder are not supported in v1).
 		$issuer = $parts['scheme'] . '://' . $parts['host'] . ( isset( $parts['port'] ) ? ':' . $parts['port'] : '' );
 		$site   = wp_strip_all_tags( wp_specialchars_decode( (string) get_option( 'blogname' ), ENT_QUOTES ) );
 
-		$response = new WP_REST_Response(
-			array(
-				'resource'                 => $url,
-				'authorization_servers'    => array( $issuer ),
-				'scopes_supported'         => array( 'mcp' ),
-				'bearer_methods_supported' => array( 'header' ),
-				/* translators: 1: product name, 2: site name. */
-				'resource_name'            => sprintf( __( '%1$s on %2$s', 'shaped-kit' ), $product['name'], $site ),
-			)
+		return array(
+			'resource'                 => $url,
+			'authorization_servers'    => array( $issuer ),
+			'scopes_supported'         => array( 'mcp' ),
+			'bearer_methods_supported' => array( 'header' ),
+			/* translators: 1: product name, 2: site name. */
+			'resource_name'            => sprintf( __( '%1$s on %2$s', 'shaped-kit' ), $product['name'], $site ),
 		);
-		$response->header( 'Cache-Control', 'max-age=' . self::MAX_AGE );
-
-		return $response;
 	}
 
 	/**
@@ -317,15 +1336,6 @@ final class OauthController {
 		$response->header( 'Referrer-Policy', 'no-referrer' );
 
 		return $response;
-	}
-
-	/**
-	 * The token and revocation routes exist only while OAuth is on.
-	 *
-	 * @return true|WP_Error
-	 */
-	public static function oauth_on() {
-		return Endpoint::enabled() ? true : new WP_Error( 'rest_no_route', __( 'No route was found matching the URL and request method.', 'shaped-kit' ), array( 'status' => 404 ) );
 	}
 
 	/**

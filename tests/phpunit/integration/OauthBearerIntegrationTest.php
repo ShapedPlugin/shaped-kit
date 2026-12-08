@@ -14,9 +14,11 @@
  */
 
 use ShapedKit\Oauth\BearerAuth;
+use ShapedKit\Audit\LogListener;
 use ShapedKit\Oauth\Endpoint;
 use ShapedKit\Oauth\Schema;
 use ShapedKit\Oauth\Tokens;
+use ShapedKit\Rest\OauthController;
 
 /**
  * Runs inside real WordPress.
@@ -52,6 +54,8 @@ final class OauthBearerIntegrationTest extends WP_UnitTestCase {
 		);
 
 		Schema::install();
+		LogListener::reset_state();
+		delete_option( OauthController::CONNECT_CAPABILITY_OPTION );
 		update_option( 'home', 'https://site.example' );
 		update_option( Endpoint::OPTION_ENABLED, '1' );
 		add_filter( 'shaped_kit/products', array( $this, 'products' ) );
@@ -76,6 +80,8 @@ final class OauthBearerIntegrationTest extends WP_UnitTestCase {
 		$_POST          = $this->saved['post'];
 		$wp_rest_server = null;
 		unset( $GLOBALS['wp']->query_vars['rest_route'], $GLOBALS['wp_rest_auth_cookie'] );
+		delete_option( OauthController::CONNECT_CAPABILITY_OPTION );
+		LogListener::reset_state();
 		Schema::drop();
 		parent::tear_down();
 	}
@@ -103,8 +109,7 @@ final class OauthBearerIntegrationTest extends WP_UnitTestCase {
 	}
 
 	/**
-	 * A product MCP route per product and a Kit admin route, each needing an administrator, as the product
-	 * gate does by default.
+	 * A product MCP route per product and a Kit admin route, each needing the connection capability for this fixture.
 	 *
 	 * @return void
 	 */
@@ -112,7 +117,7 @@ final class OauthBearerIntegrationTest extends WP_UnitTestCase {
 		$route = array(
 			'methods'             => array( 'GET', 'POST', 'DELETE' ),
 			'permission_callback' => static function () {
-				return current_user_can( 'manage_options' );
+				return current_user_can( 'edit_posts' );
 			},
 			'callback'            => static function () {
 				return array( 'user' => get_current_user_id() );
@@ -222,11 +227,33 @@ final class OauthBearerIntegrationTest extends WP_UnitTestCase {
 
 		// A failed request before it leaves nothing behind for the next one.
 		$this->assertSame( 'invalid_token', $this->serve( '/demo/mcp', 'Bearer skat_bad' )['code'] );
+		$this->assertSame( '', LogListener::get_current_app_password_name() );
 		$this->assertSame( array( 200, '', $this->admin ), array_values( $this->serve( '/demo/mcp', 'Bearer ' . $token ) ) );
+		$this->assertSame( 'OAuth: Client', LogListener::get_current_app_password_name() );
 		$this->assertSame( 200, $this->serve( '/demo/mcp', 'bearer  ' . $token . ' ' )['status'], 'Scheme is case-insensitive.' );
 
 		$result = $this->serve( '/demo/mcp', 'Bearer ' . $token, null, array(), 'REDIRECT_HTTP_AUTHORIZATION' );
 		$this->assertSame( 200, $result['status'], 'The header a CGI host moves is read too.' );
+	}
+
+	/**
+	 * Changing the connection capability also stops an existing token on its next request.
+	 *
+	 * @return void
+	 */
+	public function test_existing_token_rechecks_the_connection_capability(): void {
+		$author = self::factory()->user->create( array( 'role' => 'author' ) );
+		$token  = $this->token( $author );
+		update_option( OauthController::CONNECT_CAPABILITY_OPTION, 'edit_posts' );
+
+		$this->assertSame( 200, $this->serve( '/demo/mcp', 'Bearer ' . $token )['status'] );
+
+		update_option( OauthController::CONNECT_CAPABILITY_OPTION, 'manage_options' );
+		LogListener::reset_state();
+		$result = $this->serve( '/demo/mcp', 'Bearer ' . $token );
+		$this->assertSame( 403, $result['status'] );
+		$this->assertSame( 'rest_forbidden', $result['code'] );
+		$this->assertSame( '', LogListener::get_current_app_password_name(), 'A refused token is not attributed.' );
 	}
 
 	/**
@@ -352,18 +379,20 @@ final class OauthBearerIntegrationTest extends WP_UnitTestCase {
 	public function test_a_token_without_the_mcp_scope_is_forbidden(): void {
 		$token = $this->token( $this->admin, 'demo', 'mcp:read' );
 
+		LogListener::reset_state();
 		$this->assertSame( array( 403, 'insufficient_scope', 0 ), array_values( $this->serve( '/demo/mcp', 'Bearer ' . $token ) ) );
+		$this->assertSame( '', LogListener::get_current_app_password_name(), 'A refused token is not attributed.' );
 	}
 
 	/**
-	 * The user's role still decides: a subscriber's token reaches the route, which refuses with 403.
+	 * The user's role still decides: a subscriber's token is refused before the route runs.
 	 *
 	 * @return void
 	 */
 	public function test_the_users_role_still_applies(): void {
 		$subscriber = self::factory()->user->create( array( 'role' => 'subscriber' ) );
 
-		$this->assertSame( array( 403, 'rest_forbidden', $subscriber ), array_values( $this->serve( '/demo/mcp', 'Bearer ' . $this->token( $subscriber ) ) ) );
+		$this->assertSame( array( 403, 'rest_forbidden', 0 ), array_values( $this->serve( '/demo/mcp', 'Bearer ' . $this->token( $subscriber ) ) ) );
 	}
 
 	/**

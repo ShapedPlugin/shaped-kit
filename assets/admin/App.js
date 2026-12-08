@@ -5,6 +5,7 @@ import { describeError, fetchOverview, switchProduct } from './api';
 import ConnectPanel from './ConnectPanel';
 import DiagnosticsPanel from './DiagnosticsPanel';
 import OverviewStrip from './OverviewStrip';
+import OauthPanel from './OauthPanel';
 import ProductCard from './ProductCard';
 import ProductSelectorBar from './ProductSelectorBar';
 import StorePanel from './StorePanel';
@@ -251,6 +252,17 @@ const App = () => {
 						<button
 							type="button"
 							role="tab"
+							aria-selected={ activeTab === 'oauth' }
+							className={ `nav-tab ${
+								activeTab === 'oauth' ? 'nav-tab-active' : ''
+							}` }
+							onClick={ () => setActiveTab( 'oauth' ) }
+						>
+							{ __( 'OAuth', 'shaped-kit' ) }
+						</button>
+						<button
+							type="button"
+							role="tab"
 							aria-selected={ activeTab === 'diagnostics' }
 							className={ `nav-tab ${
 								activeTab === 'diagnostics'
@@ -315,6 +327,8 @@ const App = () => {
 					) }
 
 					{ storeLive && activeTab === 'store' && <StorePanel /> }
+
+					{ activeTab === 'oauth' && <OauthPanel /> }
 
 					{ activeTab === 'diagnostics' && (
 						<DiagnosticsPanel

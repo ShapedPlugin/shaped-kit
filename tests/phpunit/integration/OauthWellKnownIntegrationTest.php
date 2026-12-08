@@ -6,6 +6,7 @@
  * @package ShapedKit
  */
 
+use ShapedKit\Oauth\BrowserDiscovery;
 use ShapedKit\Oauth\Endpoint;
 use ShapedKit\Oauth\WellKnown;
 use ShapedKit\Rest\OauthController;
@@ -210,6 +211,33 @@ final class OauthWellKnownIntegrationTest extends WP_UnitTestCase {
 			$this->assertNull( WellKnown::answer( 'GET', self::AS_URI ) );
 			$this->assertNull( WellKnown::answer( 'GET', self::PRM_URI ) );
 		}
+	}
+
+	/**
+	 * The browser credential opens both discovery forms while OAuth is off and records only answers served.
+	 *
+	 * @return void
+	 */
+	public function test_browser_discovery_credential_answers_and_records_the_discovery_chain(): void {
+		$token = BrowserDiscovery::mint( 23 );
+		$_SERVER['HTTP_X_SHAPED_KIT_BROWSER_DISCOVERY'] = $token;
+		update_option( Endpoint::OPTION_ENABLED, '0' );
+
+		$this->assertTrue( BrowserDiscovery::passed( $token, 23, array() ) );
+		$this->assertFalse( BrowserDiscovery::passed( $token, 23, array( 'as' ) ), 'Nothing is recorded before an answer.' );
+		$this->assertIsArray( WellKnown::answer( 'GET', self::AS_URI ) );
+		$this->assertIsArray( WellKnown::answer( 'GET', self::PRM_URI ) );
+		$this->assertTrue( BrowserDiscovery::passed( $token, 23, array( 'as', 'prm:demo' ) ) );
+		$this->assertFalse( BrowserDiscovery::passed( $token, 24, array( 'as' ) ), 'Bound to the user it was issued to.' );
+		$this->assertNull( WellKnown::answer( 'GET', '/.well-known/oauth-protected-resource/wp-json/other/mcp' ) );
+		$this->assertFalse( BrowserDiscovery::passed( $token, 23, array( 'prm:other' ) ), 'An unanswered path records nothing.' );
+
+		$_SERVER['HTTP_X_SHAPED_KIT_BROWSER_DISCOVERY'] = 'skdiscover_' . str_repeat( 'd', 32 );
+		$this->assertNull( WellKnown::answer( 'GET', self::AS_URI ), 'Unknown credential.' );
+		BrowserDiscovery::consume( $token );
+		$_SERVER['HTTP_X_SHAPED_KIT_BROWSER_DISCOVERY'] = $token;
+		$this->assertNull( WellKnown::answer( 'GET', self::AS_URI ), 'Ended credential.' );
+		unset( $_SERVER['HTTP_X_SHAPED_KIT_BROWSER_DISCOVERY'] );
 	}
 
 	/**

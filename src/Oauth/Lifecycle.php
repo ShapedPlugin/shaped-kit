@@ -28,6 +28,8 @@
 
 namespace ShapedKit\Oauth;
 
+use ShapedKit\Audit\LogListener;
+
 defined( 'ABSPATH' ) || exit;
 
 /**
@@ -113,7 +115,11 @@ final class Lifecycle {
 		$grants = Schema::grants_table();
 
 		// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching, WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- Table name is the site prefix plus a constant.
-		return false !== $wpdb->query( $wpdb->prepare( "UPDATE {$grants} SET revoked_at = %d WHERE user_id = %d AND revoked_at IS NULL", time(), (int) $user_id ) );
+		$revoked = $wpdb->query( $wpdb->prepare( "UPDATE {$grants} SET revoked_at = %d WHERE user_id = %d AND revoked_at IS NULL", time(), (int) $user_id ) );
+
+		self::log_revoked( $revoked, (int) $user_id, 'account_changed' );
+
+		return false !== $revoked;
 	}
 
 	/**
@@ -131,7 +137,37 @@ final class Lifecycle {
 		$grants = Schema::grants_table();
 
 		// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching, WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- Table name is the site prefix plus a constant.
-		return false !== $wpdb->query( $wpdb->prepare( "UPDATE {$grants} SET revoked_at = %d WHERE revoked_at IS NULL", time() ) );
+		$revoked = $wpdb->query( $wpdb->prepare( "UPDATE {$grants} SET revoked_at = %d WHERE revoked_at IS NULL", time() ) );
+
+		self::log_revoked( $revoked, get_current_user_id(), 'disconnect_all' );
+
+		return false !== $revoked;
+	}
+
+	/**
+	 * Record a revoke that ended at least one grant. Every path that ends all of a user's or a site's grants
+	 * passes here (dashboard, switch, account events), so each is logged once and a revoke that changed
+	 * nothing writes no row (plan 4.5).
+	 *
+	 * @param int|false $revoked Rows changed, or false on a database error.
+	 * @param int       $user_id User the row is filed under: the account changed, or the acting user.
+	 * @param string    $reason  Reason label.
+	 * @return void
+	 */
+	private static function log_revoked( $revoked, int $user_id, string $reason ): void {
+		if ( ! is_int( $revoked ) || $revoked < 1 ) {
+			return;
+		}
+
+		LogListener::on_oauth_event(
+			array(
+				'event'       => 'disconnected',
+				/* translators: %d: number of connections. */
+				'client_name' => sprintf( _n( 'All apps (%d connection)', 'All apps (%d connections)', $revoked, 'shaped-kit' ), $revoked ),
+				'user_id'     => $user_id,
+				'error_id'    => $reason,
+			)
+		);
 	}
 
 	/**

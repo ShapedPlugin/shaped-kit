@@ -28,6 +28,8 @@
 
 namespace ShapedKit\Oauth;
 
+use ShapedKit\Admin\AuthorizePage;
+use ShapedKit\Audit\LogListener;
 use WP_Error;
 
 defined( 'ABSPATH' ) || exit;
@@ -112,11 +114,17 @@ final class BearerAuth {
 			return $user_id;
 		}
 
+		if ( ! user_can( $id, AuthorizePage::capability() ) ) {
+			self::$error = new WP_Error( 'rest_forbidden', __( 'Your account can no longer connect AI apps on this site.', 'shaped-kit' ), array( 'status' => 403 ) );
+			return $user_id;
+		}
+
 		if ( ! in_array( 'mcp', explode( ' ', $grant['scope'] ), true ) ) {
 			self::$error = new WP_Error( 'insufficient_scope', __( 'The access token does not allow this request.', 'shaped-kit' ), array( 'status' => 403 ) );
 			return $user_id;
 		}
 
+		LogListener::on_oauth_authenticated( (string) $grant['client_name'] );
 		self::$route = '/' . $slug . '/mcp';
 
 		return $id;

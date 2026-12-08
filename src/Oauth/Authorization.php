@@ -29,6 +29,7 @@
 
 namespace ShapedKit\Oauth;
 
+use ShapedKit\Audit\LogListener;
 use ShapedKit\Mcp\ProductRegistry;
 use WP_Error;
 
@@ -82,7 +83,17 @@ final class Authorization {
 			return self::page_error( 'invalid_redirect_uri', __( 'The app sent a return address it did not register. Nothing was connected.', 'shaped-kit' ) );
 		}
 
-		if ( ! Policy::allows( $client, $redirect_uri ) ) {
+		// The whole registration is judged too, as code exchange and existing connections are (PRD E317): a client
+		// with one listed and one unlisted origin would otherwise pass consent and then fail every exchange.
+		if ( ! Policy::allows( $client, $redirect_uri ) || ! Policy::client_passes( $client ) ) {
+			LogListener::on_oauth_event(
+				array(
+					'event'       => 'connection_refused',
+					'client_name' => Clients::display_name( $client['client_name'], $redirect_uri ),
+					'user_id'     => $user_id,
+					'error_id'    => 'unauthorized_client',
+				)
+			);
 			return self::page_error( 'unauthorized_client', __( 'This app is not allowed to connect to this site.', 'shaped-kit' ) );
 		}
 
@@ -198,10 +209,26 @@ final class Authorization {
 		}
 
 		if ( ! $allow ) {
-			$claimed = 'pending' === $pending->status ? self::claim( $pending, 'denied', (string) $pending->resource, $now ) : true;
+			$first   = 'pending' === $pending->status;
+			$claimed = $first ? self::claim( $pending, 'denied', (string) $pending->resource, $now ) : true;
 
 			if ( is_wp_error( $claimed ) ) {
 				return $claimed;
+			}
+
+			// Logged once, by the request that answered; a repeated Deny writes nothing. A client that cannot be
+			// read is "Unknown app", never its id (the audit log stores no identifier values).
+			if ( $first ) {
+				$client = Clients::find( (string) $pending->client_id, $now );
+				LogListener::on_oauth_event(
+					array(
+						'event'         => 'connection_refused',
+						'client_name'   => is_array( $client ) ? Clients::display_name( $client['client_name'], (string) $pending->redirect_uri ) : '',
+						'user_id'       => (int) $pending->user_id,
+						'argument_keys' => array( 'client_id' ),
+						'error_id'      => 'access_denied',
+					)
+				);
 			}
 
 			return self::error_redirect( (string) $pending->redirect_uri, 'access_denied', 'The user denied the request.', (string) $pending->state );
@@ -226,7 +253,7 @@ final class Authorization {
 		}
 
 		// Checked again here: the owner may have tightened the policy while the consent page was open.
-		if ( ! Policy::allows( $client, (string) $pending->redirect_uri ) ) {
+		if ( ! Policy::allows( $client, (string) $pending->redirect_uri ) || ! Policy::client_passes( $client ) ) {
 			return self::page_error( 'unauthorized_client', __( 'This app is not allowed to connect to this site.', 'shaped-kit' ) );
 		}
 
@@ -237,7 +264,8 @@ final class Authorization {
 			return $marked;
 		}
 
-		$claimed = 'pending' === $pending->status ? self::claim( $pending, 'approved', (string) $pending->resource, $now ) : true;
+		$first   = 'pending' === $pending->status;
+		$claimed = $first ? self::claim( $pending, 'approved', (string) $pending->resource, $now ) : true;
 
 		if ( is_wp_error( $claimed ) ) {
 			return $claimed;
@@ -253,6 +281,18 @@ final class Authorization {
 
 		if ( null === $code ) {
 			return self::server_error();
+		}
+
+		// A repeated Allow (PRD E271) issues a fresh code but is not a second approval.
+		if ( $first ) {
+			LogListener::on_oauth_event(
+				array(
+					'event'         => 'connection_approved',
+					'client_name'   => Clients::display_name( $client['client_name'], (string) $pending->redirect_uri ),
+					'user_id'       => (int) $pending->user_id,
+					'argument_keys' => array( 'client_id', 'grant_id' ),
+				)
+			);
 		}
 
 		return array(

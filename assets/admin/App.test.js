@@ -13,6 +13,9 @@ global.IS_REACT_ACT_ENVIRONMENT = true;
 
 jest.mock( './api', () => ( {
 	describeError: jest.fn( ( error ) => `described: ${ error.message }` ),
+	fetchOauthConnections: jest.fn( () => Promise.resolve( [] ) ),
+	fetchOauthPolicy: jest.fn( () => Promise.resolve( { policy: { mode: 'any', origins: [], cimd_urls: [] } } ) ),
+	fetchOauthSettings: jest.fn( () => Promise.resolve( { enabled: false, live_connections: 0, connect_capability: 'manage_options' } ) ),
 	fetchOverview: jest.fn(),
 	switchProduct: jest.fn(),
 } ) );
@@ -412,6 +415,7 @@ describe( 'the Store tab', () => {
 
 		expect( tabs() ).toEqual( [
 			'AI & MCP',
+			'OAuth',
 			'Diagnostics',
 			'Activity Log',
 		] );
@@ -426,6 +430,7 @@ describe( 'the Store tab', () => {
 		expect( tabs() ).toEqual( [
 			'AI & MCP',
 			'Products & Store',
+			'OAuth',
 			'Diagnostics',
 			'Activity Log',
 		] );
@@ -447,5 +452,22 @@ describe( 'the Store tab', () => {
 		expect( container.textContent ).toContain(
 			'System Diagnostics & Connection Doctor'
 		);
+	} );
+
+	test( 'the OAuth tab renders the OAuth panel when selected', async () => {
+		fetchOverview.mockResolvedValue( site( true ) );
+		await mount();
+
+		const oauthTab = [ ...container.querySelectorAll( '.nav-tab' ) ].find(
+			( tab ) => tab.textContent === 'OAuth'
+		);
+		expect( oauthTab ).toBeDefined();
+		await act( async () => oauthTab.click() );
+		await settle();
+
+		expect(
+			container.querySelector( '.shaped-kit-oauth-panel' )
+		).not.toBeNull();
+		expect( container.textContent ).toContain( 'OAuth connections' );
 	} );
 } );

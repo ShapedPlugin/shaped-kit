@@ -31,8 +31,10 @@
 namespace ShapedKit\Mcp;
 
 use ShapedKit\Oauth\BearerAuth;
+use ShapedKit\Oauth\BrowserDiscovery;
 use ShapedKit\Oauth\Endpoint;
 use ShapedKit\Oauth\Tokens;
+use ShapedKit\Rest\OauthController;
 use WP_REST_Request;
 use WP_REST_Server;
 
@@ -255,7 +257,8 @@ final class TransportGuard {
 
 	/**
 	 * OAuth: tell the client where to sign in (RFC 9728 §5.1, RFC 6750 §3), on a switched-on product's
-	 * exact MCP route while OAuth is on. Every 401 names the protected resource metadata; a failed token adds
+	 * exact MCP route while OAuth is on, or under the server's self-check or the browser discovery
+	 * credential while it is off. Every 401 names the protected resource metadata; a failed token adds
 	 * `invalid_token`, and a 403 from a missing scope gets `insufficient_scope`. Other 403s (the user's role)
 	 * are not about the token and get no challenge.
 	 *
@@ -268,7 +271,7 @@ final class TransportGuard {
 	 * @return \WP_REST_Response|\WP_HTTP_Response
 	 */
 	private static function add_oauth_challenge( $response, $request ) {
-		if ( ! ( $request instanceof WP_REST_Request ) || ! Endpoint::enabled() ) {
+		if ( ! ( $request instanceof WP_REST_Request ) || ( ! Endpoint::enabled() && ! OauthController::self_check_allowed() && ! BrowserDiscovery::allowed() ) ) {
 			return $response;
 		}
 
@@ -300,6 +303,13 @@ final class TransportGuard {
 
 		$response->header( 'WWW-Authenticate', 'Bearer ' . implode( ', ', $params ) );
 		$response->header( 'Cache-Control', 'no-store' );
+		if ( ! Endpoint::enabled() ) {
+			// Only a credential reaches this line while OAuth is off; its answer must not be cached for everyone.
+			foreach ( BrowserDiscovery::no_cache_headers() as $name => $value ) {
+				$response->header( $name, $value );
+			}
+			BrowserDiscovery::record( 'mcp:' . $match[1] );
+		}
 
 		return $response;
 	}

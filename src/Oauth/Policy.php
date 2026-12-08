@@ -40,7 +40,20 @@ final class Policy {
 	 * @return bool
 	 */
 	public static function allows( array $client, string $redirect_uri ): bool {
-		$policy = self::read();
+		return self::allows_under( $client, $redirect_uri, self::read() );
+	}
+
+	/**
+	 * Whether the current site's policy trusts this client for this request under a supplied policy shape.
+	 * This is used to preview a setting before it is saved.
+	 *
+	 * @param array  $client       Resolved client.
+	 * @param string $redirect_uri Redirect URI chosen for this request.
+	 * @param array  $policy       Candidate or normalized policy.
+	 * @return bool
+	 */
+	public static function allows_under( array $client, string $redirect_uri, array $policy ): bool {
+		$policy = self::normalize( $policy );
 
 		if ( self::MODE_ANY === $policy['mode'] ) {
 			return true;
@@ -55,6 +68,66 @@ final class Policy {
 			&& isset( $client['client_id'] )
 			&& is_string( $client['client_id'] )
 			&& in_array( $client['client_id'], $policy['cimd_urls'], true );
+	}
+
+	/**
+	 * Normalize a policy supplied by the dashboard without reading or writing the option.
+	 *
+	 * @param mixed $raw Candidate policy.
+	 * @return array{mode:string,origins:string[],cimd_urls:string[]}
+	 */
+	public static function candidate( $raw ): array {
+		return self::normalize( $raw );
+	}
+
+	/**
+	 * Whether every redirect registered by this client remains trusted under the current policy. Existing
+	 * connections use the whole registration because their original redirect URI is not stored on the grant.
+	 * A listed CIMD URL is the explicit exception for metadata-document clients, including loopback redirects.
+	 *
+	 * @param array $client Resolved client registration.
+	 * @return bool
+	 */
+	public static function client_passes( array $client ): bool {
+		return self::client_passes_under( $client, self::read() );
+	}
+
+	/**
+	 * Whether every redirect registered by this client passes a supplied policy shape.
+	 *
+	 * @param array $client Resolved client registration.
+	 * @param array $policy Candidate or normalized policy.
+	 * @return bool
+	 */
+	public static function client_passes_under( array $client, array $policy ): bool {
+		$policy = self::normalize( $policy );
+
+		if ( self::MODE_ANY === $policy['mode'] ) {
+			return true;
+		}
+
+		if (
+			Clients::TYPE_CIMD === ( $client['type'] ?? '' )
+			&& isset( $client['client_id'] )
+			&& is_string( $client['client_id'] )
+			&& in_array( $client['client_id'], $policy['cimd_urls'], true )
+		) {
+			return true;
+		}
+
+		$redirect_uris = $client['redirect_uris'] ?? null;
+		if ( ! is_array( $redirect_uris ) || array() === $redirect_uris ) {
+			return false;
+		}
+
+		foreach ( $redirect_uris as $redirect_uri ) {
+			$origin = self::redirect_origin( $redirect_uri );
+			if ( null === $origin || ! in_array( $origin, $policy['origins'], true ) ) {
+				return false;
+			}
+		}
+
+		return true;
 	}
 
 	/**
@@ -81,6 +154,16 @@ final class Policy {
 	}
 
 	/**
+	 * The policy in force, exactly as consent, code exchange and existing connections judge it. The dashboard
+	 * reads this, so an absent option shows as the open default it is, not as an empty allowlist.
+	 *
+	 * @return array{mode:string,origins:string[],cimd_urls:string[]}
+	 */
+	public static function current(): array {
+		return self::read();
+	}
+
+	/**
 	 * Read and constrain the option. A malformed `only` value remains restrictive; an absent value is the open
 	 * default so an upgrade does not unexpectedly block existing connections.
 	 *
@@ -93,16 +176,18 @@ final class Policy {
 			return self::any_policy();
 		}
 
-		if ( ! is_array( $raw ) || ! isset( $raw['mode'] ) ) {
-			return self::only_policy();
-		}
+		return self::normalize( $raw );
+	}
 
-		if ( self::MODE_ANY === $raw['mode'] ) {
-			return self::any_policy();
-		}
-
-		if ( self::MODE_ONLY !== $raw['mode'] ) {
-			return self::only_policy();
+	/**
+	 * Normalize a raw policy shape without reading or writing the database.
+	 *
+	 * @param mixed $raw Raw policy value.
+	 * @return array{mode:string,origins:string[],cimd_urls:string[]}
+	 */
+	private static function normalize( $raw ): array {
+		if ( ! is_array( $raw ) || ! isset( $raw['mode'] ) || self::MODE_ONLY !== $raw['mode'] ) {
+			return self::MODE_ANY === ( $raw['mode'] ?? null ) ? self::any_policy() : self::only_policy();
 		}
 
 		$origins   = array();

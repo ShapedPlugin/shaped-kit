@@ -98,6 +98,163 @@ final class OauthPolicyIntegrationTest extends WP_UnitTestCase {
 	}
 
 	/**
+	 * Existing connections use the whole DCR registration, so one untrusted callback fails the client even when
+	 * another callback is trusted for a new request.
+	 *
+	 * @return void
+	 */
+	public function test_existing_dcr_client_requires_every_redirect_origin(): void {
+		update_option(
+			Policy::OPTION,
+			array(
+				'mode'    => Policy::MODE_ONLY,
+				'origins' => array( 'https://trusted.example' ),
+			)
+		);
+
+		$client = array(
+			'client_id'     => 'skc_existing',
+			'type'          => Clients::TYPE_DCR,
+			'redirect_uris' => array( 'https://trusted.example/callback', 'https://other.example/callback' ),
+		);
+
+		$this->assertFalse( Policy::client_passes( $client ) );
+		$client['redirect_uris'] = array( 'https://trusted.example/one', 'https://trusted.example/two' );
+		$this->assertTrue( Policy::client_passes( $client ) );
+	}
+
+	/**
+	 * A listed metadata-document URL keeps its connection even when its registered redirects are loopback; an
+	 * unlisted metadata-document client still needs every public redirect origin listed.
+	 *
+	 * @return void
+	 */
+	public function test_existing_cimd_client_uses_exact_url_exception(): void {
+		$url = 'https://app.example/client.json';
+		update_option(
+			Policy::OPTION,
+			array(
+				'mode'      => Policy::MODE_ONLY,
+				'origins'   => array(),
+				'cimd_urls' => array( $url ),
+			)
+		);
+
+		$this->assertTrue(
+			Policy::client_passes(
+				array(
+					'client_id'     => $url,
+					'type'          => Clients::TYPE_CIMD,
+					'redirect_uris' => array( 'http://127.0.0.1/callback', 'http://localhost/other' ),
+				)
+			)
+		);
+
+		$this->assertFalse(
+			Policy::client_passes(
+				array(
+					'client_id'     => 'https://other.example/client.json',
+					'type'          => Clients::TYPE_CIMD,
+					'redirect_uris' => array( 'https://trusted.example/callback' ),
+				)
+			)
+		);
+
+		// The exact-URL exception belongs to metadata-document clients only.
+		$this->assertFalse(
+			Policy::client_passes(
+				array(
+					'client_id'     => $url,
+					'type'          => Clients::TYPE_DCR,
+					'redirect_uris' => array( 'https://trusted.example/callback' ),
+				)
+			)
+		);
+	}
+
+	/**
+	 * A restrictive policy fails closed for an incomplete client shape; the open policy preserves the upgrade-safe
+	 * default for existing clients.
+	 *
+	 * @return void
+	 */
+	public function test_existing_client_policy_handles_missing_data_and_open_mode(): void {
+		update_option( Policy::OPTION, array( 'mode' => Policy::MODE_ONLY ) );
+		$this->assertFalse( Policy::client_passes( array( 'type' => Clients::TYPE_DCR ) ) );
+		$this->assertFalse(
+			Policy::client_passes(
+				array(
+					'type'          => Clients::TYPE_DCR,
+					'redirect_uris' => array( 'not-a-redirect' ),
+				)
+			)
+		);
+		$this->assertFalse(
+			Policy::client_passes(
+				array(
+					'type'          => Clients::TYPE_DCR,
+					'redirect_uris' => array(),
+				)
+			)
+		);
+
+		delete_option( Policy::OPTION );
+		$this->assertTrue( Policy::client_passes( array() ) );
+	}
+
+	/**
+	 * A candidate policy can be previewed without changing the saved policy used by authorization.
+	 *
+	 * @return void
+	 */
+	public function test_candidate_policy_evaluation_is_side_effect_free(): void {
+		update_option( Policy::OPTION, array( 'mode' => Policy::MODE_ANY ) );
+		$client    = array(
+			'client_id'     => 'skc_preview',
+			'type'          => Clients::TYPE_DCR,
+			'redirect_uris' => array( 'https://trusted.example/callback', 'https://other.example/callback' ),
+		);
+		$candidate = array(
+			'mode'    => Policy::MODE_ONLY,
+			'origins' => array( 'https://trusted.example' ),
+		);
+
+		$this->assertFalse( Policy::client_passes_under( $client, $candidate ) );
+		$this->assertTrue( Policy::client_passes( $client ) );
+		$this->assertSame( array( 'mode' => Policy::MODE_ANY ), get_option( Policy::OPTION ) );
+	}
+
+	/**
+	 * Dashboard candidates use the same normalized shape and validation as authorization.
+	 *
+	 * @return void
+	 */
+	public function test_candidate_normalizes_allowlisted_origins_and_cimd_urls(): void {
+		$candidate = Policy::candidate(
+			array(
+				'mode'      => Policy::MODE_ONLY,
+				'origins'   => array( 'HTTPS://Trusted.Example/', 'https://trusted.example', 'http://bad.example' ),
+				'cimd_urls' => array( 'https://publisher.example/client.json', 'https://publisher.example/client.json', 'https://publisher.example/' ),
+			)
+		);
+
+		$this->assertSame( Policy::MODE_ONLY, $candidate['mode'] );
+		$this->assertSame( array( 'https://trusted.example' ), $candidate['origins'] );
+		$this->assertSame( array( 'https://publisher.example/client.json' ), $candidate['cimd_urls'] );
+	}
+
+	/**
+	 * Unknown modes and malformed candidates fail closed, while the explicit open mode remains open.
+	 *
+	 * @return void
+	 */
+	public function test_candidate_modes_fail_closed_except_for_explicit_any(): void {
+		$this->assertSame( Policy::MODE_ONLY, Policy::candidate( array( 'mode' => 'unexpected' ) )['mode'] );
+		$this->assertSame( Policy::MODE_ONLY, Policy::candidate( 'not-an-array' )['mode'] );
+		$this->assertSame( Policy::MODE_ANY, Policy::candidate( array( 'mode' => Policy::MODE_ANY ) )['mode'] );
+	}
+
+	/**
 	 * Listed origins with a query, credentials, a fragment, plain HTTP, a loopback host or a bad port never match.
 	 *
 	 * @return void

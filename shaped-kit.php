@@ -83,6 +83,9 @@ add_action( 'plugins_loaded', array( \ShapedKit\Oauth\Schema::class, 'maybe_upgr
 // notice. wp-cron.php loads WordPress, init included, before it runs events (wp-cron.php:46).
 register_deactivation_hook( SHAPED_KIT_FILE, array( \ShapedKit\Oauth\Cleanup::class, 'unregister' ) );
 add_action( 'init', array( \ShapedKit\Oauth\Cleanup::class, 'register' ) );
+// New-connection emails go out from a single cron event; deactivation drops any not sent yet.
+\ShapedKit\Oauth\ConnectEmail::register();
+register_deactivation_hook( SHAPED_KIT_FILE, array( \ShapedKit\Oauth\ConnectEmail::class, 'unregister' ) );
 \ShapedKit\Audit\LogListener::register();
 \ShapedKit\Audit\LogPruner::register();
 

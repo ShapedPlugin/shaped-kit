@@ -65,11 +65,19 @@ if ( ! function_exists( 'shaped_kit_uninstall_site' ) ) {
 		$wpdb->query( $wpdb->prepare( "DELETE FROM {$wpdb->options} WHERE option_name LIKE %s OR option_name LIKE %s", $like, $timeout_like ) );
 		// Clear prune cron on this blog (each site in the loop).
 		\ShapedKit\Audit\LogPruner::unregister();
-		// OAuth: every table (every connection and token), their schema version, the switch, policy and cron.
+		// OAuth: every table (every connection and token), their schema version, the switch, policy, capability and cron.
 		\ShapedKit\Oauth\Schema::drop();
 		delete_option( \ShapedKit\Oauth\Endpoint::OPTION_ENABLED );
 		delete_option( \ShapedKit\Oauth\Policy::OPTION );
+		delete_option( \ShapedKit\Rest\OauthController::CONNECT_CAPABILITY_OPTION );
+		delete_option( \ShapedKit\Rest\OauthController::CHECKS_SKIPPED_OPTION );
+		// Browser discovery credentials and their recorded answers (each expires within two minutes anyway).
+		$bd_like         = $wpdb->esc_like( '_transient_' . \ShapedKit\Oauth\BrowserDiscovery::PREFIX ) . '%';
+		$bd_timeout_like = $wpdb->esc_like( '_transient_timeout_' . \ShapedKit\Oauth\BrowserDiscovery::PREFIX ) . '%';
+		// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching -- Remove only Kit-owned transient rows during uninstall.
+		$wpdb->query( $wpdb->prepare( "DELETE FROM {$wpdb->options} WHERE option_name LIKE %s OR option_name LIKE %s", $bd_like, $bd_timeout_like ) );
 		\ShapedKit\Oauth\Cleanup::unregister();
+		\ShapedKit\Oauth\ConnectEmail::unregister();
 	}
 }
 

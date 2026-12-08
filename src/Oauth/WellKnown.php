@@ -28,8 +28,6 @@ namespace ShapedKit\Oauth;
 
 use ShapedKit\Rest\McpController;
 use ShapedKit\Rest\OauthController;
-use WP_REST_Request;
-use WP_REST_Response;
 
 defined( 'ABSPATH' ) || exit;
 
@@ -86,7 +84,14 @@ final class WellKnown {
 
 		status_header( 200 );
 		header( 'Content-Type: application/json; charset=utf-8' );
-		header( 'Cache-Control: max-age=' . self::MAX_AGE );
+		if ( Endpoint::enabled() ) {
+			header( 'Cache-Control: max-age=' . self::MAX_AGE );
+		} else {
+			// Answered only under a credential while off: never cached for everyone (PRD E348).
+			foreach ( BrowserDiscovery::no_cache_headers() as $name => $value ) {
+				header( $name . ': ' . $value );
+			}
+		}
 		header( 'X-Content-Type-Options: nosniff' );
 
 		if ( 'HEAD' !== $method ) {
@@ -104,7 +109,8 @@ final class WellKnown {
 	 * @return array|null
 	 */
 	public static function answer( string $method, string $uri ): ?array {
-		if ( ! Endpoint::enabled() || ( 'GET' !== $method && 'HEAD' !== $method ) ) {
+		$browser_discovery = ! Endpoint::enabled() && BrowserDiscovery::allowed();
+		if ( ( ! Endpoint::enabled() && ! OauthController::self_check_allowed() && ! $browser_discovery ) || ( 'GET' !== $method && 'HEAD' !== $method ) ) {
 			return null;
 		}
 
@@ -116,11 +122,23 @@ final class WellKnown {
 		}
 
 		if ( self::AS_PATH === $path ) {
-			return self::server_metadata();
+			$answer = self::server_metadata();
+			if ( null !== $answer && $browser_discovery ) {
+				BrowserDiscovery::record( 'as' );
+			}
+
+			return $answer;
 		}
 
 		if ( 0 === strpos( $path, self::PRM_PATH . '/' ) ) {
-			return self::resource_metadata( substr( $path, strlen( self::PRM_PATH ) ) );
+			$resource_path = substr( $path, strlen( self::PRM_PATH ) );
+			$answer        = self::resource_metadata( $resource_path );
+			$slug          = Endpoint::slug_from_request( $resource_path, array() );
+			if ( null !== $answer && $browser_discovery && '' !== $slug ) {
+				BrowserDiscovery::record( 'prm:' . $slug );
+			}
+
+			return $answer;
 		}
 
 		return null;
@@ -171,10 +189,6 @@ final class WellKnown {
 			return null;
 		}
 
-		$request = new WP_REST_Request( 'GET' );
-		$request->set_param( 'slug', $slug );
-		$response = OauthController::protected_resource( $request );
-
-		return $response instanceof WP_REST_Response ? $response->get_data() : null;
+		return OauthController::resource_document( $slug );
 	}
 }
