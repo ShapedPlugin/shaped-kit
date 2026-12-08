@@ -27,6 +27,13 @@ final class OauthTokenRouteIntegrationTest extends WP_UnitTestCase {
 	const REVOKE   = '/shaped-kit/v1' . OauthController::REVOKE_ROUTE;
 
 	/**
+	 * Administrator who connects the app (refresh re-checks the user, PRD E326).
+	 *
+	 * @var int
+	 */
+	private $user = 0;
+
+	/**
 	 * Tables, site address, OAuth on, one client, `demo` switched on.
 	 *
 	 * @return void
@@ -36,6 +43,7 @@ final class OauthTokenRouteIntegrationTest extends WP_UnitTestCase {
 
 		parent::set_up();
 		Schema::install();
+		$this->user = self::factory()->user->create( array( 'role' => 'administrator' ) );
 		update_option( 'home', 'https://site.example' );
 		update_option( 'siteurl', 'https://site.example' );
 		update_option( Endpoint::OPTION_ENABLED, '1' );
@@ -99,10 +107,10 @@ final class OauthTokenRouteIntegrationTest extends WP_UnitTestCase {
 				'code_challenge_method' => 'S256',
 				'resource'              => self::RESOURCE,
 			),
-			7,
+			$this->user,
 			time()
 		);
-		$result  = Authorization::decide( $pending['pending_id'], 7, true, '', time() );
+		$result  = Authorization::decide( $pending['pending_id'], $this->user, true, '', time() );
 		parse_str( (string) wp_parse_url( $result['url'], PHP_URL_QUERY ), $query );
 
 		return $query['code'];

@@ -27,8 +27,14 @@ final class OauthTokensIntegrationTest extends WP_UnitTestCase {
 	const CLIENT   = 'abc123';
 	const OTHER    = 'other-app';
 	const REDIRECT = 'https://app.example/cb';
-	const USER     = 7;
 	const VERIFIER = 'verifier-0123456789-0123456789-0123456789-abc';
+
+	/**
+	 * Administrator who connects the app (refresh re-checks the user, PRD E326).
+	 *
+	 * @var int
+	 */
+	private $user = 0;
 
 	/**
 	 * Fresh tables for each test.
@@ -40,6 +46,7 @@ final class OauthTokensIntegrationTest extends WP_UnitTestCase {
 		Schema::install();
 		LogTable::install();
 		LogListener::reset_state();
+		$this->user = self::factory()->user->create( array( 'role' => 'administrator' ) );
 	}
 
 	/**
@@ -435,9 +442,9 @@ final class OauthTokensIntegrationTest extends WP_UnitTestCase {
 			}
 		);
 
-		$pending = Authorization::request( $params, self::USER, self::NOW );
+		$pending = Authorization::request( $params, $this->user, self::NOW );
 		$this->assertSame( 'consent', $pending['type'] );
-		$result = Authorization::decide( $pending['pending_id'], self::USER, true, '', self::NOW );
+		$result = Authorization::decide( $pending['pending_id'], $this->user, true, '', self::NOW );
 		parse_str( (string) wp_parse_url( $result['url'], PHP_URL_QUERY ), $query );
 
 		return $query['code'];
@@ -570,7 +577,7 @@ final class OauthTokensIntegrationTest extends WP_UnitTestCase {
 		$this->assertStringNotContainsString( $answer['refresh_token'], $stored );
 		$this->assertStringNotContainsString( $code, $stored );
 
-		$this->assertSame( self::USER, Tokens::validate( $answer['access_token'], self::RESOURCE, self::NOW )['user_id'] );
+		$this->assertSame( $this->user, Tokens::validate( $answer['access_token'], self::RESOURCE, self::NOW )['user_id'] );
 	}
 
 	/**
@@ -1078,6 +1085,76 @@ final class OauthTokensIntegrationTest extends WP_UnitTestCase {
 		$this->assertOauthError( Tokens::refresh( array( 'refresh_token' => $pair['refresh_token'] ), self::NOW + 1 ), 'invalid_grant', 400, 'Revoked' );
 
 		$this->assertNull( $this->token_row( $pair['refresh_token'] )['used_at'] );
+	}
+
+	/**
+	 * A user who can no longer connect cannot refresh either, the same rule as every MCP call (PRD E326):
+	 * refused without using the token, so it works again once the capability is back.
+	 *
+	 * @return void
+	 */
+	public function test_refresh_needs_a_user_who_can_still_connect(): void {
+		$pair = $this->pair();
+		$user = get_userdata( $this->user );
+
+		$user->remove_role( 'administrator' );
+		$user->add_role( 'editor' );
+		$this->assertOauthError( Tokens::refresh( array( 'refresh_token' => $pair['refresh_token'] ), self::NOW + 1 ), 'invalid_grant', 400, 'Capability lost' );
+		$this->assertNull( $this->token_row( $pair['refresh_token'] )['used_at'], 'The refused refresh leaves the token unused' );
+		$this->assertNull( $this->rows( Schema::grants_table() )[0]['revoked_at'], 'Refused, not revoked' );
+
+		$user->remove_role( 'editor' );
+		$user->add_role( 'administrator' );
+		$this->assertIsArray( Tokens::refresh( array( 'refresh_token' => $pair['refresh_token'] ), self::NOW + 2 ), 'Capability back' );
+	}
+
+	/**
+	 * A user who is gone, or no longer on this site, cannot refresh (PRD E326). A gone user is refused even
+	 * while the request runs as a super admin: core checks an anonymous user against the current one.
+	 *
+	 * @return void
+	 */
+	public function test_refresh_refuses_a_missing_or_removed_user(): void {
+		$pair  = $this->pair();
+		$admin = self::factory()->user->create( array( 'role' => 'administrator' ) );
+		wp_set_current_user( $admin );
+		if ( is_multisite() ) {
+			grant_super_admin( $admin );
+		}
+
+		$this->sql( 'UPDATE {grants} SET user_id = ' . ( $this->user + 1000 ) );
+		$this->assertOauthError( Tokens::refresh( array( 'refresh_token' => $pair['refresh_token'] ), self::NOW + 1 ), 'invalid_grant', 400, 'User gone' );
+		wp_set_current_user( 0 );
+
+		$this->sql( 'UPDATE {grants} SET user_id = ' . $this->user );
+		if ( is_multisite() ) {
+			global $wpdb;
+
+			// Membership ends without the removal hook, which would revoke the grant first (Lifecycle).
+			delete_user_meta( $this->user, $wpdb->get_blog_prefix() . 'capabilities' );
+			$this->assertOauthError( Tokens::refresh( array( 'refresh_token' => $pair['refresh_token'] ), self::NOW + 1 ), 'invalid_grant', 400, 'Removed from the site' );
+
+			grant_super_admin( $this->user );
+			$this->assertIsArray( Tokens::refresh( array( 'refresh_token' => $pair['refresh_token'] ), self::NOW + 2 ), 'Super admin without membership' );
+			revoke_super_admin( $this->user );
+			return;
+		}
+
+		$this->assertIsArray( Tokens::refresh( array( 'refresh_token' => $pair['refresh_token'] ), self::NOW + 2 ), 'User back' );
+	}
+
+	/**
+	 * The retry grace issues a pair, so it too needs a user who can still connect (PRD E326).
+	 *
+	 * @return void
+	 */
+	public function test_no_retry_for_a_user_who_lost_the_capability(): void {
+		$first = $this->pair();
+		$this->assertIsArray( Tokens::refresh( array( 'refresh_token' => $first['refresh_token'] ), self::NOW + 10 ) );
+
+		get_userdata( $this->user )->set_role( 'editor' );
+		$this->assertOauthError( Tokens::refresh( array( 'refresh_token' => $first['refresh_token'] ), self::NOW + 11 ), 'invalid_grant', 400, 'Retry refused' );
+		$this->assertCount( 4, $this->rows( Schema::tokens_table() ), 'No new pair' );
 	}
 
 	/**

@@ -27,12 +27,18 @@
  *   wpdb::$last_result (:138). get_row() returns null in both cases, so it cannot tell a missing token
  *   from a broken database.
  * - wpdb::prepare(): wp-includes/class-wpdb.php:1458.
+ * - Refresh re-checks the grant's user (PRD E326): user_can() wp-includes/capabilities.php:1010. For a user
+ *   that is gone it checks an anonymous user (:1015-1019), and on multisite has_cap() then asks
+ *   is_super_admin( 0 ) (wp-includes/class-wp-user.php:796), which falls back to the current user
+ *   (capabilities.php:1178-1179); hence get_userdata() first (wp-includes/pluggable.php:83). A user
+ *   removed from a site has no role there, so user_can() is false without a membership check.
  *
  * @package ShapedKit
  */
 
 namespace ShapedKit\Oauth;
 
+use ShapedKit\Admin\AuthorizePage;
 use ShapedKit\Audit\LogListener;
 use WP_Error;
 
@@ -334,7 +340,7 @@ final class Tokens {
 		$found = $wpdb->query(
 			$wpdb->prepare(
 				"SELECT t.id, t.grant_id, t.resource, t.scope, t.expires_at, t.used_at, t.revoked_at,
-					g.client_id, g.activated_at, g.absolute_expires_at, g.revoked_at AS grant_revoked_at
+					g.client_id, g.user_id, g.activated_at, g.absolute_expires_at, g.revoked_at AS grant_revoked_at
 				FROM {$tokens} t
 				INNER JOIN {$grants} g ON g.id = t.grant_id
 				WHERE t.token_hash = %s AND t.kind = 'refresh'
@@ -357,6 +363,12 @@ final class Tokens {
 
 		if ( '' !== $target && $target !== (string) $row->resource ) {
 			return self::oauth_error( 'invalid_target', __( 'The resource does not match the one this token was issued for.', 'shaped-kit' ) );
+		}
+
+		// The same user rule as every MCP call (BearerAuth). Checked before the retry path, which issues a
+		// pair, and before the atomic use, so the token works again if the capability comes back.
+		if ( ! self::user_can_connect( (int) $row->user_id ) ) {
+			return self::invalid_grant();
 		}
 
 		if ( null !== $row->used_at ) {
@@ -698,6 +710,16 @@ final class Tokens {
 	 */
 	private static function invalid_grant(): WP_Error {
 		return self::oauth_error( 'invalid_grant', __( 'The code or refresh token is invalid, expired or revoked.', 'shaped-kit' ) );
+	}
+
+	/**
+	 * Whether a grant's user still exists and holds the connect capability on this site.
+	 *
+	 * @param int $user_id Grant's user.
+	 * @return bool
+	 */
+	private static function user_can_connect( int $user_id ): bool {
+		return false !== get_userdata( $user_id ) && user_can( $user_id, AuthorizePage::capability() );
 	}
 
 	/**
