@@ -16,7 +16,9 @@ use ShapedKit\Oauth\Lifecycle;
 use ShapedKit\Oauth\Policy;
 use ShapedKit\Oauth\Schema;
 use ShapedKit\Oauth\WellKnown;
+use ShapedKit\Rest\McpController;
 use ShapedKit\Rest\OauthController;
+use WpOrg\Requests\Utility\CaseInsensitiveDictionary;
 
 /**
  * Runs inside real WordPress with the plugin loaded as on a live site.
@@ -830,6 +832,87 @@ final class OauthLifecycleIntegrationTest extends WP_UnitTestCase {
 	}
 
 	/**
+	 * Real WordPress HTTP responses wrap headers in CaseInsensitiveDictionary (and may repeat a header as an
+	 * array), and loopback_as rejects another handler's metadata even when it answers 200.
+	 *
+	 * @return void
+	 */
+	public function test_self_checks_read_dictionary_headers_and_verify_as_metadata(): void {
+		update_option( 'home', 'https://site.example' );
+		update_option( 'siteurl', 'https://site.example' );
+		update_option( 'permalink_structure', '/%postname%/' );
+		update_option( Endpoint::OPTION_ENABLED, '0' );
+		$products = static function ( $products ) {
+			$products[] = array(
+				'slug'        => 'demo',
+				'name'        => 'Demo',
+				'mcp_enabled' => true,
+			);
+			return $products;
+		};
+		add_filter( 'shaped_kit/products', $products );
+
+		$override = array();
+		$stub     = function ( $preempt, $args, $url ) use ( &$override ) {
+			if ( isset( $override['as'] ) && false !== strpos( $url, WellKnown::AS_PATH ) ) {
+				return $override['as'];
+			}
+			if ( isset( $override['mcp'] ) && false === strpos( $url, WellKnown::PRM_PATH ) && false === strpos( $url, WellKnown::AS_PATH ) && false === strpos( $url, OauthController::TOKEN_ROUTE ) ) {
+				return $override['mcp'];
+			}
+
+			return $this->self_check_success( $preempt, $args, $url );
+		};
+
+		$request = new WP_REST_Request( 'POST', '/shaped-kit/v1' . OauthController::SETTINGS_ROUTE );
+		$request->set_param( 'enabled', true );
+		add_filter( 'pre_http_request', $stub, 10, 3 );
+
+		$override['mcp'] = array(
+			'response' => array( 'code' => 401 ),
+			'body'     => '{}',
+			'headers'  => new CaseInsensitiveDictionary(
+				array(
+					'WWW-Authenticate' => array( 'Basic realm="x"', 'Bearer resource_metadata="https://site.example/wp-json/shaped-kit/v1/oauth/protected-resource/demo"' ),
+				)
+			),
+		);
+		$response        = OauthController::save_settings( $request );
+		$this->assertNotWPError( $response );
+		$this->assertTrue( Endpoint::enabled() );
+
+		update_option( Endpoint::OPTION_ENABLED, '0' );
+		$override['mcp'] = array(
+			'response' => array( 'code' => 401 ),
+			'body'     => '{}',
+			'headers'  => new CaseInsensitiveDictionary( array( 'WWW-Authenticate' => 'Bearer realm="other"' ) ),
+		);
+		$missing         = OauthController::save_settings( $request );
+		$this->assertWPError( $missing );
+		$this->assertSame( 'missing_challenge', $missing->get_error_data()['checks']['loopback_mcp']['code'] );
+		$this->assertFalse( $missing->get_error_data()['checks']['loopback_mcp']['ok'] );
+
+		$override['mcp'] = null;
+		$override['as']  = array(
+			'response' => array( 'code' => 200 ),
+			'body'     => wp_json_encode(
+				array(
+					'issuer'         => 'https://site.example',
+					'token_endpoint' => 'https://site.example/wp-json/shaped-spike/token',
+				)
+			),
+			'headers'  => new CaseInsensitiveDictionary(),
+		);
+		$wrong_as        = OauthController::save_settings( $request );
+		remove_filter( 'pre_http_request', $stub, 10 );
+		remove_filter( 'shaped_kit/products', $products );
+		$this->assertWPError( $wrong_as );
+		$this->assertSame( 'unexpected_metadata', $wrong_as->get_error_data()['checks']['loopback_as']['code'] );
+		$this->assertFalse( $wrong_as->get_error_data()['checks']['loopback_as']['ok'] );
+		$this->assertFalse( Endpoint::enabled() );
+	}
+
+	/**
 	 * The normal self-check answers, except a request carrying the foreign Host gets $this->spoofed.
 	 *
 	 * @param mixed  $preempt Preempted response.
@@ -876,8 +959,13 @@ final class OauthLifecycleIntegrationTest extends WP_UnitTestCase {
 		if ( false !== strpos( $url, WellKnown::AS_PATH ) ) {
 			return array(
 				'response' => array( 'code' => 200 ),
-				'body'     => '{}',
-				'headers'  => array(),
+				'body'     => wp_json_encode(
+					array(
+						'issuer'         => Endpoint::issuer(),
+						'token_endpoint' => Endpoint::rest_url( McpController::REST_NAMESPACE . OauthController::TOKEN_ROUTE ),
+					)
+				),
+				'headers'  => new CaseInsensitiveDictionary(),
 			);
 		}
 
@@ -885,14 +973,14 @@ final class OauthLifecycleIntegrationTest extends WP_UnitTestCase {
 			return array(
 				'response' => array( 'code' => 200 ),
 				'body'     => wp_json_encode( array( 'resource' => Endpoint::endpoint_url( 'demo' ) ) ),
-				'headers'  => array(),
+				'headers'  => new CaseInsensitiveDictionary(),
 			);
 		}
 
 		return array(
 			'response' => array( 'code' => 401 ),
 			'body'     => '{}',
-			'headers'  => array( 'www-authenticate' => 'Bearer resource_metadata="x"' ),
+			'headers'  => new CaseInsensitiveDictionary( array( 'WWW-Authenticate' => 'Bearer resource_metadata="x"' ) ),
 		);
 	}
 }

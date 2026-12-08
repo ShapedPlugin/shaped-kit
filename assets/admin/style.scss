@@ -693,12 +693,12 @@
 
 	.shaped-kit-oauth-checks,
 	.shaped-kit-oauth-confirmation {
-		p {
+		p:not(.shaped-kit-oauth-inline-notice) {
 			margin: 0 0 10px;
 			line-height: 1.5;
 		}
 
-		p:last-child {
+		p:not(.shaped-kit-oauth-inline-notice):last-child {
 			margin-bottom: 0;
 		}
 
@@ -712,7 +712,7 @@
 	}
 
 	.shaped-kit-oauth-inline-notice {
-		margin-top: 10px;
+		margin: 12px 0 0;
 	}
 
 	.shaped-kit-oauth-warning {

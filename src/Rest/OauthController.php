@@ -50,6 +50,7 @@ use ShapedKit\Oauth\Registration;
 use ShapedKit\Oauth\Schema;
 use ShapedKit\Oauth\Tokens;
 use ShapedKit\Oauth\WellKnown;
+use Traversable;
 use WP_Error;
 use WP_REST_Request;
 use WP_REST_Response;
@@ -907,13 +908,16 @@ final class OauthController {
 		);
 
 		$issuer                = Endpoint::issuer();
+		$token_url             = Endpoint::rest_url( McpController::REST_NAMESPACE . self::TOKEN_ROUTE );
 		$as                    = self::remote_json( $issuer . WellKnown::AS_PATH, 'GET', $headers );
+		$as_status_ok          = ! is_wp_error( $as ) && 200 === $as['status'];
+		$as_metadata_ok        = $as_status_ok && ( $as['body']['issuer'] ?? '' ) === $issuer && ( $as['body']['token_endpoint'] ?? '' ) === $token_url;
 		$checks['loopback_as'] = array(
-			'ok'   => ! is_wp_error( $as ) && 200 === $as['status'],
-			'code' => is_wp_error( $as ) ? 'request_failed' : ( 200 === $as['status'] ? 'ok' : 'unexpected_status' ),
+			'ok'   => $as_metadata_ok,
+			'code' => is_wp_error( $as ) ? 'request_failed' : ( $as_metadata_ok ? 'ok' : ( $as_status_ok ? 'unexpected_metadata' : 'unexpected_status' ) ),
 		);
 
-		$token                    = self::remote_json( Endpoint::rest_url( McpController::REST_NAMESPACE . self::TOKEN_ROUTE ), 'POST', $headers );
+		$token                    = self::remote_json( $token_url, 'POST', $headers );
 		$checks['loopback_token'] = array(
 			'ok'   => ! is_wp_error( $token ) && 400 === $token['status'] && is_array( $token['body'] ) && isset( $token['body']['error'] ),
 			'code' => is_wp_error( $token ) ? 'request_failed' : ( 400 === $token['status'] && is_array( $token['body'] ) && isset( $token['body']['error'] ) ? 'ok' : 'unexpected_status' ),
@@ -937,9 +941,11 @@ final class OauthController {
 			);
 		} else {
 			$mcp                    = self::remote_json( Endpoint::endpoint_url( $product['slug'] ), 'GET', $headers );
+			$mcp_status_ok          = ! is_wp_error( $mcp ) && 401 === $mcp['status'];
+			$mcp_challenge_ok       = $mcp_status_ok && false !== strpos( strtolower( (string) ( $mcp['headers']['www-authenticate'] ?? '' ) ), 'resource_metadata=' );
 			$checks['loopback_mcp'] = array(
-				'ok'   => ! is_wp_error( $mcp ) && 401 === $mcp['status'] && false !== strpos( strtolower( (string) ( $mcp['headers']['www-authenticate'] ?? '' ) ), 'resource_metadata=' ),
-				'code' => is_wp_error( $mcp ) ? 'request_failed' : ( 401 === $mcp['status'] ? 'ok' : 'unexpected_status' ),
+				'ok'   => $mcp_challenge_ok,
+				'code' => is_wp_error( $mcp ) ? 'request_failed' : ( $mcp_challenge_ok ? 'ok' : ( $mcp_status_ok ? 'missing_challenge' : 'unexpected_status' ) ),
 			);
 
 			$resource = Endpoint::endpoint_url( $product['slug'] );
@@ -987,10 +993,19 @@ final class OauthController {
 			return $response;
 		}
 
+		$raw_headers = wp_remote_retrieve_headers( $response );
+		$headers     = array();
+		if ( $raw_headers instanceof Traversable || is_array( $raw_headers ) ) {
+			// Core wraps headers in CaseInsensitiveDictionary (protected $data), so (array) loses the keys.
+			foreach ( $raw_headers as $name => $value ) {
+				$headers[ strtolower( (string) $name ) ] = is_array( $value ) ? implode( ', ', $value ) : (string) $value;
+			}
+		}
+
 		$body = json_decode( (string) wp_remote_retrieve_body( $response ), true );
 		return array(
 			'status'  => (int) wp_remote_retrieve_response_code( $response ),
-			'headers' => (array) wp_remote_retrieve_headers( $response ),
+			'headers' => $headers,
 			'body'    => is_array( $body ) ? $body : array(),
 		);
 	}
