@@ -98,16 +98,16 @@ if ( ! function_exists( 'shaped_kit_uninstall_site' ) ) {
 // 2. Multisite vs Single-Site clean removal.
 if ( is_multisite() ) {
 	// `number` 0 lifts the default cap of 100 sites, so every site on a large network is cleaned (E232).
-	$site_ids = get_sites(
+	$shaped_kit_site_ids = get_sites(
 		array(
 			'fields' => 'ids',
 			'number' => 0,
 		)
 	);
 
-	if ( is_array( $site_ids ) ) {
-		foreach ( $site_ids as $site_id ) {
-			switch_to_blog( (int) $site_id );
+	if ( is_array( $shaped_kit_site_ids ) ) {
+		foreach ( $shaped_kit_site_ids as $shaped_kit_site_id ) {
+			switch_to_blog( (int) $shaped_kit_site_id );
 			shaped_kit_uninstall_site();
 			restore_current_blog();
 		}

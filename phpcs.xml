@@ -9,6 +9,7 @@
 		is not ours to fix.
 	-->
 	<file>shaped-kit.php</file>
+	<file>uninstall.php</file>
 	<file>src</file>
 	<file>tests</file>
 
