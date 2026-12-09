@@ -7,6 +7,7 @@
  * @package ShapedKit
  */
 
+use ShapedKit\Oauth\Authorization;
 use ShapedKit\Oauth\ClientMetadata;
 use ShapedKit\Oauth\Clients;
 use ShapedKit\Oauth\RemoteGuard;
@@ -566,6 +567,29 @@ final class OauthClientMetadataIntegrationTest extends WP_UnitTestCase {
 		$this->assertSame( ClientMetadata::CACHE_MIN, ClientMetadata::cache_lifetime( '' ) );
 		$this->assertSame( ClientMetadata::CACHE_MIN, ClientMetadata::cache_lifetime( 'private, s-maxage=90000' ) );
 		$this->assertSame( 7200, ClientMetadata::cache_lifetime( array( 'public', 'max-age=7200' ) ) );
+	}
+
+	/**
+	 * Review R2-06: `no-store` and `no-cache` are kept only for the sign-in in progress, whatever max-age says,
+	 * so the next authorization fetches the document again. Only whole directive names count.
+	 *
+	 * @return void
+	 */
+	public function test_no_store_and_no_cache_keep_the_document_for_one_sign_in(): void {
+		$short = ClientMetadata::NO_STORE_LIFETIME;
+		foreach ( array( 'no-store', 'no-cache', 'NO-STORE', 'public, max-age=7200, no-store', 'no-cache , max-age=86400', 'no-cache="set-cookie", max-age=7200' ) as $header ) {
+			$this->assertSame( $short, ClientMetadata::cache_lifetime( $header ), $header );
+		}
+		$this->assertSame( $short, ClientMetadata::cache_lifetime( array( 'max-age=7200', 'no-store' ) ), 'Split header' );
+
+		foreach ( array( 'x-no-store, max-age=7200', 'max-age=7200, no-storex', 'max-age=7200, no-transform' ) as $header ) {
+			$this->assertSame( 7200, ClientMetadata::cache_lifetime( $header ), $header );
+		}
+
+		// Short enough that the next authorization fetches again (Clients::resolve() reuses a row only with
+		// REFRESH_WINDOW left), long enough for a pending request and its code to reach the token endpoint.
+		$this->assertLessThan( Clients::REFRESH_WINDOW, $short );
+		$this->assertGreaterThan( Authorization::PENDING_TTL + Authorization::CODE_TTL, $short );
 	}
 
 	/**

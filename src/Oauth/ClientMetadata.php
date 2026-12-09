@@ -49,6 +49,13 @@ final class ClientMetadata {
 	/** Maximum cache lifetime, in seconds (O3-2). */
 	public const CACHE_MAX = 86400;
 
+	/**
+	 * Lifetime of a document sent with `no-store` or `no-cache` (review R2-06; CIMD §6.2 asks the server to respect
+	 * cache headers). Under Clients::REFRESH_WINDOW, so the next authorization fetches it again; over a pending
+	 * request plus its code (Authorization::PENDING_TTL + CODE_TTL), so the sign-in in progress still finds the row.
+	 */
+	public const NO_STORE_LIFETIME = Clients::REFRESH_WINDOW - 1;
+
 	/** Time budget for the lookup and the request together, in seconds. */
 	public const TIMEOUT = 5;
 
@@ -235,14 +242,20 @@ final class ClientMetadata {
 	}
 
 	/**
-	 * Clamp a `Cache-Control` max-age to CACHE_MIN..CACHE_MAX; no max-age means CACHE_MIN (O3-2).
+	 * Clamp a `Cache-Control` max-age to CACHE_MIN..CACHE_MAX; no max-age means CACHE_MIN (O3-2). `no-store` or
+	 * `no-cache` anywhere in the list wins over max-age: NO_STORE_LIFETIME. Directives are a comma list, names
+	 * case-insensitive (RFC 9111 §5.2); a field-qualified `no-cache="..."` counts too, the stricter reading.
 	 *
 	 * @param mixed $header Header value or values.
 	 * @return int Seconds.
 	 */
 	public static function cache_lifetime( $header ): int {
 		$header = is_array( $header ) ? implode( ',', $header ) : (string) $header;
-		$age    = self::CACHE_MIN;
+		if ( preg_match( '/(?:^|,)\s*no-(?:store|cache)\s*(?:=|,|$)/i', $header ) ) {
+			return self::NO_STORE_LIFETIME;
+		}
+
+		$age = self::CACHE_MIN;
 		if ( preg_match( '/(?:^|,)\s*max-age\s*=\s*(\d+)/i', $header, $matches ) ) {
 			$age = (int) $matches[1];
 		}

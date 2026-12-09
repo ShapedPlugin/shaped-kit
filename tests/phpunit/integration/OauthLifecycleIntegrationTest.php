@@ -537,6 +537,81 @@ final class OauthLifecycleIntegrationTest extends WP_UnitTestCase {
 	}
 
 	/**
+	 * A grant left live by a switch-off whose revoke failed never comes back when OAuth is turned on again
+	 * (review R2-12): turning on revokes it first, and a failed revoke keeps OAuth off. Saving "on" while
+	 * already on clears nothing.
+	 *
+	 * @return void
+	 */
+	public function test_turning_on_clears_grants_left_from_before_and_fails_closed(): void {
+		global $wpdb;
+		update_option( 'home', 'https://site.example' );
+		update_option( 'siteurl', 'https://site.example' );
+		update_option( 'permalink_structure', '/%postname%/' );
+		Schema::install();
+		update_option( Endpoint::OPTION_ENABLED, '0' );
+		$grants = Schema::grants_table();
+		$live   = static function () use ( $wpdb, $grants ): int {
+			return (int) $wpdb->get_var( "SELECT COUNT(*) FROM {$grants} WHERE revoked_at IS NULL" ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching, WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- Fixed test table read.
+		};
+		$grant  = static function ( string $pending ) use ( $wpdb, $grants ): void {
+			// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery -- Test fixture insertion.
+			$wpdb->insert(
+				$grants,
+				array(
+					'client_id'           => 'skc-left',
+					'client_name'         => 'Left over',
+					'user_id'             => 1,
+					'pending_id'          => $pending,
+					'created_at'          => time(),
+					'activated_at'        => time(),
+					'absolute_expires_at' => time() + 3600,
+				)
+			);
+		};
+		$grant( 'left-1' );
+
+		$products = static function ( $products ) {
+			$products[] = array(
+				'slug'        => 'demo',
+				'name'        => 'Demo',
+				'mcp_enabled' => true,
+			);
+			return $products;
+		};
+		$break    = static function ( $query ) use ( $grants ) {
+			return str_replace( "UPDATE {$grants} SET revoked_at", 'UPDATE shaped_kit_missing_table SET revoked_at', $query );
+		};
+		$request  = new WP_REST_Request( 'POST', '/shaped-kit/v1' . OauthController::SETTINGS_ROUTE );
+		$request->set_param( 'enabled', true );
+		add_filter( 'shaped_kit/products', $products );
+		add_filter( 'pre_http_request', array( $this, 'self_check_success' ), 10, 3 );
+
+		add_filter( 'query', $break );
+		$suppress = $wpdb->suppress_errors();
+		$failed   = OauthController::save_settings( $request );
+		$wpdb->suppress_errors( $suppress );
+		remove_filter( 'query', $break );
+
+		$this->assertWPError( $failed );
+		$this->assertSame( 500, $failed->get_error_data()['status'] );
+		$this->assertSame( '0', get_option( Endpoint::OPTION_ENABLED ), 'A failed clear keeps OAuth off' );
+		$this->assertSame( 1, $live() );
+
+		$response = OauthController::save_settings( $request );
+		$this->assertNotWPError( $response );
+		$this->assertTrue( Endpoint::enabled() );
+		$this->assertSame( 0, $live(), 'The grant from before is revoked' );
+
+		$grant( 'while-on' );
+		$again = OauthController::save_settings( $request );
+		remove_filter( 'pre_http_request', array( $this, 'self_check_success' ), 10 );
+		remove_filter( 'shaped_kit/products', $products );
+		$this->assertNotWPError( $again );
+		$this->assertSame( 1, $live(), 'Saving on while on keeps live connections' );
+	}
+
+	/**
 	 * The settings say when OAuth is switched on but held off by an insecure stored address, read from the
 	 * stored options only, never the request (E357).
 	 *
@@ -714,6 +789,49 @@ final class OauthLifecycleIntegrationTest extends WP_UnitTestCase {
 		$this->assertSame( 200, $response->get_status() );
 		$this->assertSame( Policy::MODE_ONLY, get_option( Policy::OPTION )['mode'] );
 		$this->assertNotNull( $wpdb->get_var( 'SELECT revoked_at FROM ' . Schema::grants_table() . ' LIMIT 1' ) ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching, WordPress.DB.PreparedSQL.NotPrepared -- Fixed test table read.
+	}
+
+	/**
+	 * A policy change that affects more than a hundred apps can still be confirmed through the real route
+	 * (review R2-11: the confirmation list had a 100-item cap the affected list does not have).
+	 *
+	 * @return void
+	 */
+	public function test_a_policy_change_affecting_many_apps_can_be_confirmed(): void {
+		global $wpdb;
+		Schema::install();
+		$now     = time();
+		$ids     = array();
+		$clients = array();
+		$grants  = array();
+		for ( $i = 0; $i < 150; $i++ ) {
+			$id        = 'skc-many-' . $i;
+			$ids[]     = $id;
+			$clients[] = $wpdb->prepare( '(%s, %s, %s, %s, %s, %d)', hash( 'sha256', $id ), $id, 'App ' . $i, 'dcr', wp_json_encode( array( 'https://other.example/cb' ) ), $now );
+			$grants[]  = $wpdb->prepare( '(%s, %s, %d, %s, %s, %d, %d)', $id, 'App ' . $i, 1, 'https://site.example/wp-json/demo/mcp', 'many-' . $i, $now, $now );
+		}
+		// phpcs:disable WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching, WordPress.DB.PreparedSQL.NotPrepared, WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- Fixture rows, each prepared above.
+		$wpdb->query( 'INSERT INTO ' . Schema::clients_table() . ' (client_id_hash, client_id, client_name, type, redirect_uris, created_at) VALUES ' . implode( ',', $clients ) );
+		$wpdb->query( 'INSERT INTO ' . Schema::grants_table() . ' (client_id, client_name, user_id, resource, pending_id, created_at, activated_at) VALUES ' . implode( ',', $grants ) );
+		// phpcs:enable
+
+		wp_set_current_user( self::factory()->user->create( array( 'role' => 'administrator' ) ) );
+		if ( is_multisite() ) {
+			grant_super_admin( get_current_user_id() );
+		}
+		$request = new WP_REST_Request( 'POST', '/shaped-kit/v1' . OauthController::POLICY_ROUTE );
+		$request->set_param( 'mode', Policy::MODE_ONLY );
+		$request->set_param( 'origins', array( 'https://trusted.example' ) );
+
+		$asked = rest_do_request( $request );
+		$this->assertSame( 'confirmation_required', $asked->get_data()['code'] );
+		$this->assertCount( 150, $asked->get_data()['data']['affected_client_ids'] );
+
+		$request->set_param( 'confirm_tighten', true );
+		$request->set_param( 'affected_client_ids', array_reverse( $ids ) );
+		$saved = rest_do_request( $request );
+		$this->assertSame( 200, $saved->get_status(), wp_json_encode( $saved->get_data() ) );
+		$this->assertSame( '0', (string) $wpdb->get_var( 'SELECT COUNT(*) FROM ' . Schema::grants_table() . ' WHERE revoked_at IS NULL' ) ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching, WordPress.DB.PreparedSQL.NotPrepared -- Fixed test table read.
 	}
 
 	/**

@@ -368,7 +368,7 @@ final class OauthAuthorizePageIntegrationTest extends WP_UnitTestCase {
 	}
 
 	/**
-	 * The page is hidden, registered with `read`, and its load hook is the one admin.php fires.
+	 * The page is hidden, registered with the connect capability, and its load hook is the one admin.php fires.
 	 *
 	 * @return void
 	 */
@@ -380,7 +380,63 @@ final class OauthAuthorizePageIntegrationTest extends WP_UnitTestCase {
 
 		$this->assertArrayHasKey( 'admin_page_shaped-kit-authorize', $_registered_pages );
 		$this->assertNotFalse( has_action( 'load-admin_page_shaped-kit-authorize', array( AuthorizePage::class, 'on_load' ) ) );
-		$this->assertSame( 'read', $submenu[''][0][1] );
+		$this->assertSame( 'manage_options', $submenu[''][0][1] );
 		$this->assertSame( '', $submenu[''][0][0], 'No menu title: the page is not listed.' );
+	}
+
+	/**
+	 * The page gate is the configured connect capability, not `read` (review R2-10): a custom role that holds
+	 * it without `read` gets the page; a user without it is left to core's refusal, which a role with only
+	 * `read` now gets too.
+	 *
+	 * @return void
+	 */
+	public function test_the_page_gate_is_the_connect_capability(): void {
+		add_role( 'shaped_kit_connector', 'Connector', array( 'shaped_kit_connect' => true ) );
+		$custom = static function () {
+			return 'shaped_kit_connect';
+		};
+		add_filter( 'shaped_kit/oauth_connect_capability', $custom );
+
+		$connector = self::factory()->user->create( array( 'role' => 'shaped_kit_connector' ) );
+		$this->assertFalse( user_can( $connector, 'read' ), 'The custom role has no read' );
+		$this->assertTrue( $this->page_registered_for( $connector ), 'Custom role with the capability' );
+		$this->assertSame( 'consent', AuthorizePage::prepare( $this->get(), $connector, self::NOW )['type'] );
+
+		$subscriber = self::factory()->user->create( array( 'role' => 'subscriber' ) );
+		$this->assertFalse( $this->page_registered_for( $subscriber ), 'Read alone is not enough' );
+
+		remove_filter( 'shaped_kit/oauth_connect_capability', $custom );
+		remove_role( 'shaped_kit_connector' );
+
+		// Site membership still gates the page: an administrator removed from this site has no role here.
+		if ( is_multisite() ) {
+			$outsider = self::factory()->user->create( array( 'role' => 'administrator' ) );
+			remove_user_from_blog( $outsider, get_current_blog_id() );
+			$this->assertFalse( $this->page_registered_for( $outsider ), 'Non-member' );
+			grant_super_admin( $outsider );
+			$this->assertTrue( $this->page_registered_for( $outsider ), 'Super admin' );
+		}
+	}
+
+	/**
+	 * Register the page as a given user and report whether core registered it (true) or marked it as a page
+	 * the user may not open (false). Every supported core sets `$_wp_submenu_nopriv` for it
+	 * (wp-admin/includes/plugin.php:1518-1521); `$_wp_nopriv_pages` is newer than the test core.
+	 *
+	 * @param int $user_id User.
+	 * @return bool
+	 */
+	private function page_registered_for( int $user_id ): bool {
+		global $_registered_pages, $_wp_submenu_nopriv;
+
+		$_registered_pages  = array(); // phpcs:ignore WordPress.WP.GlobalVariablesOverride.Prohibited -- Core's page registry, reset for this check.
+		$_wp_submenu_nopriv = array(); // phpcs:ignore WordPress.WP.GlobalVariablesOverride.Prohibited -- Core's page registry, reset for this check.
+		wp_set_current_user( $user_id );
+		AuthorizePage::add_page();
+		$registered = isset( $_registered_pages['admin_page_shaped-kit-authorize'] );
+		$this->assertSame( ! $registered, isset( $_wp_submenu_nopriv[''][ AuthorizePage::SLUG ] ) );
+
+		return $registered;
 	}
 }

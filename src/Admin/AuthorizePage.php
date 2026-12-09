@@ -7,10 +7,14 @@
  * Gates, in order:
  * - Login: wp-admin/admin.php calls auth_redirect() for every request (admin.php:104), which sends a
  *   signed-out user to the login page and back with the query intact.
- * - Site membership: the page is registered with `read`, so core refuses a user without it, such as a
- *   non-member on multisite (user_can_access_admin_page(), wp-admin/includes/menu.php:375).
- * - The OAuth switch, then the capability of decision D-O10 (default `manage_options`; a super admin has
- *   every capability), with a plain message and nothing stored.
+ * - Capability: the page is registered with the connect capability of decision D-O10 (default
+ *   `manage_options`, or the one set in the dashboard), not `read`, so a custom role holding it without
+ *   `read` gets in (review R2-10). Core refuses everyone else before any Kit code runs, including a
+ *   non-member on multisite, who has no role there (a super admin has every capability):
+ *   add_submenu_page() marks the page nopriv (wp-admin/includes/plugin.php:1518-1521), then
+ *   user_can_access_admin_page() fails and admin.php answers 403 (wp-admin/includes/menu.php:389-398).
+ * - The OAuth switch, then the same capability again (prepare(), which tests and the decision share),
+ *   with a plain message and nothing stored.
  * - The request checks in Authorization, which either stores a pending row or answers with a redirect.
  *
  * Verified sources (C1):
@@ -97,7 +101,7 @@ final class AuthorizePage {
 	 * @return void
 	 */
 	public static function add_page(): void {
-		self::$hook_suffix = (string) add_submenu_page( '', __( 'Connect an app', 'shaped-kit' ), '', 'read', self::SLUG, array( __CLASS__, 'render_page' ) );
+		self::$hook_suffix = (string) add_submenu_page( '', __( 'Connect an app', 'shaped-kit' ), '', self::capability(), self::SLUG, array( __CLASS__, 'render_page' ) );
 
 		if ( '' !== self::$hook_suffix ) {
 			add_action( 'load-' . self::$hook_suffix, array( __CLASS__, 'on_load' ) );

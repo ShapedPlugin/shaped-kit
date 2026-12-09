@@ -797,6 +797,61 @@ final class OauthAuthorizationIntegrationTest extends WP_UnitTestCase {
 	}
 
 	/**
+	 * One user keeps at most PENDING_MAX undecided requests (review R2-13): each new one drops that user's
+	 * oldest undecided ones, expired included, so a flood of page loads never blocks the newest request and
+	 * never grows the table. Decided rows and other users' rows stay.
+	 *
+	 * @return void
+	 */
+	public function test_undecided_requests_are_capped_per_user_newest_kept(): void {
+		$this->assertSame( 10, Authorization::PENDING_MAX );
+		$table   = Schema::pending_table();
+		$decided = $this->open();
+		Authorization::decide( $decided, self::USER, true, '', self::NOW );
+		$other = Authorization::request( $this->params(), self::USER + 1, self::NOW );
+		$this->assertSame( 'consent', $other['type'] );
+
+		$ids = array();
+		for ( $i = 1; $i <= Authorization::PENDING_MAX + 5; $i++ ) {
+			// An hour apart, so the oldest are already expired: they count and go first.
+			$result = Authorization::request( $this->params(), self::USER, self::NOW + $i * 3600 );
+			$this->assertSame( 'consent', $result['type'], "Request {$i} is never blocked" );
+			$ids[] = $result['pending_id'];
+		}
+
+		$undecided = array();
+		$statuses  = array();
+		foreach ( $this->rows( $table ) as $row ) {
+			$statuses[ $row['id'] ] = $row['status'];
+			if ( (int) self::USER === (int) $row['user_id'] && 'pending' === $row['status'] ) {
+				$undecided[] = $row['id'];
+			}
+		}
+
+		$this->assertSame( array_slice( $ids, -Authorization::PENDING_MAX ), $undecided, 'The newest PENDING_MAX remain' );
+		$this->assertSame( 'approved', $statuses[ $decided ], 'A decided row stays' );
+		$this->assertSame( 'pending', $statuses[ $other['pending_id'] ], 'Another user is not touched' );
+
+		$last = Authorization::decide( end( $ids ), self::USER, true, '', self::NOW + ( Authorization::PENDING_MAX + 5 ) * 3600 );
+		$this->assertSame( 'redirect', $last['type'], 'The newest request still decides' );
+		$this->assertPageError( Authorization::decide( $ids[0], self::USER, true, '', self::NOW + 3600 ), 'not_found' );
+
+		// A failed trim stores nothing: the cap is never skipped.
+		global $wpdb;
+		$count = count( $this->rows( $table ) );
+		$break = static function ( $query ) use ( $table ) {
+			return str_replace( "DELETE FROM {$table}", 'DELETE FROM shaped_kit_missing_table', $query );
+		};
+		add_filter( 'query', $break );
+		$suppress = $wpdb->suppress_errors();
+		$failed   = Authorization::request( $this->params(), self::USER, self::NOW + 99999 );
+		$wpdb->suppress_errors( $suppress );
+		remove_filter( 'query', $break );
+		$this->assertPageError( $failed, 'oauth_server_error' );
+		$this->assertCount( $count, $this->rows( $table ) );
+	}
+
+	/**
 	 * A database failure is a server error and never a redirect with a code.
 	 *
 	 * @return void

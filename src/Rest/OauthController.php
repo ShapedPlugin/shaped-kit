@@ -309,10 +309,11 @@ final class OauthController {
 							'type'    => 'boolean',
 							'default' => false,
 						),
+						// No item cap: the list must equal the server's own affected list, which has no fixed size
+						// (review R2-11); the route is admin-only and the body is bounded by the server's post size.
 						'affected_client_ids' => array(
-							'type'     => 'array',
-							'default'  => array(),
-							'maxItems' => 100,
+							'type'    => 'array',
+							'default' => array(),
 						),
 					),
 				),
@@ -734,6 +735,12 @@ final class OauthController {
 				);
 			}
 
+			// No grant can start while the switch is off, so any still live predates it: a revoke that failed at
+			// switch-off would otherwise come back to life here (review R2-12). Already on: nothing to clear.
+			if ( ! Endpoint::switched_on() && ! Lifecycle::revoke_all() ) {
+				return new WP_Error( Tokens::ERROR_SERVER, __( 'Earlier OAuth connections could not be cleared, so OAuth stays off. Try again.', 'shaped-kit' ), array( 'status' => 500 ) );
+			}
+
 			if ( ! update_option( Endpoint::OPTION_ENABLED, '1' ) && ! Endpoint::switched_on() ) {
 				return new WP_Error( Tokens::ERROR_SERVER, __( 'The OAuth switch could not be turned on.', 'shaped-kit' ), array( 'status' => 500 ) );
 			}
@@ -870,7 +877,7 @@ final class OauthController {
 
 		if ( ! empty( $affected ) ) {
 			$confirmed_ids = $request->get_param( 'affected_client_ids' );
-			if ( ! is_array( $confirmed_ids ) || count( $confirmed_ids ) > 100 ) {
+			if ( ! is_array( $confirmed_ids ) ) {
 				return new WP_Error( 'invalid_affected_apps', __( 'The affected app list is invalid.', 'shaped-kit' ), array( 'status' => 400 ) );
 			}
 

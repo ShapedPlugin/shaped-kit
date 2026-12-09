@@ -51,6 +51,14 @@ final class Authorization {
 	public const CODE_TTL = 120;
 
 	/**
+	 * Undecided authorization requests kept per user (review R2-13). Every consent-page load stores one, and
+	 * another site can make a signed-in user's browser load that page, so the newest ones win and the oldest
+	 * go: a new request is never refused and the rows one user can hold stay bounded. The cost: such loads can
+	 * push out a request the user still has open, whose Allow then says to start again (nothing is granted).
+	 */
+	public const PENDING_MAX = 10;
+
+	/**
 	 * Check an authorization request and store it as a pending row.
 	 *
 	 * Returns a WP_Error to show on the page; `array( 'type' => 'redirect', 'url' => … )` for an error the
@@ -143,11 +151,29 @@ final class Authorization {
 			$resource = 1 === count( $live ) ? $live[0] : '';
 		}
 
+		$table = Schema::pending_table();
+
+		// Keep this user's newest PENDING_MAX - 1 undecided requests, expired ones included; the new one makes
+		// PENDING_MAX. Decided rows stay: a grant points at its row, and a repeated decision reads it. Two
+		// statements, not a self-referencing subquery, which the database refuses on a temporary table.
+		// phpcs:disable WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching, WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- Table name is the site prefix plus a constant; no cache on purpose.
+		$found = $wpdb->query( $wpdb->prepare( "SELECT created_at, id FROM {$table} WHERE user_id = %d AND status = 'pending' ORDER BY created_at DESC, id DESC LIMIT 1 OFFSET %d", $user_id, self::PENDING_MAX - 2 ) );
+		$keep  = 1 === $found && isset( $wpdb->last_result[0] ) ? $wpdb->last_result[0] : null;
+
+		if ( null !== $keep ) {
+			$found = $wpdb->query( $wpdb->prepare( "DELETE FROM {$table} WHERE user_id = %d AND status = 'pending' AND ( created_at < %d OR ( created_at = %d AND id < %s ) )", $user_id, $keep->created_at, $keep->created_at, $keep->id ) );
+		}
+		// phpcs:enable
+
+		if ( false === $found ) {
+			return self::server_error();
+		}
+
 		$pending_id = bin2hex( random_bytes( 16 ) );
 
 		// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery -- Custom table; nothing to cache.
 		$stored = $wpdb->insert(
-			Schema::pending_table(),
+			$table,
 			array(
 				'id'             => $pending_id,
 				'client_id'      => $client['client_id'],

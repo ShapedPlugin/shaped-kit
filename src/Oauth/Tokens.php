@@ -157,7 +157,7 @@ final class Tokens {
 		// phpcs:disable WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching, WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- Table names are the site prefix plus constants; no cache on purpose.
 		$found = $wpdb->query(
 			$wpdb->prepare(
-				"SELECT t.id, t.used_at, t.grant_id, t.resource, t.scope, g.user_id, g.client_name, g.last_used_at
+				"SELECT t.id, t.used_at, t.grant_id, t.resource, t.scope, g.client_id, g.user_id, g.client_name, g.last_used_at
 				FROM {$tokens} t
 				INNER JOIN {$grants} g ON g.id = t.grant_id
 				WHERE t.token_hash = %s
@@ -184,6 +184,15 @@ final class Tokens {
 		// Compared in PHP: a case-insensitive collation would match `/Demo/mcp` to `/demo/mcp`, and its
 		// padding rule would match a trailing space.
 		if ( null === $row || $endpoint !== (string) $row->resource ) {
+			return self::invalid();
+		}
+
+		$trusted = self::client_trusted( (string) $row->client_id );
+		if ( is_wp_error( $trusted ) ) {
+			return $trusted;
+		}
+
+		if ( ! $trusted ) {
 			return self::invalid();
 		}
 
@@ -374,6 +383,16 @@ final class Tokens {
 		// The same user rule as every MCP call (BearerAuth). Checked before the retry path, which issues a
 		// pair, and before the atomic use, so the token works again if the capability comes back.
 		if ( ! self::user_can_connect( (int) $row->user_id ) ) {
+			return self::invalid_grant();
+		}
+
+		// The trust policy, like the user rule: refused without using the token (review R2-01).
+		$trusted = self::client_trusted( (string) $row->client_id );
+		if ( is_wp_error( $trusted ) ) {
+			return $trusted;
+		}
+
+		if ( ! $trusted ) {
 			return self::invalid_grant();
 		}
 
@@ -727,6 +746,44 @@ final class Tokens {
 	 */
 	private static function user_can_connect( int $user_id ): bool {
 		return false !== get_userdata( $user_id ) && user_can( $user_id, AuthorizePage::capability() );
+	}
+
+	/**
+	 * Whether the current trust policy still trusts a grant's client. Checked on every use, so a grant that
+	 * activated after a policy change's scan, or survived a failed revoke, is refused anyway (review R2-01).
+	 * Reads the raw registration row, as the policy scan does (OauthController::affected_policy_clients()):
+	 * Clients::find() drops an expired metadata cache, which would refuse a listed metadata-URL client between
+	 * fetches. A missing row has no redirect list, so a restrictive policy refuses it, as the scan does.
+	 *
+	 * @param string $client_id Grant's client id.
+	 * @return bool|WP_Error
+	 */
+	private static function client_trusted( string $client_id ) {
+		if ( Policy::MODE_ANY === Policy::current()['mode'] ) {
+			return true;
+		}
+
+		global $wpdb;
+
+		$table = Schema::clients_table();
+
+		// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching, WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- Table name is the site prefix plus a constant; no cache on purpose.
+		$found = $wpdb->query( $wpdb->prepare( "SELECT client_id, type, redirect_uris FROM {$table} WHERE client_id_hash = %s LIMIT 1", hash( 'sha256', $client_id ) ) );
+
+		if ( false === $found ) {
+			return self::server_error();
+		}
+
+		$row    = 1 === $found && isset( $wpdb->last_result[0] ) ? $wpdb->last_result[0] : null;
+		$client = array( 'client_id' => $client_id );
+
+		// Compared in PHP: the hash finds the row, and the column's collation must not decide equality.
+		if ( null !== $row && $client_id === (string) $row->client_id ) {
+			$client['type']          = (string) $row->type;
+			$client['redirect_uris'] = json_decode( (string) $row->redirect_uris, true );
+		}
+
+		return Policy::client_passes( $client );
 	}
 
 	/**

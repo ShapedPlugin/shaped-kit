@@ -966,6 +966,149 @@ final class OauthTokensIntegrationTest extends WP_UnitTestCase {
 	}
 
 	/**
+	 * Set a restrictive trust policy.
+	 *
+	 * @param string[] $origins   Allowed redirect origins.
+	 * @param string[] $cimd_urls Allowed metadata URLs.
+	 * @return void
+	 */
+	private function only( array $origins, array $cimd_urls = array() ): void {
+		update_option(
+			Policy::OPTION,
+			array(
+				'mode'      => Policy::MODE_ONLY,
+				'origins'   => $origins,
+				'cimd_urls' => $cimd_urls,
+			)
+		);
+	}
+
+	/**
+	 * Every use of a connection re-checks the trust policy in force (review R2-01): a tighter policy refuses
+	 * the access and the refresh token without using or revoking anything, and a policy that trusts the app
+	 * again lets both work.
+	 *
+	 * @return void
+	 */
+	public function test_validation_and_refresh_follow_the_current_trust_policy(): void {
+		$pair = $this->pair();
+
+		$this->only( array( 'https://trusted.example' ) );
+		$this->assertInvalid( Tokens::validate( $pair['access_token'], self::RESOURCE, self::NOW + 1 ) );
+		$this->assertOauthError( $this->refresh( $pair['refresh_token'], self::NOW + 1 ), 'invalid_grant', 400, 'Refresh under a tighter policy' );
+		$this->assertNull( $this->token_row( $pair['access_token'] )['used_at'], 'The refused access token is not marked used' );
+		$this->assertNull( $this->token_row( $pair['refresh_token'] )['used_at'], 'The refused refresh token is not used up' );
+		$this->assertNull( $this->rows( Schema::grants_table() )[0]['revoked_at'], 'Refused, not revoked' );
+
+		$this->only( array( 'https://app.example' ) );
+		$this->assertIsArray( Tokens::validate( $pair['access_token'], self::RESOURCE, self::NOW + 2 ) );
+		$this->assertIsArray( $this->refresh( $pair['refresh_token'], self::NOW + 2 ) );
+	}
+
+	/**
+	 * The race the policy scan cannot see (review R2-01): the exchange passes the policy check, the owner
+	 * tightens the policy and scans before the grant activates, and the grant activates anyway. Its tokens
+	 * are still refused.
+	 *
+	 * @return void
+	 */
+	public function test_a_grant_activated_after_a_policy_change_cannot_be_used(): void {
+		$code   = $this->code();
+		$grants = Schema::grants_table();
+		$change = function ( $query ) use ( $grants, &$change ) {
+			if ( 0 === strpos( $query, "UPDATE {$grants} SET activated_at" ) ) {
+				remove_filter( 'query', $change );
+				$this->only( array( 'https://trusted.example' ) );
+			}
+
+			return $query;
+		};
+		add_filter( 'query', $change );
+
+		$pair = Tokens::exchange_code( $this->exchange( $code ), self::NOW );
+
+		remove_filter( 'query', $change );
+		$this->assertIsArray( $pair, 'The exchange checked the policy before the change' );
+		$this->assertSame( Policy::MODE_ONLY, Policy::current()['mode'], 'The change happened mid-exchange' );
+		$this->assertInvalid( Tokens::validate( $pair['access_token'], self::RESOURCE, self::NOW + 1 ) );
+		$this->assertOauthError( $this->refresh( $pair['refresh_token'], self::NOW + 1 ), 'invalid_grant' );
+	}
+
+	/**
+	 * The registration is read raw, as the policy scan reads it: a listed metadata-URL client passes while
+	 * its metadata cache has expired, and a client with no registration row fails a restrictive policy.
+	 *
+	 * @return void
+	 */
+	public function test_the_policy_check_reads_the_raw_registration(): void {
+		global $wpdb;
+
+		$client = 'https://client.example/meta.json';
+		$token  = $this->token( array( 'client_id' => $client ) );
+
+		$this->only( array( 'https://client.example' ), array( $client ) );
+		$this->assertInvalid( Tokens::validate( $token, self::RESOURCE, self::NOW ) );
+
+		// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery -- Fixture row.
+		$wpdb->insert(
+			Schema::clients_table(),
+			array(
+				'client_id_hash'      => hash( 'sha256', $client ),
+				'client_id'           => $client,
+				'client_name'         => 'Metadata app',
+				'type'                => Clients::TYPE_CIMD,
+				'redirect_uris'       => wp_json_encode( array( 'http://127.0.0.1/cb' ) ),
+				'metadata_expires_at' => self::NOW - 1,
+				'created_at'          => self::NOW - 1000,
+			)
+		);
+		$this->assertIsArray( Tokens::validate( $token, self::RESOURCE, self::NOW ), 'Listed URL, expired cache' );
+
+		$this->only( array( 'https://client.example' ) );
+		$this->assertInvalid( Tokens::validate( $token, self::RESOURCE, self::NOW ) );
+	}
+
+	/**
+	 * Under the open default the check reads nothing more; under a restrictive policy a failed registration
+	 * read is a server error, never "invalid", and the refresh token is not used up.
+	 *
+	 * @return void
+	 */
+	public function test_the_policy_check_costs_nothing_when_open_and_fails_closed_on_a_database_error(): void {
+		global $wpdb;
+
+		$pair    = $this->pair();
+		$clients = Schema::clients_table();
+		$reads   = 0;
+		$count   = static function ( $query ) use ( $clients, &$reads ) {
+			$reads += false !== strpos( $query, "FROM {$clients}" ) ? 1 : 0;
+
+			return $query;
+		};
+		add_filter( 'query', $count );
+		$this->assertIsArray( Tokens::validate( $pair['access_token'], self::RESOURCE, self::NOW + 1 ) );
+		remove_filter( 'query', $count );
+		$this->assertSame( 0, $reads, 'No registration read under the open policy' );
+
+		$this->only( array( 'https://app.example' ) );
+		$break = static function ( $query ) use ( $clients ) {
+			return str_replace( "FROM {$clients}", 'FROM shaped_kit_missing_table', $query );
+		};
+		add_filter( 'query', $break );
+		$suppress = $wpdb->suppress_errors();
+
+		$validated = Tokens::validate( $pair['access_token'], self::RESOURCE, self::NOW + 2 );
+		$refreshed = $this->refresh( $pair['refresh_token'], self::NOW + 2 );
+
+		$wpdb->suppress_errors( $suppress );
+		remove_filter( 'query', $break );
+
+		$this->assertOauthError( $validated, Tokens::ERROR_SERVER, 500, 'Validate' );
+		$this->assertOauthError( $refreshed, Tokens::ERROR_SERVER, 500, 'Refresh' );
+		$this->assertNull( $this->token_row( $pair['refresh_token'] )['used_at'] );
+	}
+
+	/**
 	 * Reuse of a rotated refresh token revokes the grant when its answer was used, or after the window.
 	 *
 	 * @return void
