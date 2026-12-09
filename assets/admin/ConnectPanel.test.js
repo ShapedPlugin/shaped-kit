@@ -177,6 +177,9 @@ describe( 'hosted OAuth clients', () => {
 		expect( container.textContent ).toContain( 'python-httpx' );
 		expect( container.textContent ).toContain( 'Claude-User' );
 		expect( container.textContent ).toContain( 'Couldn’t register' );
+		expect( container.textContent ).toContain(
+			'allow both user agents for /wp-json/.'
+		);
 		expect( container.textContent ).not.toContain(
 			'If your CDN blocks AI bots'
 		);
@@ -293,9 +296,11 @@ describe( 'hosted OAuth clients', () => {
 			expect( text ).toContain( 'home.example.com' );
 			expect( text ).toContain( 'Blocked user agent: python-httpx' );
 			expect( text ).toContain( utcText( NOW - 120 ) );
-			expect( text ).toContain(
-				'/.well-known/*, /wp-json/* and /?rest_route='
-			);
+			// Every request the AI app's servers send lands under /wp-json/ (plan O4.12), so that is all to ask for.
+			expect( text ).toContain( 'Path to allow: /wp-json/*\n' );
+			expect( text ).not.toContain( '.well-known' );
+			expect( text ).not.toContain( 'rest_route' );
+			expect( alert.textContent ).toContain( 'on /wp-json/' );
 
 			await act( async () => button( /Copy message/ ).click() );
 			expect( writeText ).toHaveBeenCalledWith( text );

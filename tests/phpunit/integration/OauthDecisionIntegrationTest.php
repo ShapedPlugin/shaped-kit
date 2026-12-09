@@ -164,7 +164,7 @@ final class OauthDecisionIntegrationTest extends WP_UnitTestCase {
 
 		$this->assertSame( array( 'code', 'state', 'iss' ), array_keys( $query ) );
 		$this->assertSame( 'st-1', $query['state'] );
-		$this->assertSame( 'https://site.example', $query['iss'] );
+		$this->assertSame( 'https://site.example/wp-json/shaped-kit/v1/oauth', $query['iss'] );
 		$this->assertSame( 'no-store', $response->get_headers()['Cache-Control'] );
 		$this->assertSame( 'no-referrer', $response->get_headers()['Referrer-Policy'] );
 	}

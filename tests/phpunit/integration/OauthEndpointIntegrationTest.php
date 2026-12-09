@@ -294,7 +294,9 @@ final class OauthEndpointIntegrationTest extends WP_UnitTestCase {
 	}
 
 	/**
-	 * Issuer and Kit REST URLs come from the stored home URL, never the request; the issuer has no path.
+	 * Issuer, origin and Kit REST URLs come from the stored home URL, never the request. The origin has no
+	 * path even when home has one, since root well-known addresses are built from it; the issuer is the
+	 * Kit's OAuth path under the REST prefix (plan O4.12 P1).
 	 *
 	 * @return void
 	 */
@@ -304,7 +306,8 @@ final class OauthEndpointIntegrationTest extends WP_UnitTestCase {
 		$_SERVER['SERVER_NAME'] = 'evil.example';
 		$_SERVER['HTTPS']       = 'off';
 
-		$this->assertSame( 'https://site.example:8443', Endpoint::issuer() );
+		$this->assertSame( 'https://site.example:8443', Endpoint::origin() );
+		$this->assertSame( 'https://site.example:8443/blog/wp-json/shaped-kit/v1/oauth', Endpoint::issuer() );
 		$this->assertSame( 'https://site.example:8443/blog/wp-json/shaped-kit/v1/oauth/token', Endpoint::rest_url( 'shaped-kit/v1/oauth/token' ) );
 		$this->assertSame( 'https://site.example:8443/blog/wp-json/shaped-kit/v1/oauth/token', Endpoint::rest_url( '/shaped-kit/v1/oauth/token' ) );
 
@@ -313,12 +316,14 @@ final class OauthEndpointIntegrationTest extends WP_UnitTestCase {
 		};
 		add_filter( 'rest_url_prefix', $prefix );
 		$this->assertSame( 'https://site.example:8443/blog/api/shaped-kit/v1/oauth/token', Endpoint::rest_url( 'shaped-kit/v1/oauth/token' ) );
+		$this->assertSame( 'https://site.example:8443/blog/api/shaped-kit/v1/oauth', Endpoint::issuer() );
 		remove_filter( 'rest_url_prefix', $prefix );
 
 		$broken = static function () {
 			return 'not a url';
 		};
 		add_filter( 'pre_option_home', $broken );
+		$this->assertSame( '', Endpoint::origin() );
 		$this->assertSame( '', Endpoint::issuer() );
 		$this->assertSame( '', Endpoint::rest_url( 'shaped-kit/v1/oauth/token' ) );
 		remove_filter( 'pre_option_home', $broken );

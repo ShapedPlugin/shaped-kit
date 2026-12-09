@@ -26,7 +26,7 @@ final class OauthAuthorizationIntegrationTest extends WP_UnitTestCase {
 	const REDIRECT = 'https://app.example/cb';
 	const DEMO     = 'https://site.example/wp-json/demo/mcp';
 	const TWO      = 'https://site.example/wp-json/two/mcp';
-	const ISS      = 'https%3A%2F%2Fsite.example';
+	const ISS      = 'https%3A%2F%2Fsite.example%2Fwp-json%2Fshaped-kit%2Fv1%2Foauth';
 
 	/**
 	 * Products switched on, by slug.
@@ -398,7 +398,7 @@ final class OauthAuthorizationIntegrationTest extends WP_UnitTestCase {
 			$this->assertSame( 0, strpos( $result['url'], self::REDIRECT . '?error=' . $case[1] . '&' ), $label );
 			$query = $this->query( $result['url'] );
 			$this->assertSame( 'st-1', $query['state'], $label );
-			$this->assertSame( 'https://site.example', $query['iss'], $label );
+			$this->assertSame( 'https://site.example/wp-json/shaped-kit/v1/oauth', $query['iss'], $label );
 			$this->assertNotEmpty( $query['error_description'], $label );
 		}
 
@@ -417,7 +417,7 @@ final class OauthAuthorizationIntegrationTest extends WP_UnitTestCase {
 
 			$this->assertSame( 'invalid_request', $query['error'] );
 			$this->assertArrayNotHasKey( 'state', $query );
-			$this->assertSame( 'https://site.example', $query['iss'] );
+			$this->assertSame( 'https://site.example/wp-json/shaped-kit/v1/oauth', $query['iss'] );
 		}
 	}
 
@@ -503,7 +503,7 @@ final class OauthAuthorizationIntegrationTest extends WP_UnitTestCase {
 		$this->assertSame( 0, strpos( $result['url'], self::REDIRECT . '?code=' ) );
 		$this->assertMatchesRegularExpression( '/^[A-Za-z0-9_-]{43}$/', $query['code'] );
 		$this->assertSame( 'st-1', $query['state'] );
-		$this->assertSame( 'https://site.example', $query['iss'] );
+		$this->assertSame( 'https://site.example/wp-json/shaped-kit/v1/oauth', $query['iss'] );
 		$this->assertStringEndsWith( '&iss=' . self::ISS, $result['url'] );
 
 		$grants = $this->rows( Schema::grants_table() );

@@ -32,6 +32,8 @@
 namespace ShapedKit\Oauth;
 
 use ShapedKit\Mcp\ProductRegistry;
+use ShapedKit\Rest\McpController;
+use ShapedKit\Rest\OauthController;
 
 defined( 'ABSPATH' ) || exit;
 
@@ -140,12 +142,26 @@ final class Endpoint {
 	}
 
 	/**
-	 * The OAuth issuer: the stored home URL's origin, with no path (D-O6). Empty when the home URL has no
-	 * scheme or host.
+	 * The OAuth issuer: the Kit's OAuth path under the REST prefix, such as
+	 * `https://example.com/wp-json/shaped-kit/v1/oauth`. With a path, the MCP spec ("Authorization Server
+	 * Metadata Discovery") lets clients find the metadata at `{issuer}/.well-known/openid-configuration`,
+	 * under the REST prefix, which a host that blocks root `/.well-known/` still passes (plan O4.12 P1,
+	 * PRD E379). Empty when the home URL has no scheme or host.
 	 *
 	 * @return string
 	 */
 	public static function issuer(): string {
+		return self::rest_url( McpController::REST_NAMESPACE . OauthController::ISSUER_PATH );
+	}
+
+	/**
+	 * The stored home URL's origin (lower-case scheme and host, and the port), with no path. Root
+	 * `/.well-known/` addresses are built from it: RFC 8414 §3.1 and RFC 9728 §3.1 insert the well-known
+	 * segment between host and path. Empty when the home URL has no scheme or host.
+	 *
+	 * @return string
+	 */
+	public static function origin(): string {
 		return self::parsed( 'home' )['origin'];
 	}
 

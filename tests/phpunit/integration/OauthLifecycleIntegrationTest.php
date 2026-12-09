@@ -275,6 +275,9 @@ final class OauthLifecycleIntegrationTest extends WP_UnitTestCase {
 				'/shaped-kit/v1' . OauthController::REVOKE_ROUTE   => array( array( 'POST' ) ),
 				'/shaped-kit/v1' . AuthorizePage::DECISION_ROUTE   => array( array( 'POST' ) ),
 				'/shaped-kit/v1' . OauthController::METADATA_ROUTE => array( array( 'GET' ) ),
+				'/shaped-kit/v1' . OauthController::SERVER_METADATA_ROUTE => array( array( 'GET' ) ),
+				'/shaped-kit/v1' . OauthController::OPENID_ROUTE   => array( array( 'GET' ) ),
+				'/shaped-kit/v1' . OauthController::JWKS_ROUTE     => array( array( 'GET' ) ),
 				'/shaped-kit/v1' . OauthController::SETTINGS_ROUTE => array( array( 'GET' ), array( 'POST' ) ),
 				'/shaped-kit/v1' . OauthController::DISCOVERY_ROUTE => array( array( 'POST' ) ),
 				'/shaped-kit/v1' . OauthController::POLICY_ROUTE   => array( array( 'GET' ), array( 'POST' ) ),
@@ -283,6 +286,70 @@ final class OauthLifecycleIntegrationTest extends WP_UnitTestCase {
 			),
 			$oauth
 		);
+	}
+
+	/**
+	 * The issuer's appended metadata routes answer anonymous clients only while OAuth is on or under a
+	 * discovery credential, carry the same document as the root form, record the sign-in trace (not for the
+	 * key set), and match only their exact paths (plan O4.12, PRD E379, E380).
+	 *
+	 * @return void
+	 */
+	public function test_issuer_metadata_routes(): void {
+		update_option( 'home', 'https://site.example' );
+		update_option( 'siteurl', 'https://site.example' );
+		update_option( Endpoint::OPTION_ENABLED, '1' );
+		wp_set_current_user( 0 );
+		$get    = static function ( string $route, string $agent = 'probe' ) {
+			$request = new WP_REST_Request( 'GET', '/shaped-kit/v1' . $route );
+			$request->set_header( 'User-Agent', $agent );
+			return rest_do_request( $request );
+		};
+		$oauth  = '/oauth/.well-known/oauth-authorization-server';
+		$openid = '/oauth/.well-known/openid-configuration';
+
+		$this->assertSame( 'https://site.example/wp-json/shaped-kit/v1/oauth/.well-known/openid-configuration', OauthController::openid_url() );
+		$this->assertSame( WellKnown::server_metadata( Endpoint::issuer(), false ), $get( $oauth )->get_data() );
+		$this->assertSame( WellKnown::server_metadata( Endpoint::issuer(), true ), $get( $openid )->get_data() );
+		$this->assertSame( array( 'keys' => array() ), $get( '/oauth/jwks' )->get_data() );
+		$this->assertSame( 'max-age=300', $get( $openid )->get_headers()['Cache-Control'] );
+
+		foreach ( array( '/oauth/.well-known/x', '/oauth/xwell-known/openid-configuration', '/oauth/xwell-known/oauth-authorization-server', '/oauth/.well-known/openid-configuration/', '/oauth/jwksx' ) as $other ) {
+			$this->assertSame( 404, $get( $other )->get_status(), $other );
+		}
+
+		delete_option( AttemptTrace::PREFIX . 'server' );
+		$get( '/oauth/jwks', 'python-httpx/0.28.1' );
+		$this->assertFalse( get_option( AttemptTrace::PREFIX . 'server' ), 'The key set is not the sign-in step.' );
+		$get( $openid, 'python-httpx/0.28.1' );
+		$this->assertIsInt( get_option( AttemptTrace::PREFIX . 'server' ) );
+		delete_option( AttemptTrace::PREFIX . 'server' );
+		$get( $oauth, 'python-httpx/0.28.1' );
+		$this->assertIsInt( get_option( AttemptTrace::PREFIX . 'server' ) );
+		delete_option( AttemptTrace::PREFIX . 'server' );
+
+		update_option( Endpoint::OPTION_ENABLED, '0' );
+		foreach ( array( $oauth, $openid, '/oauth/jwks' ) as $route ) {
+			$this->assertSame( 404, $get( $route )->get_status(), 'Off: ' . $route );
+		}
+
+		$token = BrowserDiscovery::mint( 31 );
+		$_SERVER['HTTP_X_SHAPED_KIT_BROWSER_DISCOVERY'] = $token;
+		$this->assertSame( 200, $get( '/oauth/jwks' )->get_status() );
+		$this->assertFalse( BrowserDiscovery::passed( $token, 31, array( 'as' ) ), 'The key set records nothing.' );
+		$answer = $get( $openid );
+		$this->assertSame( 200, $answer->get_status() );
+		$this->assertSame( 'no-store', $answer->get_headers()['Cache-Control'], 'Never cached while off.' );
+		$this->assertTrue( BrowserDiscovery::passed( $token, 31, array( 'as' ) ) );
+		BrowserDiscovery::consume( $token );
+		unset( $_SERVER['HTTP_X_SHAPED_KIT_BROWSER_DISCOVERY'] );
+
+		$check = 'skcheck_' . str_repeat( 'e', 32 );
+		set_transient( 'shaped_kit_sc_' . hash( 'sha256', $check ), '1', 30 );
+		$_SERVER['HTTP_X_SHAPED_KIT_SELF_CHECK'] = $check;
+		$this->assertSame( 200, $get( $openid )->get_status(), 'The server self-check reads it while off.' );
+		unset( $_SERVER['HTTP_X_SHAPED_KIT_SELF_CHECK'] );
+		delete_transient( 'shaped_kit_sc_' . hash( 'sha256', $check ) );
 	}
 
 	/**
@@ -328,7 +395,7 @@ final class OauthLifecycleIntegrationTest extends WP_UnitTestCase {
 		$this->assertSame( 'https://site.example/wp-json/demo/mcp', $data['products'][0]['canonical_url'] );
 		$this->assertSame( 'https://site.example/wp-json/shaped-kit/v1/oauth/protected-resource/demo', $data['products'][0]['protected_resource_url'] );
 		$this->assertSame( 'https://site.example/.well-known/oauth-protected-resource/wp-json/demo/mcp', $data['products'][0]['path_inserted_resource_url'] );
-		$this->assertSame( 'https://site.example/.well-known/oauth-authorization-server', $data['products'][0]['authorization_server_url'] );
+		$this->assertSame( 'https://site.example/wp-json/shaped-kit/v1/oauth/.well-known/openid-configuration', $data['products'][0]['authorization_server_url'] );
 		$this->assertTrue( BrowserDiscovery::passed( $data['credential'], $user, array() ), 'The credential is live and bound to this administrator.' );
 		$this->assertFalse( BrowserDiscovery::passed( $data['credential'], $user + 1, array() ) );
 		remove_all_filters( 'shaped_kit/products' );
@@ -1230,10 +1297,10 @@ final class OauthLifecycleIntegrationTest extends WP_UnitTestCase {
 
 		$override = array();
 		$stub     = function ( $preempt, $args, $url ) use ( &$override ) {
-			if ( isset( $override['as'] ) && false !== strpos( $url, WellKnown::AS_PATH ) ) {
+			if ( isset( $override['as'] ) && false !== strpos( $url, WellKnown::OIDC_PATH ) ) {
 				return $override['as'];
 			}
-			if ( isset( $override['mcp'] ) && false === strpos( $url, WellKnown::PRM_PATH ) && false === strpos( $url, WellKnown::AS_PATH ) && false === strpos( $url, OauthController::TOKEN_ROUTE ) ) {
+			if ( isset( $override['mcp'] ) && false === strpos( $url, WellKnown::PRM_PATH ) && false === strpos( $url, WellKnown::OIDC_PATH ) && false === strpos( $url, OauthController::TOKEN_ROUTE ) ) {
 				return $override['mcp'];
 			}
 
@@ -1332,7 +1399,8 @@ final class OauthLifecycleIntegrationTest extends WP_UnitTestCase {
 			);
 		}
 
-		if ( false !== strpos( $url, WellKnown::AS_PATH ) ) {
+		// The self-check reads the issuer's OpenID form under the REST prefix (plan O4.12), never root paths.
+		if ( OauthController::openid_url() === $url ) {
 			return array(
 				'response' => array( 'code' => 200 ),
 				'body'     => wp_json_encode(
@@ -1345,7 +1413,8 @@ final class OauthLifecycleIntegrationTest extends WP_UnitTestCase {
 			);
 		}
 
-		if ( false !== strpos( $url, WellKnown::PRM_PATH ) ) {
+		// Root well-known addresses hang off the origin, never the issuer's path (RFC 9728 §3.1).
+		if ( 0 === strpos( $url, Endpoint::origin() . WellKnown::PRM_PATH . '/' ) ) {
 			return array(
 				'response' => array( 'code' => 200 ),
 				'body'     => wp_json_encode( array( 'resource' => Endpoint::endpoint_url( 'demo' ) ) ),

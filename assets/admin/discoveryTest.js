@@ -183,7 +183,7 @@ const metadataStep = async ( key, url, product, context ) => {
  * @param {string}   product.protected_resource_url     Metadata URL the challenge must name.
  * @param {string}   product.path_inserted_resource_url Metadata URL in its /.well-known/ form.
  * @param {string}   product.authorization_server_url   Authorization server metadata URL.
- * @param {string}   product.issuer                     Expected issuer.
+ * @param {string}   product.issuer                     Expected issuer, a URL with a path.
  * @param {string}   product.expected_resource          Expected resource.
  * @param {string}   credential                         Browser discovery credential.
  * @param {Object}   options                            Options.
@@ -270,11 +270,16 @@ export const testDiscovery = async (
 	} else if ( cached( server.response, mustBeFresh ) ) {
 		serverFailure = 'cached_answer';
 	} else if (
+		// The issuer has a path (`…/wp-json/shaped-kit/v1/oauth`), so it must match exactly and the
+		// endpoints only need the issuer's origin.
 		server.body.issuer !== product.issuer ||
+		! originOf( product.issuer ) ||
 		! [
 			server.body.authorization_endpoint,
 			server.body.token_endpoint,
-		].every( ( endpoint ) => originOf( endpoint ) === product.issuer )
+		].every(
+			( endpoint ) => originOf( endpoint ) === originOf( product.issuer )
+		)
 	) {
 		serverFailure = 'wrong_issuer';
 	}

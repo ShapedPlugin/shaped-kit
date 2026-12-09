@@ -128,7 +128,7 @@ final class OauthProtectedResourceIntegrationTest extends WP_UnitTestCase {
 		$this->assertSame(
 			array(
 				'resource'                 => 'https://site.example/wp-json/demo/mcp',
-				'authorization_servers'    => array( 'https://site.example' ),
+				'authorization_servers'    => array( 'https://site.example/wp-json/shaped-kit/v1/oauth' ),
 				'scopes_supported'         => array( 'mcp' ),
 				'bearer_methods_supported' => array( 'header' ),
 				'resource_name'            => 'Demo Tool on Shop',
@@ -218,7 +218,7 @@ final class OauthProtectedResourceIntegrationTest extends WP_UnitTestCase {
 		$data = $this->get( 'demo' )->get_data();
 
 		$this->assertSame( 'https://site.example:8443/wp-json/demo/mcp', $data['resource'] );
-		$this->assertSame( array( 'https://site.example:8443' ), $data['authorization_servers'] );
+		$this->assertSame( array( 'https://site.example:8443/wp-json/shaped-kit/v1/oauth' ), $data['authorization_servers'] );
 	}
 
 	/**

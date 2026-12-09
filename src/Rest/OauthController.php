@@ -1,6 +1,7 @@
 <?php
 /**
- * OAuth REST routes: the protected resource metadata document (RFC 9728) and the consent decision.
+ * OAuth REST routes: the protected resource metadata document (RFC 9728), the issuer's metadata in its
+ * appended forms (RFC 8414, OpenID Connect Discovery 1.0 §4.1; plan O4.12), and the consent decision.
  *
  * A product endpoint's 401 names the metadata document (TransportGuard). The client reads `resource` and
  * the authorization server from it, then signs in. That route is public by design: it is discovery, holds
@@ -67,6 +68,24 @@ final class OauthController {
 	 * Route of the metadata document under the Kit namespace. TransportGuard builds the same URL.
 	 */
 	const METADATA_ROUTE = '/oauth/protected-resource/(?P<slug>[a-z0-9][a-z0-9_-]*)';
+
+	/**
+	 * Path under the Kit namespace that the issuer gets (plan O4.12 P1). Its metadata routes follow.
+	 */
+	public const ISSUER_PATH = '/oauth';
+
+	/**
+	 * The issuer's metadata appended to its path, as REST routes (dots escaped: routes are regexes). The
+	 * OpenID form is the one the MCP spec lists for an issuer with a path that stays under the REST prefix,
+	 * so a host that blocks root `/.well-known/` cannot block it (PRD E379).
+	 */
+	public const SERVER_METADATA_ROUTE = '/oauth/\.well-known/oauth-authorization-server';
+
+	/** OpenID provider configuration of the issuer (OpenID Connect Discovery 1.0 §4.1). */
+	public const OPENID_ROUTE = '/oauth/\.well-known/openid-configuration';
+
+	/** The issuer's key set: always empty, the Kit signs no ID tokens (PRD E380). */
+	public const JWKS_ROUTE = '/oauth/jwks';
 
 	/**
 	 * Seconds a client may cache the document.
@@ -228,6 +247,23 @@ final class OauthController {
 				'permission_callback' => '__return_true',
 			)
 		);
+
+		foreach ( array(
+			self::SERVER_METADATA_ROUTE => 'server_metadata',
+			self::OPENID_ROUTE          => 'openid_configuration',
+			self::JWKS_ROUTE            => 'jwks',
+		) as $route => $callback ) {
+			register_rest_route(
+				McpController::REST_NAMESPACE,
+				$route,
+				array(
+					'methods'             => 'GET',
+					'callback'            => array( __CLASS__, $callback ),
+					// Public: discovery must work before the client has any credential (RFC 8414 §3).
+					'permission_callback' => '__return_true',
+				)
+			);
+		}
 
 		register_rest_route(
 			McpController::REST_NAMESPACE,
@@ -596,14 +632,14 @@ final class OauthController {
 			}
 
 			$metadata      = Endpoint::rest_url( McpController::REST_NAMESPACE . '/oauth/protected-resource/' . $entry['slug'] );
-			$path_metadata = Endpoint::issuer() . WellKnown::PRM_PATH . $path;
+			$path_metadata = Endpoint::origin() . WellKnown::PRM_PATH . $path;
 			$products[]    = array(
 				'slug'                       => $entry['slug'],
 				'name'                       => trim( wp_strip_all_tags( (string) $entry['name'] ) ),
 				'canonical_url'              => $resource,
 				'protected_resource_url'     => $metadata,
 				'path_inserted_resource_url' => $path_metadata,
-				'authorization_server_url'   => Endpoint::issuer() . WellKnown::AS_PATH,
+				'authorization_server_url'   => self::openid_url(),
 				'issuer'                     => Endpoint::issuer(),
 				'expected_resource'          => $resource,
 			);
@@ -980,7 +1016,7 @@ final class OauthController {
 
 		$issuer                = Endpoint::issuer();
 		$token_url             = Endpoint::rest_url( McpController::REST_NAMESPACE . self::TOKEN_ROUTE );
-		$as                    = self::remote_json( $issuer . WellKnown::AS_PATH, 'GET', $headers );
+		$as                    = self::remote_json( self::openid_url(), 'GET', $headers );
 		$as_status_ok          = ! is_wp_error( $as ) && 200 === $as['status'];
 		$as_metadata_ok        = $as_status_ok && ( $as['body']['issuer'] ?? '' ) === $issuer && ( $as['body']['token_endpoint'] ?? '' ) === $token_url;
 		$checks['loopback_as'] = array(
@@ -1020,7 +1056,7 @@ final class OauthController {
 			);
 
 			$resource = Endpoint::endpoint_url( $product['slug'] );
-			$prm_url  = $issuer . WellKnown::PRM_PATH . wp_parse_url( $resource, PHP_URL_PATH );
+			$prm_url  = Endpoint::origin() . WellKnown::PRM_PATH . wp_parse_url( $resource, PHP_URL_PATH );
 			$prm      = self::remote_json( $prm_url, 'GET', $headers );
 			$prm_ok   = ! is_wp_error( $prm ) && 200 === $prm['status'] && ( $prm['body']['resource'] ?? '' ) === $resource;
 
@@ -1351,6 +1387,88 @@ final class OauthController {
 	}
 
 	/**
+	 * The issuer's authorization server metadata, appended form.
+	 *
+	 * @param WP_REST_Request $request Request.
+	 * @return WP_REST_Response|WP_Error
+	 */
+	public static function server_metadata( WP_REST_Request $request ) {
+		return self::issuer_document( $request, 'oauth' );
+	}
+
+	/**
+	 * The issuer's OpenID provider configuration, appended form.
+	 *
+	 * @param WP_REST_Request $request Request.
+	 * @return WP_REST_Response|WP_Error
+	 */
+	public static function openid_configuration( WP_REST_Request $request ) {
+		return self::issuer_document( $request, 'openid' );
+	}
+
+	/**
+	 * The issuer's empty key set.
+	 *
+	 * @param WP_REST_Request $request Request.
+	 * @return WP_REST_Response|WP_Error
+	 */
+	public static function jwks( WP_REST_Request $request ) {
+		return self::issuer_document( $request, 'jwks' );
+	}
+
+	/**
+	 * URL of the issuer's OpenID provider configuration under the REST prefix.
+	 *
+	 * @return string
+	 */
+	public static function openid_url(): string {
+		return Endpoint::rest_url( McpController::REST_NAMESPACE . self::ISSUER_PATH . WellKnown::OIDC_PATH );
+	}
+
+	/**
+	 * Answer one of the issuer's documents under the same conditions as the root `/.well-known/` answers
+	 * (WellKnown::answer()): OAuth on, the server's self-check, or the browser discovery credential. 404
+	 * otherwise. Metadata answers record the sign-in trace and the browser test; the key set does not.
+	 *
+	 * @param WP_REST_Request $request  Request.
+	 * @param string          $document 'oauth', 'openid' or 'jwks'.
+	 * @return WP_REST_Response|WP_Error
+	 */
+	private static function issuer_document( WP_REST_Request $request, string $document ) {
+		$browser = ! Endpoint::enabled() && BrowserDiscovery::allowed();
+		$body    = null;
+
+		if ( Endpoint::enabled() || self::self_check_allowed() || $browser ) {
+			$body = 'jwks' === $document
+				? array( 'keys' => array() )
+				: WellKnown::server_metadata( Endpoint::issuer(), 'openid' === $document );
+		}
+
+		if ( null === $body ) {
+			return new WP_Error( 'rest_no_route', __( 'No route was found matching the URL and request method.', 'shaped-kit' ), array( 'status' => 404 ) );
+		}
+
+		$response = new WP_REST_Response( $body );
+		if ( Endpoint::enabled() ) {
+			$response->header( 'Cache-Control', 'max-age=' . self::MAX_AGE );
+		} else {
+			// Answered only under a credential while off: never cached for everyone (PRD E348).
+			foreach ( BrowserDiscovery::no_cache_headers() as $name => $value ) {
+				$response->header( $name, $value );
+			}
+		}
+
+		if ( 'jwks' !== $document ) {
+			AttemptTrace::record( 'server', (string) $request->get_header( 'user_agent' ), time() );
+			if ( $browser ) {
+				BrowserDiscovery::record( 'as' );
+			}
+		}
+
+		return $response;
+	}
+
+	/**
 	 * The protected resource metadata document for a switched-on product, or null. The REST route and the
 	 * `/.well-known/` path form both serve this one document, so the two can never differ.
 	 *
@@ -1366,8 +1484,7 @@ final class OauthController {
 			return null;
 		}
 
-		// The issuer is the site origin (D-O6: sites in a subfolder are not supported in v1).
-		$issuer = $parts['scheme'] . '://' . $parts['host'] . ( isset( $parts['port'] ) ? ':' . $parts['port'] : '' );
+		$issuer = Endpoint::issuer();
 		$site   = wp_strip_all_tags( wp_specialchars_decode( (string) get_option( 'blogname' ), ENT_QUOTES ) );
 
 		return array(

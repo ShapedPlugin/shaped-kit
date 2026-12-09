@@ -169,7 +169,7 @@ export const hostMessage = ( host, stop, since ) =>
 	sprintf(
 		/* translators: 1: site host name, 2: blocked user agent, 3: time in UTC. */
 		__(
-			'Hello,\n\nClaude (claude.ai) cannot connect to my site %1$s. Its requests are blocked before they reach WordPress.\n\nBlocked user agent: %2$s\nLast request that reached the site: %3$s\nPaths to allow: /.well-known/*, /wp-json/* and /?rest_route=\nClaude connects from the address range 160.79.104.0/21.\n\nPlease allow this user agent and address range for these paths, or tell me which firewall rule blocks them.\n\nThank you.',
+			'Hello,\n\nClaude (claude.ai) cannot connect to my site %1$s. Its requests are blocked before they reach WordPress.\n\nBlocked user agent: %2$s\nLast request that reached the site: %3$s\nPath to allow: /wp-json/*\nClaude connects from the address range 160.79.104.0/21.\n\nPlease allow this user agent and address range for this path, or tell me which firewall rule blocks them.\n\nThank you.',
 			'shaped-kit'
 		),
 		host,
@@ -482,7 +482,7 @@ export const HostedSetup = ( {
 						>
 							{ 'server' === stop
 								? __(
-										'Claude stopped before reading the sign-in settings. Your host is probably blocking Claude’s sign-in requests (user agent “python-httpx”) before they reach WordPress. Send your host the message below.',
+										'Claude stopped before reading the sign-in settings. This site serves them under /wp-json/, so your host is probably blocking Claude’s sign-in requests (user agent “python-httpx”) on /wp-json/ before they reach WordPress. Send your host the message below.',
 										'shaped-kit'
 								  )
 								: __(
@@ -532,7 +532,7 @@ export const HostedSetup = ( {
 						{ client === 'claude-web' && (
 							<li>
 								{ __(
-									'Claude signs in from its servers with the user agent “python-httpx” and calls tools with “Claude-User”. If your host or CDN blocks either one, Claude shows “Couldn’t register with … sign-in service” or “Couldn’t connect”, even though ChatGPT connects. Only your host can lift this: ask them to allow both user agents for /wp-json/ and /.well-known/.',
+									'Claude signs in from its servers with the user agent “python-httpx” and calls tools with “Claude-User”. If your host or CDN blocks either one, Claude shows “Couldn’t register with … sign-in service” or “Couldn’t connect”, even though ChatGPT connects. Only your host can lift this: ask them to allow both user agents for /wp-json/.',
 									'shaped-kit'
 								) }
 							</li>
@@ -546,7 +546,7 @@ export const HostedSetup = ( {
 						{ client !== 'claude-web' && (
 							<li>
 								{ __(
-									'If your CDN blocks AI bots, allow the client’s user agent or turn the blocking off for /wp-json/ and /.well-known/. Sign-in can then succeed while every later call fails before WordPress runs.',
+									'If your CDN blocks AI bots, allow the client’s user agent or turn the blocking off for /wp-json/. Sign-in can then succeed while every later call fails before WordPress runs.',
 									'shaped-kit'
 								) }
 							</li>

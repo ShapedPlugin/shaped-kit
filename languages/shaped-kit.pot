@@ -9,7 +9,7 @@ msgstr ""
 "MIME-Version: 1.0\n"
 "Content-Type: text/plain; charset=UTF-8\n"
 "Content-Transfer-Encoding: 8bit\n"
-"POT-Creation-Date: 2026-12-09T09:28:40+00:00\n"
+"POT-Creation-Date: 2026-12-09T10:45:19+00:00\n"
 "PO-Revision-Date: YEAR-MO-DA HO:MI+ZONE\n"
 "X-Generator: WP-CLI 2.12.0\n"
 "X-Domain: shaped-kit\n"
@@ -46,7 +46,7 @@ msgid "Signing in AI apps is switched off on this site."
 msgstr ""
 
 #: src/Admin/AuthorizePage.php:137
-#: src/Rest/OauthController.php:1411
+#: src/Rest/OauthController.php:1528
 msgid "Your account cannot connect AI apps on this site."
 msgstr ""
 
@@ -210,7 +210,7 @@ msgstr ""
 
 #: src/Oauth/BearerAuth.php:113
 #: src/Oauth/BearerAuth.php:166
-#: src/Oauth/Tokens.php:744
+#: src/Oauth/Tokens.php:746
 msgid "The access token is invalid or has expired."
 msgstr ""
 
@@ -301,33 +301,33 @@ msgid_plural "All apps (%d connections)"
 msgstr[0] ""
 msgstr[1] ""
 
-#: src/Oauth/Tokens.php:243
-#: src/Oauth/Tokens.php:354
-#: src/Oauth/Tokens.php:455
+#: src/Oauth/Tokens.php:244
+#: src/Oauth/Tokens.php:355
+#: src/Oauth/Tokens.php:457
 msgid "The request is missing a parameter or has a malformed one."
 msgstr ""
 
-#: src/Oauth/Tokens.php:253
+#: src/Oauth/Tokens.php:254
 msgid "The app is not registered on this site."
 msgstr ""
 
-#: src/Oauth/Tokens.php:286
+#: src/Oauth/Tokens.php:287
 msgid "The resource does not match the one this code was issued for."
 msgstr ""
 
-#: src/Oauth/Tokens.php:390
+#: src/Oauth/Tokens.php:391
 msgid "The resource does not match the one this token was issued for."
 msgstr ""
 
-#: src/Oauth/Tokens.php:765
+#: src/Oauth/Tokens.php:767
 msgid "The code or refresh token is invalid, expired or revoked."
 msgstr ""
 
-#: src/Oauth/Tokens.php:882
+#: src/Oauth/Tokens.php:906
 msgid "The site could not revoke the token. Try again later."
 msgstr ""
 
-#: src/Oauth/Tokens.php:891
+#: src/Oauth/Tokens.php:915
 msgid "The site could not check the access token. Try again later."
 msgstr ""
 
@@ -339,122 +339,123 @@ msgid_plural "%d Shaped Kit application passwords revoked."
 msgstr[0] ""
 msgstr[1] ""
 
-#: src/Rest/OauthController.php:399
+#: src/Rest/OauthController.php:435
 msgid "The connected apps could not be loaded."
 msgstr ""
 
-#: src/Rest/OauthController.php:463
-#: src/Rest/OauthController.php:473
+#: src/Rest/OauthController.php:499
+#: src/Rest/OauthController.php:509
 msgid "The OAuth connection could not be disconnected."
 msgstr ""
 
-#: src/Rest/OauthController.php:477
+#: src/Rest/OauthController.php:513
 msgid "The OAuth connection was not found."
 msgstr ""
 
-#: src/Rest/OauthController.php:515
+#: src/Rest/OauthController.php:551
 msgid "Confirm that every connected app will be disconnected."
 msgstr ""
 
-#: src/Rest/OauthController.php:525
-#: src/Rest/OauthController.php:711
+#: src/Rest/OauthController.php:561
+#: src/Rest/OauthController.php:747
 msgid "The OAuth connections could not be disconnected."
 msgstr ""
 
-#: src/Rest/OauthController.php:581
+#: src/Rest/OauthController.php:617
 msgid "You are not allowed to run the discovery test."
 msgstr ""
 
-#: src/Rest/OauthController.php:658
+#: src/Rest/OauthController.php:694
 msgid "No OAuth setting was supplied."
 msgstr ""
 
-#: src/Rest/OauthController.php:664
+#: src/Rest/OauthController.php:700
 msgid "The connection capability is not registered on this site."
 msgstr ""
 
-#: src/Rest/OauthController.php:668
+#: src/Rest/OauthController.php:704
 msgid "The connection capability could not be saved."
 msgstr ""
 
-#: src/Rest/OauthController.php:676
+#: src/Rest/OauthController.php:712
 msgid "The open registration setting could not be saved."
 msgstr ""
 
-#: src/Rest/OauthController.php:695
+#: src/Rest/OauthController.php:731
 msgid "Confirm that switching OAuth off will disconnect every connection."
 msgstr ""
 
-#: src/Rest/OauthController.php:705
+#: src/Rest/OauthController.php:741
 msgid "The OAuth switch could not be turned off."
 msgstr ""
 
-#: src/Rest/OauthController.php:732
+#: src/Rest/OauthController.php:768
 msgid "The OAuth self-checks did not pass."
 msgstr ""
 
-#: src/Rest/OauthController.php:743
+#: src/Rest/OauthController.php:779
 msgid "Earlier OAuth connections could not be cleared, so OAuth stays off. Try again."
 msgstr ""
 
-#: src/Rest/OauthController.php:747
+#: src/Rest/OauthController.php:783
 msgid "The OAuth switch could not be turned on."
 msgstr ""
 
-#: src/Rest/OauthController.php:852
+#: src/Rest/OauthController.php:888
 msgid "The trust policy mode is invalid."
 msgstr ""
 
-#: src/Rest/OauthController.php:870
+#: src/Rest/OauthController.php:906
 msgid "Confirm that this policy will disconnect the listed apps."
 msgstr ""
 
-#: src/Rest/OauthController.php:883
-#: src/Rest/OauthController.php:888
+#: src/Rest/OauthController.php:919
+#: src/Rest/OauthController.php:924
 msgid "The affected app list is invalid."
 msgstr ""
 
-#: src/Rest/OauthController.php:899
+#: src/Rest/OauthController.php:935
 msgid "The affected app list changed. Review it again before saving."
 msgstr ""
 
-#: src/Rest/OauthController.php:916
+#: src/Rest/OauthController.php:952
 msgid "The trust policy could not be saved."
 msgstr ""
 
-#: src/Rest/OauthController.php:925
+#: src/Rest/OauthController.php:961
 msgid "The affected app connections could not be disconnected."
 msgstr ""
 
-#: src/Rest/OauthController.php:1136
-#: src/Rest/OauthController.php:1296
-#: src/Rest/OauthController.php:1337
-#: src/Rest/OauthController.php:1407
+#: src/Rest/OauthController.php:1172
+#: src/Rest/OauthController.php:1332
+#: src/Rest/OauthController.php:1373
+#: src/Rest/OauthController.php:1448
+#: src/Rest/OauthController.php:1524
 msgid "No route was found matching the URL and request method."
 msgstr ""
 
-#: src/Rest/OauthController.php:1162
+#: src/Rest/OauthController.php:1198
 msgid "The OAuth connections could not be checked."
 msgstr ""
 
-#: src/Rest/OauthController.php:1194
+#: src/Rest/OauthController.php:1230
 msgid "The client registration is no longer available."
 msgstr ""
 
-#: src/Rest/OauthController.php:1198
+#: src/Rest/OauthController.php:1234
 msgid "The client metadata URL is not in the allowed list."
 msgstr ""
 
-#: src/Rest/OauthController.php:1201
+#: src/Rest/OauthController.php:1237
 msgid "The client registered a redirect outside the allowed list."
 msgstr ""
 
-#: src/Rest/OauthController.php:1239
+#: src/Rest/OauthController.php:1275
 msgid "The OAuth connections could not be counted."
 msgstr ""
 
 #. translators: 1: product name, 2: site name.
-#: src/Rest/OauthController.php:1379
+#: src/Rest/OauthController.php:1496
 #, php-format
 msgid "%1$s on %2$s"
 msgstr ""
@@ -1034,10 +1035,10 @@ msgid ""
 "\n"
 "Blocked user agent: %2$s\n"
 "Last request that reached the site: %3$s\n"
-"Paths to allow: /.well-known/*, /wp-json/* and /?rest_route=\n"
+"Path to allow: /wp-json/*\n"
 "Claude connects from the address range 160.79.104.0/21.\n"
 "\n"
-"Please allow this user agent and address range for these paths, or tell me which firewall rule blocks them.\n"
+"Please allow this user agent and address range for this path, or tell me which firewall rule blocks them.\n"
 "\n"
 "Thank you."
 msgstr ""
@@ -1104,7 +1105,7 @@ msgid "Not seen"
 msgstr ""
 
 #: assets/admin/ConnectPanel.js:484
-msgid "Claude stopped before reading the sign-in settings. Your host is probably blocking Claude’s sign-in requests (user agent “python-httpx”) before they reach WordPress. Send your host the message below."
+msgid "Claude stopped before reading the sign-in settings. This site serves them under /wp-json/, so your host is probably blocking Claude’s sign-in requests (user agent “python-httpx”) on /wp-json/ before they reach WordPress. Send your host the message below."
 msgstr ""
 
 #: assets/admin/ConnectPanel.js:488
@@ -1128,7 +1129,7 @@ msgid "Claude connects from the address range 160.79.104.0/21. A firewall or sec
 msgstr ""
 
 #: assets/admin/ConnectPanel.js:534
-msgid "Claude signs in from its servers with the user agent “python-httpx” and calls tools with “Claude-User”. If your host or CDN blocks either one, Claude shows “Couldn’t register with … sign-in service” or “Couldn’t connect”, even though ChatGPT connects. Only your host can lift this: ask them to allow both user agents for /wp-json/ and /.well-known/."
+msgid "Claude signs in from its servers with the user agent “python-httpx” and calls tools with “Claude-User”. If your host or CDN blocks either one, Claude shows “Couldn’t register with … sign-in service” or “Couldn’t connect”, even though ChatGPT connects. Only your host can lift this: ask them to allow both user agents for /wp-json/."
 msgstr ""
 
 #: assets/admin/ConnectPanel.js:541
@@ -1136,7 +1137,7 @@ msgid "A reverse proxy must pass the Authorization header to WordPress, must not
 msgstr ""
 
 #: assets/admin/ConnectPanel.js:548
-msgid "If your CDN blocks AI bots, allow the client’s user agent or turn the blocking off for /wp-json/ and /.well-known/. Sign-in can then succeed while every later call fails before WordPress runs."
+msgid "If your CDN blocks AI bots, allow the client’s user agent or turn the blocking off for /wp-json/. Sign-in can then succeed while every later call fails before WordPress runs."
 msgstr ""
 
 #: assets/admin/ConnectPanel.js:565

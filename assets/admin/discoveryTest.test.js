@@ -21,8 +21,8 @@ const product = {
 	path_inserted_resource_url:
 		'https://site.example/.well-known/oauth-protected-resource/wp-json/demo/mcp',
 	authorization_server_url:
-		'https://site.example/.well-known/oauth-authorization-server',
-	issuer: 'https://site.example',
+		'https://site.example/wp-json/shaped-kit/v1/oauth/.well-known/openid-configuration',
+	issuer: 'https://site.example/wp-json/shaped-kit/v1/oauth',
 	expected_resource: 'https://site.example/wp-json/demo/mcp',
 };
 
@@ -132,6 +132,59 @@ describe( 'testDiscovery', () => {
 		expect( failures( result ).challenge ).toBe( 'wrong_metadata_url' );
 		expect( fetchImpl.mock.calls.map( ( [ url ] ) => url ) ).toContain(
 			elsewhere
+		);
+	} );
+
+	test( 'the issuer must match exactly and the endpoints must share its origin', async () => {
+		const answer = ( body ) =>
+			site( {
+				[ product.authorization_server_url ]: () =>
+					Promise.resolve( response( 200, body, FRESH ) ),
+			} );
+		const good = {
+			issuer: product.issuer,
+			authorization_endpoint:
+				'https://site.example/wp-admin/admin.php?page=shaped-kit-authorize',
+			token_endpoint:
+				'https://site.example/wp-json/shaped-kit/v1/oauth/token',
+		};
+		const run = async ( body ) =>
+			failures(
+				await testDiscovery( product, CREDENTIAL, {
+					fetchImpl: answer( body ),
+				} )
+			).authorization_server;
+
+		expect( await run( good ) ).toBe( null );
+		// Same origin, other issuer string: the client would reject the document (MCP spec).
+		expect( await run( { ...good, issuer: 'https://site.example' } ) ).toBe(
+			'wrong_issuer'
+		);
+		expect(
+			await run( {
+				...good,
+				token_endpoint:
+					'https://other.example/wp-json/shaped-kit/v1/oauth/token',
+			} )
+		).toBe( 'wrong_issuer' );
+		expect(
+			await run( {
+				...good,
+				authorization_endpoint:
+					'https://other.example/wp-admin/admin.php',
+			} )
+		).toBe( 'wrong_issuer' );
+
+		const broken = { ...product, issuer: 'not a url' };
+		const unparsable = await testDiscovery( broken, CREDENTIAL, {
+			fetchImpl: answer( {
+				issuer: 'not a url',
+				authorization_endpoint: 'nope',
+				token_endpoint: 'nope',
+			} ),
+		} );
+		expect( failures( unparsable ).authorization_server ).toBe(
+			'wrong_issuer'
 		);
 	} );
 
@@ -261,7 +314,7 @@ describe( 'testDiscovery', () => {
 
 		const local = {
 			...product,
-			authorization_server_url: `${ window.location.origin }/.well-known/oauth-authorization-server`,
+			authorization_server_url: `${ window.location.origin }/wp-json/shaped-kit/v1/oauth/.well-known/openid-configuration`,
 		};
 		const sameOrigin = await testDiscovery( local, CREDENTIAL, {
 			fetchImpl: site( {

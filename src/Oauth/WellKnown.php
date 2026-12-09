@@ -10,16 +10,22 @@
  * time per step, at most every 30 s): clients repeat it several times per connection (lesson L-15).
  *
  * Protocol sources:
- * - RFC 8414 §3.1: the metadata is at the issuer with `/.well-known/oauth-authorization-server` inserted,
- *   answered 200 with application/json. §3.3: `issuer` must equal the issuer the URL was built from. The
- *   issuer has no path (D-O6), so only the exact path is answered.
+ * - RFC 8414 §3.1: the metadata is at the issuer with `/.well-known/oauth-authorization-server` inserted
+ *   between host and path, answered 200 with application/json. §3.3 and the MCP spec ("Authorization
+ *   Server Metadata Discovery"): `issuer` must equal the issuer the URL was built from. So the root path
+ *   names the origin, and the path-insertion forms name the issuer (plan O4.12 P3, P4).
+ * - MCP spec, same section: for an issuer with a path, clients try path insertion for OAuth, then for
+ *   OpenID, then OpenID path appending. The appended form is a REST route (OauthController), the one a
+ *   host firewall on root `/.well-known/` cannot block (PRD E379).
  * - RFC 9728 §3.1: a resource's metadata is at its URL with `/.well-known/oauth-protected-resource`
  *   inserted between host and path. §3.3: `resource` must equal the URL the client started from, so only
  *   the exact canonical endpoint path is answered.
  * - RFC 8414 §2: `registration_endpoint` is OPTIONAL, so it is advertised only while open registration is on
  *   (OauthController::open_registration()); clients then use client metadata documents.
- * - `/.well-known/openid-configuration` is not answered: the Kit is not an OpenID provider, and a live
- *   client that probed it carried on after a 404 (lesson L-15).
+ * - OpenID Connect Discovery 1.0 §3 makes `jwks_uri`, `subject_types_supported` and
+ *   `id_token_signing_alg_values_supported` (RS256 included) REQUIRED, so the OpenID form carries them.
+ *   The Kit issues no ID tokens: the key set is empty and `openid` is never offered (PRD E380). Root
+ *   `/.well-known/openid-configuration` stays unanswered: only an issuer without a path would use it.
  *
  * Verified sources (C1):
  * - status_header(): wp-includes/functions.php:1463.
@@ -48,6 +54,11 @@ final class WellKnown {
 	 * Path prefix of the protected resource metadata.
 	 */
 	public const PRM_PATH = '/.well-known/oauth-protected-resource';
+
+	/**
+	 * Path of the OpenID provider configuration.
+	 */
+	public const OIDC_PATH = '/.well-known/openid-configuration';
 
 	/**
 	 * The consent page under wp-admin (AuthorizePage registers it).
@@ -126,8 +137,13 @@ final class WellKnown {
 			return null;
 		}
 
-		if ( self::AS_PATH === $path ) {
-			$answer = self::server_metadata();
+		// The root path always names the origin, its own issuer (RFC 8414 §3.3); the issuer's forms name the issuer.
+		$form = self::AS_PATH === $path ? 'root' : self::issuer_form( $path, Endpoint::issuer() );
+
+		if ( null !== $form ) {
+			$answer = 'root' === $form
+				? self::server_metadata( Endpoint::origin(), false )
+				: self::server_metadata( Endpoint::issuer(), 'openid' === $form );
 			if ( null !== $answer && $browser_discovery ) {
 				BrowserDiscovery::record( 'as' );
 			}
@@ -156,13 +172,38 @@ final class WellKnown {
 	}
 
 	/**
-	 * Authorization server metadata (RFC 8414 §2). Metadata-document clients use that method only while `none`
-	 * stays in `token_endpoint_auth_methods_supported`.
+	 * Which path-insertion form of the issuer's metadata a path is: 'oauth', 'openid', or null. An issuer
+	 * without a path has no such form. Compared exactly, never decoded.
 	 *
+	 * @param string $path   Request path.
+	 * @param string $issuer Issuer.
+	 * @return string|null
+	 */
+	public static function issuer_form( string $path, string $issuer ): ?string {
+		$issuer_path = wp_parse_url( $issuer, PHP_URL_PATH );
+
+		// wp_parse_url() gives null, not '', for a URL without a path.
+		if ( ! is_string( $issuer_path ) || '/' === $issuer_path ) {
+			return null;
+		}
+
+		if ( self::AS_PATH . $issuer_path === $path ) {
+			return 'oauth';
+		}
+
+		return self::OIDC_PATH . $issuer_path === $path ? 'openid' : null;
+	}
+
+	/**
+	 * Authorization server metadata (RFC 8414 §2) naming this issuer, with the OpenID Discovery REQUIRED
+	 * fields when `$openid`. Metadata-document clients use that method only while `none` stays in
+	 * `token_endpoint_auth_methods_supported`. Null when an address cannot be built.
+	 *
+	 * @param string $issuer Issuer the document's URL was built from.
+	 * @param bool   $openid Whether this is the OpenID provider configuration.
 	 * @return array|null
 	 */
-	private static function server_metadata(): ?array {
-		$issuer    = Endpoint::issuer();
+	public static function server_metadata( string $issuer, bool $openid ): ?array {
 		$authorize = Endpoint::admin_url( self::AUTHORIZE_PATH );
 
 		if ( '' === $issuer || '' === $authorize ) {
@@ -180,7 +221,7 @@ final class WellKnown {
 			$metadata['registration_endpoint'] = Endpoint::rest_url( McpController::REST_NAMESPACE . OauthController::REGISTER_ROUTE );
 		}
 
-		return $metadata + array(
+		$metadata += array(
 			'response_types_supported'                   => array( 'code' ),
 			'grant_types_supported'                      => array( 'authorization_code', 'refresh_token' ),
 			'code_challenge_methods_supported'           => array( 'S256' ),
@@ -190,6 +231,16 @@ final class WellKnown {
 			'authorization_response_iss_parameter_supported' => true,
 			'client_id_metadata_document_supported'      => true,
 		);
+
+		if ( $openid ) {
+			$metadata += array(
+				'jwks_uri'                              => Endpoint::rest_url( McpController::REST_NAMESPACE . '/oauth/jwks' ),
+				'subject_types_supported'               => array( 'public' ),
+				'id_token_signing_alg_values_supported' => array( 'RS256' ),
+			);
+		}
+
+		return $metadata;
 	}
 
 	/**
