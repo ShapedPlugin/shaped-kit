@@ -43,14 +43,63 @@ final class Endpoint {
 	public const OPTION_ENABLED = 'shaped_kit_oauth_enabled';
 
 	/**
-	 * Is OAuth sign-in switched on for this site?
+	 * Is OAuth sign-in on for this site: switched on, and both stored site addresses secure? An address
+	 * changed to http after switching on stops every OAuth answer at once, so no http token endpoint is
+	 * advertised and no token is accepted over http (review F1, PRD E267).
 	 *
 	 * @return bool
 	 */
 	public static function enabled(): bool {
+		return self::switched_on() && self::secure_site();
+	}
+
+	/**
+	 * Does the switch option hold "on"? Read on its own only to change the switch itself.
+	 *
+	 * @return bool
+	 */
+	public static function switched_on(): bool {
 		$value = get_option( self::OPTION_ENABLED, '' );
 
 		return is_scalar( $value ) && '1' === (string) $value;
+	}
+
+	/**
+	 * Are both stored addresses (`home` for the issuer and REST URLs, `siteurl` for the consent page)
+	 * secure?
+	 *
+	 * @return bool
+	 */
+	public static function secure_site(): bool {
+		$env = wp_get_environment_type();
+
+		return self::secure_url( (string) get_option( 'home' ), $env ) && self::secure_url( (string) get_option( 'siteurl' ), $env );
+	}
+
+	/**
+	 * Is this address https, a loopback host, or (only when the environment type is `local`) a host
+	 * ending in `.local` or `.test`? Those two names are reserved for local networks and testing (RFC 6762,
+	 * RFC 2606), so a public host can never be one.
+	 *
+	 * @param string $url Address.
+	 * @param string $env Environment type, from wp_get_environment_type(), which caches its first answer
+	 *                    (wp-includes/load.php:251-254).
+	 * @return bool
+	 */
+	public static function secure_url( string $url, string $env ): bool {
+		$parts = wp_parse_url( $url );
+
+		if ( ! is_array( $parts ) || empty( $parts['host'] ) ) {
+			return false;
+		}
+
+		$host = strtolower( rtrim( (string) $parts['host'], '.' ) );
+
+		if ( 'https' === strtolower( (string) ( $parts['scheme'] ?? '' ) ) || Params::is_loopback_host( $host ) ) {
+			return true;
+		}
+
+		return 'local' === $env && 1 === preg_match( '/\.(local|test)\z/', $host );
 	}
 
 	/**

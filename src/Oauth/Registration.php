@@ -12,6 +12,14 @@
  * - Client columns: src/Oauth/Schema.php:147-159.
  * - Redirect validation and client-name cleanup: src/Oauth/Params.php:155-190 and src/Oauth/Clients.php:150-169.
  * - RFC 7591 §2 and §3.2.1: DCR metadata defaults and server-substituted response metadata.
+ * - RFC 7591 §3: open registration "MAY be rate-limited or otherwise limited to prevent a denial-of-service
+ *   attack". The per-address limit below counts successful registrations per REMOTE_ADDR only; forwarded
+ *   headers can be forged, so they are never read. Behind a proxy every visitor shares one address.
+ * - get_transient(): wp-includes/option.php:1431. set_transient() rewrites the timeout to now + expiration
+ *   on every call (option.php:1569), so the count is written with the time left in its window, never more.
+ * - wp_salt(): wp-includes/pluggable.php:2585.
+ * - update_option( $option, $value, $autoload ): wp-includes/option.php:846; false keeps the refusal note
+ *   out of autoload.
  *
  * @package ShapedKit
  */
@@ -38,6 +46,21 @@ final class Registration {
 
 	/** Age after which an unused client may be evicted. */
 	public const EVICT_AFTER = 600;
+
+	/** Successful registrations allowed from one address within RATE_WINDOW. */
+	public const RATE_MAX = 10;
+
+	/** Fixed window of the per-address limit, in seconds; the same as the eviction age. */
+	public const RATE_WINDOW = 600;
+
+	/** Prefix of the per-address counter transient; the rest is a keyed hash, never the address. */
+	public const RATE_PREFIX = 'shaped_kit_dcr_';
+
+	/**
+	 * Site option noting the last refused registration for the dashboard: `at` and `reason` only
+	 * (`address_limit` or `pool_full`), never anything from the request (review F5).
+	 */
+	public const REFUSED_OPTION = 'shaped_kit_oauth_registration_refused';
 
 	/** Registration mutex name. */
 	public const LOCK_NAME = 'shaped_kit_oauth_registration';
@@ -77,9 +100,23 @@ final class Registration {
 		}
 
 		try {
+			// Checked under the mutex, before eviction, so one address can neither pass the limit in a race
+			// nor make the pool evict for it.
+			$rate_key = self::rate_key();
+			$rate     = self::rate( $rate_key, $now );
+
+			if ( $rate['count'] >= self::RATE_MAX ) {
+				self::note_refusal( 'address_limit', $now );
+				return self::error( 'temporarily_unavailable', 'Too many registrations from this address. Try again later.', 429, $rate['start'] + self::RATE_WINDOW - $now );
+			}
+
 			$capacity = self::make_room( $now );
 
 			if ( is_wp_error( $capacity ) ) {
+				// A full pool, not a database error.
+				if ( 'temporarily_unavailable' === $capacity->get_error_code() ) {
+					self::note_refusal( 'pool_full', $now );
+				}
 				return $capacity;
 			}
 
@@ -89,6 +126,16 @@ final class Registration {
 			if ( is_wp_error( $result ) ) {
 				return $result;
 			}
+
+			// A failed counter write is not reported: the client is already stored, and the cap still holds.
+			set_transient(
+				$rate_key,
+				array(
+					'count' => $rate['count'] + 1,
+					'start' => $rate['start'],
+				),
+				max( 1, $rate['start'] + self::RATE_WINDOW - $now )
+			);
 
 			return array(
 				'client_id'                  => $client_id,
@@ -102,6 +149,66 @@ final class Registration {
 		} finally {
 			\WP_Upgrader::release_lock( self::LOCK_NAME );
 		}
+	}
+
+	/**
+	 * Note a refused registration for the dashboard, at most once per RATE_WINDOW, so a flood writes one
+	 * row per window. A note dated in the future counts as stale. A failed write changes no answer.
+	 *
+	 * @param string $reason `address_limit` or `pool_full`.
+	 * @param int    $now    Current UTC Unix time.
+	 * @return void
+	 */
+	private static function note_refusal( string $reason, int $now ): void {
+		$last = get_option( self::REFUSED_OPTION );
+
+		if ( is_array( $last ) && isset( $last['at'] ) && (int) $last['at'] <= $now && $now - (int) $last['at'] < self::RATE_WINDOW ) {
+			return;
+		}
+
+		update_option(
+			self::REFUSED_OPTION,
+			array(
+				'at'     => $now,
+				'reason' => $reason,
+			),
+			false
+		);
+	}
+
+	/**
+	 * Counter name for the request's address: a keyed hash, so the database never holds the address.
+	 *
+	 * @return string
+	 */
+	private static function rate_key(): string {
+		$address = isset( $_SERVER['REMOTE_ADDR'] ) && is_string( $_SERVER['REMOTE_ADDR'] ) ? sanitize_text_field( wp_unslash( $_SERVER['REMOTE_ADDR'] ) ) : '';
+
+		return self::RATE_PREFIX . substr( hash_hmac( 'sha256', $address, wp_salt( 'nonce' ) ), 0, 40 );
+	}
+
+	/**
+	 * The address's count in its current window; a missing, malformed, finished or future window starts a
+	 * new one at $now.
+	 *
+	 * @param string $key Counter name.
+	 * @param int    $now Current UTC Unix time.
+	 * @return array{count:int,start:int}
+	 */
+	private static function rate( string $key, int $now ): array {
+		$value = get_transient( $key );
+
+		if ( ! is_array( $value ) || ! isset( $value['count'], $value['start'] ) || (int) $value['start'] > $now || (int) $value['start'] + self::RATE_WINDOW <= $now ) {
+			return array(
+				'count' => 0,
+				'start' => $now,
+			);
+		}
+
+		return array(
+			'count' => max( 0, (int) $value['count'] ),
+			'start' => (int) $value['start'],
+		);
 	}
 
 	/**

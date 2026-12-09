@@ -141,6 +141,13 @@ final class OauthController {
 	/** Site option containing the connection capability. */
 	public const CONNECT_CAPABILITY_OPTION = 'shaped_kit_oauth_connect_capability';
 
+	/**
+	 * Site option for open (dynamic) client registration. Off unless it holds '1': the MCP specification
+	 * deprecates it from protocol version 2026-07-28, and the hosted clients use client metadata documents
+	 * (review F5).
+	 */
+	public const OPEN_REGISTRATION_OPTION = 'shaped_kit_oauth_open_registration';
+
 	/** Header carrying the short-lived server self-check credential. */
 	public const SELF_CHECK_HEADER = 'X-Shaped-Kit-Self-Check';
 
@@ -253,6 +260,7 @@ final class OauthController {
 							'type'      => 'string',
 							'maxLength' => 100,
 						),
+						'open_registration'            => array( 'type' => 'boolean' ),
 					),
 				),
 			)
@@ -541,13 +549,17 @@ final class OauthController {
 
 		return rest_ensure_response(
 			array(
-				'enabled'            => Endpoint::enabled(),
-				'live_connections'   => $count,
-				'connect_capability' => self::configured_connect_capability( 'manage_options' ),
-				'checks'             => array(),
-				'checks_skipped'     => '1' === (string) get_option( self::CHECKS_SKIPPED_OPTION, '0' ),
-				'products'           => $products,
-				'claude_trace'       => AttemptTrace::summary( time() ),
+				'enabled'                 => Endpoint::enabled(),
+				// Switched on, but held off by an insecure stored address (review F1, E357).
+				'paused_insecure_address' => Endpoint::switched_on() && ! Endpoint::secure_site(),
+				'live_connections'        => $count,
+				'connect_capability'      => self::configured_connect_capability( 'manage_options' ),
+				'open_registration'       => self::open_registration(),
+				'registration_refused'    => self::registration_refused(),
+				'checks'                  => array(),
+				'checks_skipped'          => '1' === (string) get_option( self::CHECKS_SKIPPED_OPTION, '0' ),
+				'products'                => $products,
+				'claude_trace'            => AttemptTrace::summary( time() ),
 			)
 		);
 	}
@@ -637,8 +649,9 @@ final class OauthController {
 	public static function save_settings( WP_REST_Request $request ) {
 		$has_enabled    = null !== $request->get_param( 'enabled' );
 		$has_capability = null !== $request->get_param( 'connect_capability' );
+		$has_open       = null !== $request->get_param( 'open_registration' );
 
-		if ( ! $has_enabled && ! $has_capability ) {
+		if ( ! $has_enabled && ! $has_capability && ! $has_open ) {
 			return new WP_Error( 'invalid_settings', __( 'No OAuth setting was supplied.', 'shaped-kit' ), array( 'status' => 400 ) );
 		}
 
@@ -650,6 +663,14 @@ final class OauthController {
 
 			if ( ! update_option( self::CONNECT_CAPABILITY_OPTION, $capability ) && self::configured_connect_capability( 'manage_options' ) !== $capability ) {
 				return new WP_Error( Tokens::ERROR_SERVER, __( 'The connection capability could not be saved.', 'shaped-kit' ), array( 'status' => 500 ) );
+			}
+		}
+
+		if ( $has_open ) {
+			// Existing open-registration clients keep working either way; only new registrations stop.
+			$open = rest_sanitize_boolean( $request->get_param( 'open_registration' ) );
+			if ( ! update_option( self::OPEN_REGISTRATION_OPTION, $open ? '1' : '0' ) && self::open_registration() !== $open ) {
+				return new WP_Error( Tokens::ERROR_SERVER, __( 'The open registration setting could not be saved.', 'shaped-kit' ), array( 'status' => 500 ) );
 			}
 		}
 
@@ -676,7 +697,8 @@ final class OauthController {
 				);
 			}
 
-			if ( Endpoint::enabled() && ! update_option( Endpoint::OPTION_ENABLED, '0' ) ) {
+			// The stored switch, not enabled(): on an http site enabled() is false while the option still says on.
+			if ( Endpoint::switched_on() && ! update_option( Endpoint::OPTION_ENABLED, '0' ) ) {
 				return new WP_Error( Tokens::ERROR_SERVER, __( 'The OAuth switch could not be turned off.', 'shaped-kit' ), array( 'status' => 500 ) );
 			}
 
@@ -712,7 +734,7 @@ final class OauthController {
 				);
 			}
 
-			if ( ! update_option( Endpoint::OPTION_ENABLED, '1' ) && ! Endpoint::enabled() ) {
+			if ( ! update_option( Endpoint::OPTION_ENABLED, '1' ) && ! Endpoint::switched_on() ) {
 				return new WP_Error( Tokens::ERROR_SERVER, __( 'The OAuth switch could not be turned on.', 'shaped-kit' ), array( 'status' => 500 ) );
 			}
 
@@ -738,6 +760,36 @@ final class OauthController {
 		$value = get_option( self::CONNECT_CAPABILITY_OPTION, $fallback );
 
 		return is_string( $value ) && '' !== $value && 1 !== preg_match( '/[\x00-\x20\x7F]/', $value ) ? $value : (string) $fallback;
+	}
+
+	/**
+	 * Is open (dynamic) client registration allowed on this site?
+	 *
+	 * @return bool
+	 */
+	public static function open_registration(): bool {
+		$value = get_option( self::OPEN_REGISTRATION_OPTION, '' );
+
+		return is_scalar( $value ) && '1' === (string) $value;
+	}
+
+	/**
+	 * The last refused registration as the dashboard shows it, or null when none is stored or the stored
+	 * value is not one Registration::note_refusal() writes.
+	 *
+	 * @return array{at:int,reason:string}|null
+	 */
+	private static function registration_refused(): ?array {
+		$note = get_option( Registration::REFUSED_OPTION );
+
+		if ( ! is_array( $note ) || ! isset( $note['at'], $note['reason'] ) || ! is_int( $note['at'] ) || $note['at'] < 1 || ! in_array( $note['reason'], array( 'address_limit', 'pool_full' ), true ) ) {
+			return null;
+		}
+
+		return array(
+			'at'     => $note['at'],
+			'reason' => $note['reason'],
+		);
 	}
 
 	/**
@@ -888,8 +940,9 @@ final class OauthController {
 		$headers = self::self_check_headers();
 		$home    = wp_parse_url( (string) get_option( 'home' ) );
 		$siteurl = wp_parse_url( (string) get_option( 'siteurl' ) );
-		$home_ok = self::secure_or_local_url( $home );
-		$site_ok = self::secure_or_local_url( $siteurl );
+		$env     = wp_get_environment_type();
+		$home_ok = Endpoint::secure_url( (string) get_option( 'home' ), $env );
+		$site_ok = Endpoint::secure_url( (string) get_option( 'siteurl' ), $env );
 
 		$checks = array(
 			'home_https'    => array(
@@ -1175,23 +1228,6 @@ final class OauthController {
 	}
 
 	/**
-	 * Whether a parsed URL is HTTPS or a local development URL.
-	 *
-	 * @param array|false $parts Parsed URL.
-	 * @return bool
-	 */
-	private static function secure_or_local_url( $parts ): bool {
-		if ( ! is_array( $parts ) || empty( $parts['host'] ) ) {
-			return false;
-		}
-
-		$host = strtolower( rtrim( (string) $parts['host'], '.' ) );
-		return 'https' === strtolower( (string) ( $parts['scheme'] ?? '' ) )
-			|| in_array( $host, array( 'localhost', '127.0.0.1', '::1' ), true )
-			|| ( 'local' === wp_get_environment_type() && ( false !== strpos( $host, '.local' ) || false !== strpos( $host, '.test' ) ) );
-	}
-
-	/**
 	 * Whether a parsed URL has no path component.
 	 *
 	 * @param array|false $parts Parsed URL.
@@ -1218,8 +1254,8 @@ final class OauthController {
 	}
 
 	/**
-	 * Check a registration request before core decodes its body: 404 while OAuth is off, then the
-	 * transport checks. Other requests pass through unchanged.
+	 * Check a registration request before core decodes its body: 404 while OAuth or open registration is
+	 * off, then the transport checks. Other requests pass through unchanged.
 	 *
 	 * @param mixed           $result  Earlier filter result.
 	 * @param WP_REST_Server  $server  Server.
@@ -1238,6 +1274,11 @@ final class OauthController {
 
 		if ( is_wp_error( $permission ) ) {
 			return $permission;
+		}
+
+		// Open registration off: the same answer as OAuth off, before the body is read.
+		if ( ! self::open_registration() ) {
+			return new WP_Error( 'rest_no_route', __( 'No route was found matching the URL and request method.', 'shaped-kit' ), array( 'status' => 404 ) );
 		}
 
 		$error = self::registration_request_error( $request );

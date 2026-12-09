@@ -15,6 +15,7 @@ use ShapedKit\Oauth\ConnectEmail;
 use ShapedKit\Oauth\Endpoint;
 use ShapedKit\Oauth\Lifecycle;
 use ShapedKit\Oauth\Policy;
+use ShapedKit\Oauth\Registration;
 use ShapedKit\Oauth\Schema;
 use ShapedKit\Oauth\WellKnown;
 use ShapedKit\Rest\McpController;
@@ -171,6 +172,9 @@ final class OauthLifecycleIntegrationTest extends WP_UnitTestCase {
 			update_option( Policy::OPTION, array( 'mode' => Policy::MODE_ONLY ) );
 			update_option( OauthController::CONNECT_CAPABILITY_OPTION, 'edit_posts' );
 			update_option( OauthController::CHECKS_SKIPPED_OPTION, '1' );
+			update_option( OauthController::OPEN_REGISTRATION_OPTION, '1' );
+			update_option( Registration::REFUSED_OPTION, array( 'at' => time(), 'reason' => 'pool_full' ), false ); // phpcs:ignore WordPress.Arrays.ArrayDeclarationSpacing.AssociativeArrayFound -- Short fixture.
+			set_transient( Registration::RATE_PREFIX . 'abc', array( 'count' => 1, 'start' => time() ), 600 ); // phpcs:ignore WordPress.Arrays.ArrayDeclarationSpacing.AssociativeArrayFound -- Short fixture.
 			BrowserDiscovery::mint( 1 );
 			Cleanup::register();
 			ConnectEmail::schedule( 1, 'https://app.example/cb' );
@@ -204,6 +208,9 @@ final class OauthLifecycleIntegrationTest extends WP_UnitTestCase {
 				'policy'  => get_option( Policy::OPTION ),
 				'cap'     => get_option( OauthController::CONNECT_CAPABILITY_OPTION ),
 				'skipped' => get_option( OauthController::CHECKS_SKIPPED_OPTION ),
+				'open'    => get_option( OauthController::OPEN_REGISTRATION_OPTION ),
+				'refused' => get_option( Registration::REFUSED_OPTION ),
+				'dcr'     => (int) $GLOBALS['wpdb']->get_var( $GLOBALS['wpdb']->prepare( "SELECT COUNT(*) FROM {$GLOBALS['wpdb']->options} WHERE option_name LIKE %s", '%' . $GLOBALS['wpdb']->esc_like( Registration::RATE_PREFIX ) . '%' ) ), // phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching -- Test reads the rows the uninstall removes.
 				// Read from the table: the uninstall deletes these rows with SQL, past the option cache.
 				'browser' => (int) $GLOBALS['wpdb']->get_var( $GLOBALS['wpdb']->prepare( "SELECT COUNT(*) FROM {$GLOBALS['wpdb']->options} WHERE option_name LIKE %s", '%' . $GLOBALS['wpdb']->esc_like( BrowserDiscovery::PREFIX ) . '%' ) ), // phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching -- Test reads the rows the uninstall removes.
 				'cleanup' => wp_next_scheduled( Cleanup::CRON_HOOK ),
@@ -226,6 +233,9 @@ final class OauthLifecycleIntegrationTest extends WP_UnitTestCase {
 					'policy'  => false,
 					'cap'     => false,
 					'skipped' => false,
+					'open'    => false,
+					'refused' => false,
+					'dcr'     => 0,
 					'browser' => 0,
 					'cleanup' => false,
 					'email'   => false,
@@ -524,6 +534,121 @@ final class OauthLifecycleIntegrationTest extends WP_UnitTestCase {
 		$this->assertTrue( Endpoint::enabled() );
 		$this->assertFalse( $response->get_data()['checks_skipped'] );
 		$this->assertSame( '0', (string) $wpdb->get_var( 'SELECT COUNT(*) FROM ' . Schema::grants_table() . ' WHERE revoked_at IS NULL' ) ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching, WordPress.DB.PreparedSQL.NotPrepared -- Test count from a fixed table.
+	}
+
+	/**
+	 * The settings say when OAuth is switched on but held off by an insecure stored address, read from the
+	 * stored options only, never the request (E357).
+	 *
+	 * @return void
+	 */
+	public function test_settings_report_a_pause_for_an_insecure_address(): void {
+		$paused = static function () {
+			return OauthController::get_settings()->get_data()['paused_insecure_address'];
+		};
+		Schema::install();
+
+		$cases = array(
+			array( 'https://site.example', 'https://site.example', '1', false ),
+			array( 'http://site.example', 'https://site.example', '1', true ),
+			array( 'https://site.example', 'http://site.example', '1', true ),
+			array( 'http://site.example', 'http://site.example', '0', false ),
+			array( 'http://localhost', 'http://localhost', '1', false ),
+		);
+		foreach ( $cases as $case ) {
+			list( $home, $siteurl, $switch, $expected ) = $case;
+			update_option( 'home', $home );
+			update_option( 'siteurl', $siteurl );
+			update_option( Endpoint::OPTION_ENABLED, $switch );
+			$this->assertSame( $expected, $paused(), wp_json_encode( $case ) );
+		}
+
+		// A forwarded scheme does not lift the pause.
+		update_option( 'home', 'http://site.example' );
+		update_option( 'siteurl', 'http://site.example' );
+		update_option( Endpoint::OPTION_ENABLED, '1' );
+		$_SERVER['HTTPS']                  = 'on';
+		$_SERVER['HTTP_X_FORWARDED_PROTO'] = 'https';
+		try {
+			$this->assertTrue( $paused() );
+			$this->assertFalse( OauthController::get_settings()->get_data()['enabled'] );
+		} finally {
+			unset( $_SERVER['HTTPS'], $_SERVER['HTTP_X_FORWARDED_PROTO'] );
+		}
+	}
+
+	/**
+	 * On a site whose address turned http, OAuth is already off at runtime, but switching it off must still
+	 * store '0' and revoke, or OAuth would come back by itself once https returns (review F1).
+	 *
+	 * @return void
+	 */
+	public function test_switching_off_an_http_site_clears_the_stored_switch(): void {
+		global $wpdb;
+
+		update_option( 'home', 'https://site.example' );
+		update_option( 'siteurl', 'https://site.example' );
+		Schema::install();
+		update_option( Endpoint::OPTION_ENABLED, '1' );
+		// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery -- Test fixture insertion.
+		$wpdb->insert(
+			Schema::grants_table(),
+			array(
+				'client_id'           => 'skc-http',
+				'client_name'         => 'Http test',
+				'user_id'             => 1,
+				'pending_id'          => 'http-pending',
+				'created_at'          => 1700000000,
+				'activated_at'        => 1700000000,
+				'absolute_expires_at' => time() + 3600,
+			),
+			array( '%s', '%s', '%d', '%s', '%d', '%d', '%d' )
+		);
+
+		update_option( 'home', 'http://site.example' );
+		$this->assertFalse( Endpoint::enabled() );
+
+		$request = new WP_REST_Request( 'POST', '/shaped-kit/v1' . OauthController::SETTINGS_ROUTE );
+		$request->set_param( 'enabled', false );
+		$request->set_param( 'confirm_disable', true );
+		$this->assertSame( 200, OauthController::save_settings( $request )->get_status() );
+		$this->assertSame( '0', get_option( Endpoint::OPTION_ENABLED ) );
+		$this->assertSame( '0', (string) $wpdb->get_var( 'SELECT COUNT(*) FROM ' . Schema::grants_table() . ' WHERE revoked_at IS NULL' ) ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching, WordPress.DB.PreparedSQL.NotPrepared -- Test count from a fixed table.
+
+		update_option( 'home', 'https://site.example' );
+		$this->assertFalse( Endpoint::enabled(), 'https coming back does not turn OAuth on again.' );
+	}
+
+	/**
+	 * The address self-checks use the same rule as the runtime gate (Endpoint::secure_url()): an IPv6
+	 * loopback address passes, and a host that only contains `.local` fails.
+	 *
+	 * @return void
+	 */
+	public function test_address_self_checks_share_the_runtime_rule(): void {
+		$blocked = static function () {
+			return new WP_Error( 'http_request_failed', 'Loopback blocked.' );
+		};
+		add_filter( 'pre_http_request', $blocked );
+		update_option( 'permalink_structure', '/%postname%/' );
+		update_option( Endpoint::OPTION_ENABLED, '0' );
+
+		$request = new WP_REST_Request( 'POST', '/shaped-kit/v1' . OauthController::SETTINGS_ROUTE );
+		$request->set_param( 'enabled', true );
+
+		update_option( 'home', 'http://[::1]:8080' );
+		update_option( 'siteurl', 'http://[::1]:8080' );
+		$checks = OauthController::save_settings( $request )->get_error_data()['checks'];
+		$this->assertTrue( $checks['home_https']['ok'] );
+		$this->assertTrue( $checks['siteurl_https']['ok'] );
+
+		update_option( 'home', 'http://x.local.example.com' );
+		update_option( 'siteurl', 'https://site.example' );
+		$checks = OauthController::save_settings( $request )->get_error_data()['checks'];
+		remove_filter( 'pre_http_request', $blocked );
+		$this->assertSame( 'home_not_https', $checks['home_https']['code'] );
+		$this->assertTrue( $checks['siteurl_https']['ok'] );
+		$this->assertSame( '0', get_option( Endpoint::OPTION_ENABLED ) );
 	}
 
 	/**

@@ -1,7 +1,8 @@
 <?php
 /**
- * OAuth resource side: the switch is off unless set, the canonical endpoint URL never follows the request,
- * and only an exact product MCP route of a switched-on product counts as an endpoint.
+ * OAuth resource side: the switch is off unless set and while a stored address is not secure, the canonical
+ * endpoint URL never follows the request, and only an exact product MCP route of a switched-on product
+ * counts as an endpoint.
  *
  * @package ShapedKit
  */
@@ -29,6 +30,7 @@ final class OauthEndpointIntegrationTest extends WP_UnitTestCase {
 		parent::set_up();
 		$this->server = $_SERVER;
 		update_option( 'home', 'https://site.example' );
+		update_option( 'siteurl', 'https://site.example' );
 		add_filter( 'shaped_kit/products', array( $this, 'products' ) );
 	}
 
@@ -81,6 +83,55 @@ final class OauthEndpointIntegrationTest extends WP_UnitTestCase {
 
 		update_option( Endpoint::OPTION_ENABLED, true );
 		$this->assertTrue( Endpoint::enabled() );
+	}
+
+	/**
+	 * A switched-on site whose `home` or `siteurl` turns http is off at once, and on again when both are
+	 * secure; the switch option itself is left alone (review F1).
+	 *
+	 * @return void
+	 */
+	public function test_an_insecure_address_turns_oauth_off_without_touching_the_switch(): void {
+		update_option( Endpoint::OPTION_ENABLED, '1' );
+
+		foreach ( array( 'home', 'siteurl' ) as $option ) {
+			update_option( $option, 'http://site.example' );
+			$this->assertFalse( Endpoint::enabled(), $option );
+			$this->assertTrue( Endpoint::switched_on(), $option );
+			$this->assertFalse( Endpoint::secure_site(), $option );
+
+			update_option( $option, 'https://site.example' );
+			$this->assertTrue( Endpoint::enabled(), $option );
+		}
+
+		update_option( Endpoint::OPTION_ENABLED, '0' );
+		$this->assertTrue( Endpoint::secure_site() );
+		$this->assertFalse( Endpoint::enabled(), 'A secure site alone is not on.' );
+		$this->assertFalse( Endpoint::switched_on() );
+	}
+
+	/**
+	 * Secure means https, a loopback host, or a `.local` / `.test` name, and the last only when the
+	 * environment type is `local`; the name must end there, not merely contain it.
+	 *
+	 * @return void
+	 */
+	public function test_which_addresses_count_as_secure(): void {
+		$secure = array( 'https://site.example', 'HTTPS://Site.Example:8443/blog', 'http://localhost:10003', 'http://127.0.0.1', 'http://[::1]:8080/' );
+		foreach ( $secure as $url ) {
+			$this->assertTrue( Endpoint::secure_url( $url, 'production' ), $url );
+		}
+
+		$local = array( 'http://smart-store.local', 'http://Smart-Store.LOCAL.', 'http://site.test' );
+		foreach ( $local as $url ) {
+			$this->assertTrue( Endpoint::secure_url( $url, 'local' ), $url );
+			$this->assertFalse( Endpoint::secure_url( $url, 'development' ), $url );
+		}
+
+		$insecure = array( 'http://site.example', 'http://x.local.example.com', 'http://x.test.example', 'http://evil.example/.local', 'http://site.localhost', 'ftp://site.example', '//site.example', 'https://', '', 'not a url' );
+		foreach ( $insecure as $url ) {
+			$this->assertFalse( Endpoint::secure_url( $url, 'local' ), $url );
+		}
 	}
 
 	/**

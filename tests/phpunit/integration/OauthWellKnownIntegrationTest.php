@@ -75,11 +75,12 @@ final class OauthWellKnownIntegrationTest extends WP_UnitTestCase {
 
 	/**
 	 * The full server metadata, from stored options even when the request claims another host and scheme.
-	 * Registration and metadata-document support are advertised when OAuth is enabled.
+	 * Registration is advertised while open registration is on; metadata-document support always.
 	 *
 	 * @return void
 	 */
 	public function test_server_metadata_is_built_from_stored_options(): void {
+		update_option( OauthController::OPEN_REGISTRATION_OPTION, '1' );
 		update_option( 'siteurl', 'https://site.example/wp' );
 		$_SERVER['HTTP_HOST'] = 'evil.example';
 		$_SERVER['HTTPS']     = 'off';
@@ -102,6 +103,32 @@ final class OauthWellKnownIntegrationTest extends WP_UnitTestCase {
 			),
 			WellKnown::answer( 'GET', self::AS_URI )
 		);
+	}
+
+	/**
+	 * Open registration off (the default) leaves `registration_endpoint` out and changes nothing else, so
+	 * clients use client metadata documents (review F5, RFC 8414 §2).
+	 *
+	 * @return void
+	 */
+	public function test_registration_is_advertised_only_while_open_registration_is_on(): void {
+		update_option( OauthController::OPEN_REGISTRATION_OPTION, '1' );
+		$open = WellKnown::answer( 'GET', self::AS_URI );
+		$this->assertSame( 'https://site.example/wp-json/shaped-kit/v1/oauth/register', $open['registration_endpoint'] );
+
+		foreach ( array( null, '0', 'yes' ) as $value ) {
+			if ( null === $value ) {
+				delete_option( OauthController::OPEN_REGISTRATION_OPTION );
+			} else {
+				update_option( OauthController::OPEN_REGISTRATION_OPTION, $value );
+			}
+
+			$closed = WellKnown::answer( 'GET', self::AS_URI );
+			$this->assertArrayNotHasKey( 'registration_endpoint', $closed, wp_json_encode( $value ) );
+			unset( $open['registration_endpoint'] );
+			$this->assertSame( $open, $closed, 'Everything else, order included, is unchanged.' );
+			$this->assertTrue( $closed['client_id_metadata_document_supported'] );
+		}
 	}
 
 	/**

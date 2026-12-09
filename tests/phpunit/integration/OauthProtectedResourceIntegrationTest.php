@@ -38,6 +38,7 @@ final class OauthProtectedResourceIntegrationTest extends WP_UnitTestCase {
 		$this->saved = $_SERVER;
 
 		update_option( 'home', 'https://site.example' );
+		update_option( 'siteurl', 'https://site.example' );
 		update_option( 'blogname', 'Shop' );
 		update_option( Endpoint::OPTION_ENABLED, '1' );
 		add_filter( 'shaped_kit/products', array( $this, 'products' ) );
@@ -203,21 +204,22 @@ final class OauthProtectedResourceIntegrationTest extends WP_UnitTestCase {
 	}
 
 	/**
-	 * The document follows the stored home URL, not the request: a forged Host or an https request
-	 * changes nothing, and a port is kept in both URLs.
+	 * The document follows the stored home URL, not the request: a forged Host or a plain-http request
+	 * changes nothing, and a port is kept in both URLs. (An http home turns OAuth off, review F1.)
 	 *
 	 * @return void
 	 */
 	public function test_the_document_ignores_the_request(): void {
 		$_SERVER['HTTP_HOST']   = 'evil.example';
 		$_SERVER['SERVER_NAME'] = 'evil.example';
-		$_SERVER['HTTPS']       = 'on';
-		update_option( 'home', 'http://site.example:8080' );
+		unset( $_SERVER['HTTPS'] );
+		$_SERVER['SERVER_PORT'] = '80';
+		update_option( 'home', 'https://site.example:8443' );
 
 		$data = $this->get( 'demo' )->get_data();
 
-		$this->assertSame( 'http://site.example:8080/wp-json/demo/mcp', $data['resource'] );
-		$this->assertSame( array( 'http://site.example:8080' ), $data['authorization_servers'] );
+		$this->assertSame( 'https://site.example:8443/wp-json/demo/mcp', $data['resource'] );
+		$this->assertSame( array( 'https://site.example:8443' ), $data['authorization_servers'] );
 	}
 
 	/**

@@ -692,7 +692,8 @@
 	}
 
 	.shaped-kit-oauth-checks,
-	.shaped-kit-oauth-confirmation {
+	.shaped-kit-oauth-confirmation,
+	.shaped-kit-oauth-paused {
 		p:not(.shaped-kit-oauth-inline-notice) {
 			margin: 0 0 10px;
 			line-height: 1.5;

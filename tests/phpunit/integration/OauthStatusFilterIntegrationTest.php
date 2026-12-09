@@ -22,6 +22,7 @@ final class OauthStatusFilterIntegrationTest extends WP_UnitTestCase {
 	public function set_up(): void {
 		parent::set_up();
 		update_option( 'home', 'https://site.example' );
+		update_option( 'siteurl', 'https://site.example' );
 		delete_option( Endpoint::OPTION_ENABLED );
 		add_filter( 'shaped_kit/products', array( $this, 'products' ) );
 	}

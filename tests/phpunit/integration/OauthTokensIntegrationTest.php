@@ -531,6 +531,27 @@ final class OauthTokensIntegrationTest extends WP_UnitTestCase {
 	}
 
 	/**
+	 * Refresh as a real client does: with its client_id (required since review F7).
+	 *
+	 * @param mixed $token Refresh token as sent.
+	 * @param int   $now   Time.
+	 * @param array $extra Other parameters, or ones that replace these.
+	 * @return array|WP_Error
+	 */
+	private function refresh( $token, int $now, array $extra = array() ) {
+		return Tokens::refresh(
+			array_merge(
+				array(
+					'refresh_token' => $token,
+					'client_id'     => self::CLIENT,
+				),
+				$extra
+			),
+			$now
+		);
+	}
+
+	/**
 	 * Lifetimes are constants pinned here (D-O5, D-O9, lesson L-1).
 	 *
 	 * @return void
@@ -605,7 +626,7 @@ final class OauthTokensIntegrationTest extends WP_UnitTestCase {
 		$this->assertNotFalse( wp_next_scheduled( ConnectEmail::CRON_HOOK, array( $grant, 'app.example' ) ) );
 		$this->assertSame( 1, $this->queued_emails() );
 
-		$this->assertIsArray( Tokens::refresh( array( 'refresh_token' => $first['refresh_token'] ), self::NOW + 1 ) );
+		$this->assertIsArray( $this->refresh( $first['refresh_token'], self::NOW + 1 ) );
 		$this->assertSame( 1, $this->queued_emails(), 'A refresh queues nothing.' );
 
 		$tokens = Schema::tokens_table();
@@ -749,7 +770,7 @@ final class OauthTokensIntegrationTest extends WP_UnitTestCase {
 		$this->assertOauthError( Tokens::exchange_code( $this->exchange( $code, array( 'code_verifier' => str_repeat( 'w', 43 ) ) ), self::NOW + 5 ), 'invalid_grant' );
 		$this->assertSame( (string) ( self::NOW + 5 ), $this->rows( Schema::grants_table() )[0]['revoked_at'] );
 		$this->assertWPError( Tokens::validate( $answer['access_token'], self::RESOURCE, self::NOW + 6 ) );
-		$this->assertOauthError( Tokens::refresh( array( 'refresh_token' => $answer['refresh_token'] ), self::NOW + 6 ), 'invalid_grant' );
+		$this->assertOauthError( $this->refresh( $answer['refresh_token'], self::NOW + 6 ), 'invalid_grant' );
 		$table = LogTable::table_name();
 		// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching, WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- Test reads the reuse event.
 		$event = $wpdb->get_row( "SELECT ability, app_password_name, argument_keys, error_id FROM {$table} ORDER BY id DESC LIMIT 1", ARRAY_A );
@@ -819,10 +840,10 @@ final class OauthTokensIntegrationTest extends WP_UnitTestCase {
 	public function test_a_refresh_rotates_under_the_same_grant(): void {
 		$first = $this->pair();
 
-		$this->assertOauthError( Tokens::refresh( array( 'refresh_token' => $first['refresh_token'], 'client_id' => self::OTHER ), self::NOW + 100 ), 'invalid_grant' ); // phpcs:ignore WordPress.Arrays.ArrayDeclarationSpacing.AssociativeArrayFound -- Short fixture.
-		$this->assertOauthError( Tokens::refresh( array( 'refresh_token' => $first['refresh_token'], 'resource' => 'https://site.example/wp-json/two/mcp' ), self::NOW + 100 ), 'invalid_target' ); // phpcs:ignore WordPress.Arrays.ArrayDeclarationSpacing.AssociativeArrayFound -- Short fixture.
+		$this->assertOauthError( $this->refresh( $first['refresh_token'], self::NOW + 100, array( 'client_id' => self::OTHER ) ), 'invalid_grant' ); // phpcs:ignore WordPress.Arrays.ArrayDeclarationSpacing.AssociativeArrayFound -- Short fixture.
+		$this->assertOauthError( $this->refresh( $first['refresh_token'], self::NOW + 100, array( 'resource' => 'https://site.example/wp-json/two/mcp' ) ), 'invalid_target' ); // phpcs:ignore WordPress.Arrays.ArrayDeclarationSpacing.AssociativeArrayFound -- Short fixture.
 
-		$second = Tokens::refresh( array( 'refresh_token' => $first['refresh_token'] ), self::NOW + 100 );
+		$second = $this->refresh( $first['refresh_token'], self::NOW + 100 );
 
 		$this->assertIsArray( $second );
 		$this->assertSame( 'mcp offline_access', $second['scope'] );
@@ -847,6 +868,28 @@ final class OauthTokensIntegrationTest extends WP_UnitTestCase {
 	}
 
 	/**
+	 * A refresh must name its client: missing, empty or malformed `client_id` is a bad request that uses
+	 * nothing up, and another client's id is `invalid_grant` (review F7, RFC 6749 §10.4).
+	 *
+	 * @return void
+	 */
+	public function test_refresh_requires_its_own_client_id(): void {
+		$pair = $this->pair();
+
+		$this->assertOauthError( Tokens::refresh( array( 'refresh_token' => $pair['refresh_token'] ), self::NOW + 1 ), 'invalid_request', 400, 'Missing' );
+		foreach ( array( '', null, array( self::CLIENT ), self::CLIENT . "\n" ) as $bad ) {
+			$this->assertOauthError( $this->refresh( $pair['refresh_token'], self::NOW + 1, array( 'client_id' => $bad ) ), 'invalid_request', 400, wp_json_encode( $bad ) );
+		}
+
+		$this->assertNull( $this->token_row( $pair['refresh_token'] )['used_at'], 'Nothing was used up.' );
+		$this->assertOauthError( $this->refresh( $pair['refresh_token'], self::NOW + 1, array( 'client_id' => self::OTHER ) ), 'invalid_grant' );
+		$this->assertNull( $this->token_row( $pair['refresh_token'] )['used_at'] );
+		$this->assertNull( $this->rows( Schema::grants_table() )[0]['revoked_at'] );
+
+		$this->assertIsArray( $this->refresh( $pair['refresh_token'], self::NOW + 2 ) );
+	}
+
+	/**
 	 * Malformed and dead refresh tokens get `invalid_grant`; a missing one or an array is a bad request.
 	 *
 	 * @return void
@@ -855,14 +898,14 @@ final class OauthTokensIntegrationTest extends WP_UnitTestCase {
 		$pair = $this->pair();
 
 		$this->assertOauthError( Tokens::refresh( array(), self::NOW ), 'invalid_request' );
-		$this->assertOauthError( Tokens::refresh( array( 'refresh_token' => array( $pair['refresh_token'] ) ), self::NOW ), 'invalid_request' );
-		$this->assertOauthError( Tokens::refresh( array( 'refresh_token' => $pair['refresh_token'] . "\n" ), self::NOW ), 'invalid_request' );
-		$this->assertOauthError( Tokens::refresh( array( 'refresh_token' => substr( $pair['refresh_token'], 0, -1 ) ), self::NOW ), 'invalid_grant' );
-		$this->assertOauthError( Tokens::refresh( array( 'refresh_token' => 'skrt_' . str_repeat( 'A', 43 ) ), self::NOW ), 'invalid_grant' );
-		$this->assertOauthError( Tokens::refresh( array( 'refresh_token' => $pair['access_token'] ), self::NOW ), 'invalid_grant' );
-		$this->assertOauthError( Tokens::refresh( array( 'refresh_token' => $pair['refresh_token'] ), self::NOW + Tokens::REFRESH_TTL ), 'invalid_grant', 400, 'Idle limit' );
+		$this->assertOauthError( $this->refresh( array( $pair['refresh_token'] ), self::NOW ), 'invalid_request' );
+		$this->assertOauthError( $this->refresh( $pair['refresh_token'] . "\n", self::NOW ), 'invalid_request' );
+		$this->assertOauthError( $this->refresh( substr( $pair['refresh_token'], 0, -1 ), self::NOW ), 'invalid_grant' );
+		$this->assertOauthError( $this->refresh( 'skrt_' . str_repeat( 'A', 43 ), self::NOW ), 'invalid_grant' );
+		$this->assertOauthError( $this->refresh( $pair['access_token'], self::NOW ), 'invalid_grant' );
+		$this->assertOauthError( $this->refresh( $pair['refresh_token'], self::NOW + Tokens::REFRESH_TTL ), 'invalid_grant', 400, 'Idle limit' );
 		$this->assertNull( $this->rows( Schema::grants_table() )[0]['revoked_at'] );
-		$this->assertIsArray( Tokens::refresh( array( 'refresh_token' => $pair['refresh_token'] ), self::NOW + Tokens::REFRESH_TTL - 1 ) );
+		$this->assertIsArray( $this->refresh( $pair['refresh_token'], self::NOW + Tokens::REFRESH_TTL - 1 ) );
 	}
 
 	/**
@@ -875,11 +918,51 @@ final class OauthTokensIntegrationTest extends WP_UnitTestCase {
 		$absolute = self::NOW + 1000;
 		$this->sql( "UPDATE {grants} SET absolute_expires_at = {$absolute}" );
 
-		$next = Tokens::refresh( array( 'refresh_token' => $pair['refresh_token'] ), self::NOW + 10 );
+		$next = $this->refresh( $pair['refresh_token'], self::NOW + 10 );
 		$this->assertSame( (string) $absolute, $this->token_row( $next['refresh_token'] )['expires_at'] );
 
-		$this->assertOauthError( Tokens::refresh( array( 'refresh_token' => $next['refresh_token'] ), $absolute ), 'invalid_grant' );
-		$this->assertIsArray( Tokens::refresh( array( 'refresh_token' => $next['refresh_token'] ), $absolute - 1 ) );
+		$this->assertOauthError( $this->refresh( $next['refresh_token'], $absolute ), 'invalid_grant' );
+		$this->assertIsArray( $this->refresh( $next['refresh_token'], $absolute - 1 ) );
+	}
+
+	/**
+	 * An access token gets the normal lifetime while the grant has more than that left, and ends with the
+	 * grant otherwise, on a refresh and on its retry alike; `expires_in` says so (review F2, D-O5).
+	 *
+	 * @return void
+	 */
+	public function test_an_access_token_never_outlives_its_grant(): void {
+		$pair     = $this->pair();
+		$absolute = self::NOW + 10 + Tokens::ACCESS_TTL;
+		$this->sql( "UPDATE {grants} SET absolute_expires_at = {$absolute}" );
+
+		$full = $this->refresh( $pair['refresh_token'], self::NOW + 10 );
+		$this->assertSame( Tokens::ACCESS_TTL, $full['expires_in'], 'Exactly one access lifetime left: not capped.' );
+		$this->assertSame( (string) $absolute, $this->token_row( $full['access_token'] )['expires_at'] );
+
+		$capped = $this->refresh( $full['refresh_token'], self::NOW + 11 );
+		$this->assertSame( Tokens::ACCESS_TTL - 1, $capped['expires_in'] );
+		$this->assertSame( (string) $absolute, $this->token_row( $capped['access_token'] )['expires_at'] );
+
+		$retry = $this->refresh( $full['refresh_token'], self::NOW + 12 );
+		$this->assertSame( Tokens::ACCESS_TTL - 2, $retry['expires_in'], 'The D-O9 retry is capped too.' );
+		$this->assertSame( (string) $absolute, $this->token_row( $retry['access_token'] )['expires_at'] );
+	}
+
+	/**
+	 * A token whose own expiry is still ahead is refused once its grant passed the absolute limit. A grant
+	 * with no limit recorded keeps the connections list's reading: no limit (review F2).
+	 *
+	 * @return void
+	 */
+	public function test_validation_refuses_a_grant_past_its_absolute_limit(): void {
+		$token = $this->token( array( 'absolute_expires_at' => self::NOW + 100 ) );
+
+		$this->assertIsArray( Tokens::validate( $token, self::RESOURCE, self::NOW + 99 ) );
+		$this->assertInvalid( Tokens::validate( $token, self::RESOURCE, self::NOW + 100 ) );
+		$this->assertSame( (string) ( self::NOW + Tokens::ACCESS_TTL ), $this->token_row( $token )['expires_at'], 'The token itself had not expired.' );
+
+		$this->assertIsArray( Tokens::validate( $this->token( array( 'absolute_expires_at' => null ) ), self::RESOURCE, self::NOW + 100 ) );
 	}
 
 	/**
@@ -892,7 +975,7 @@ final class OauthTokensIntegrationTest extends WP_UnitTestCase {
 			$this->sql( 'DELETE FROM {grants}' );
 			$this->sql( 'DELETE FROM {tokens}' );
 			$first = $this->pair();
-			$next  = Tokens::refresh( array( 'refresh_token' => $first['refresh_token'] ), self::NOW + 10 );
+			$next  = $this->refresh( $first['refresh_token'], self::NOW + 10 );
 			$at    = self::NOW + 20;
 
 			if ( 'answer used' === $case ) {
@@ -900,10 +983,10 @@ final class OauthTokensIntegrationTest extends WP_UnitTestCase {
 			} elseif ( 'after window' === $case ) {
 				$at = self::NOW + 10 + Tokens::RETRY_GRACE + 1;
 			} else {
-				Tokens::refresh( array( 'refresh_token' => $next['refresh_token'] ), self::NOW + 15 );
+				$this->refresh( $next['refresh_token'], self::NOW + 15 );
 			}
 
-			$this->assertOauthError( Tokens::refresh( array( 'refresh_token' => $first['refresh_token'] ), $at ), 'invalid_grant', 400, $case );
+			$this->assertOauthError( $this->refresh( $first['refresh_token'], $at ), 'invalid_grant', 400, $case );
 			$this->assertSame( (string) $at, $this->rows( Schema::grants_table() )[0]['revoked_at'], $case );
 			$this->assertWPError( Tokens::validate( $next['access_token'], self::RESOURCE, $at ), $case );
 		}
@@ -917,9 +1000,9 @@ final class OauthTokensIntegrationTest extends WP_UnitTestCase {
 	 */
 	public function test_one_retry_inside_the_grace_window(): void {
 		$first = $this->pair();
-		$lost  = Tokens::refresh( array( 'refresh_token' => $first['refresh_token'] ), self::NOW + 10 );
+		$lost  = $this->refresh( $first['refresh_token'], self::NOW + 10 );
 
-		$retry = Tokens::refresh( array( 'refresh_token' => $first['refresh_token'] ), self::NOW + 10 + Tokens::RETRY_GRACE );
+		$retry = $this->refresh( $first['refresh_token'], self::NOW + 10 + Tokens::RETRY_GRACE );
 
 		$this->assertIsArray( $retry );
 		$this->assertNotNull( $this->token_row( $lost['access_token'] )['revoked_at'] );
@@ -927,10 +1010,10 @@ final class OauthTokensIntegrationTest extends WP_UnitTestCase {
 		$this->assertSame( $this->token_row( $first['refresh_token'] )['id'], $this->token_row( $retry['refresh_token'] )['parent_id'] );
 		$this->assertIsArray( Tokens::validate( $retry['access_token'], self::RESOURCE, self::NOW + 41 ) );
 		$this->assertNull( $this->rows( Schema::grants_table() )[0]['revoked_at'] );
-		$this->assertOauthError( Tokens::refresh( array( 'refresh_token' => $lost['refresh_token'] ), self::NOW + 41 ), 'invalid_grant', 400, 'The revoked pair is dead' );
+		$this->assertOauthError( $this->refresh( $lost['refresh_token'], self::NOW + 41 ), 'invalid_grant', 400, 'The revoked pair is dead' );
 		$this->assertNull( $this->rows( Schema::grants_table() )[0]['revoked_at'] );
 
-		$this->assertOauthError( Tokens::refresh( array( 'refresh_token' => $first['refresh_token'] ), self::NOW + 10 + Tokens::RETRY_GRACE ), 'invalid_grant', 400, 'Second retry, still inside the window' );
+		$this->assertOauthError( $this->refresh( $first['refresh_token'], self::NOW + 10 + Tokens::RETRY_GRACE ), 'invalid_grant', 400, 'Second retry, still inside the window' );
 		$this->assertNotNull( $this->rows( Schema::grants_table() )[0]['revoked_at'] );
 		$this->assertWPError( Tokens::validate( $retry['access_token'], self::RESOURCE, self::NOW + 50 ) );
 	}
@@ -955,7 +1038,7 @@ final class OauthTokensIntegrationTest extends WP_UnitTestCase {
 		};
 		add_filter( 'query', $race );
 
-		$this->assertOauthError( Tokens::refresh( array( 'refresh_token' => $pair['refresh_token'] ), self::NOW + 10 ), 'invalid_grant' );
+		$this->assertOauthError( $this->refresh( $pair['refresh_token'], self::NOW + 10 ), 'invalid_grant' );
 		$this->assertNotNull( $this->rows( Schema::grants_table() )[0]['revoked_at'] );
 	}
 
@@ -980,7 +1063,7 @@ final class OauthTokensIntegrationTest extends WP_UnitTestCase {
 
 		$this->assertTrue( Tokens::revoke( array( 'token' => $one['access_token'] ), self::NOW ) );
 		$this->assertWPError( Tokens::validate( $one['access_token'], self::RESOURCE, self::NOW ) );
-		$this->assertIsArray( Tokens::refresh( array( 'refresh_token' => $one['refresh_token'] ), self::NOW + 1 ), 'An access token goes alone' );
+		$this->assertIsArray( $this->refresh( $one['refresh_token'], self::NOW + 1 ), 'An access token goes alone' );
 
 		$this->assertTrue( Tokens::revoke( array( 'token' => $two['refresh_token'], 'client_id' => self::CLIENT ), self::NOW + 2 ) ); // phpcs:ignore WordPress.Arrays.ArrayDeclarationSpacing.AssociativeArrayFound -- Short fixture.
 		$this->assertSame( (string) ( self::NOW + 2 ), $this->rows( Schema::grants_table() )[1]['revoked_at'] );
@@ -1022,7 +1105,7 @@ final class OauthTokensIntegrationTest extends WP_UnitTestCase {
 			if ( 'exchange' === $case[1] ) {
 				$result = Tokens::exchange_code( $this->exchange( $code ), self::NOW );
 			} elseif ( 'refresh' === $case[1] ) {
-				$result = Tokens::refresh( array( 'refresh_token' => $pair['refresh_token'] ), self::NOW + 1 );
+				$result = $this->refresh( $pair['refresh_token'], self::NOW + 1 );
 			} else {
 				$result = Tokens::revoke( array( 'token' => $pair['refresh_token'] ), self::NOW + 1 );
 			}
@@ -1051,8 +1134,8 @@ final class OauthTokensIntegrationTest extends WP_UnitTestCase {
 		add_filter( 'query', $count );
 
 		$this->assertOauthError( Tokens::exchange_code( $this->exchange( substr( $code, 1 ) ), self::NOW ), 'invalid_grant' );
-		$this->assertOauthError( Tokens::refresh( array( 'refresh_token' => 'skrt_short' ), self::NOW ), 'invalid_grant' );
-		$this->assertOauthError( Tokens::refresh( array( 'refresh_token' => 'skat_' . str_repeat( 'A', 43 ) ), self::NOW ), 'invalid_grant' );
+		$this->assertOauthError( $this->refresh( 'skrt_short', self::NOW ), 'invalid_grant' );
+		$this->assertOauthError( $this->refresh( 'skat_' . str_repeat( 'A', 43 ), self::NOW ), 'invalid_grant' );
 
 		remove_filter( 'query', $count );
 		$this->assertSame( 0, $queries );
@@ -1079,10 +1162,10 @@ final class OauthTokensIntegrationTest extends WP_UnitTestCase {
 		$pair = $this->pair();
 
 		$this->sql( 'UPDATE {grants} SET activated_at = NULL' );
-		$this->assertOauthError( Tokens::refresh( array( 'refresh_token' => $pair['refresh_token'] ), self::NOW + 1 ), 'invalid_grant', 400, 'Not active' );
+		$this->assertOauthError( $this->refresh( $pair['refresh_token'], self::NOW + 1 ), 'invalid_grant', 400, 'Not active' );
 
 		$this->sql( 'UPDATE {grants} SET activated_at = ' . self::NOW . ', revoked_at = ' . self::NOW );
-		$this->assertOauthError( Tokens::refresh( array( 'refresh_token' => $pair['refresh_token'] ), self::NOW + 1 ), 'invalid_grant', 400, 'Revoked' );
+		$this->assertOauthError( $this->refresh( $pair['refresh_token'], self::NOW + 1 ), 'invalid_grant', 400, 'Revoked' );
 
 		$this->assertNull( $this->token_row( $pair['refresh_token'] )['used_at'] );
 	}
@@ -1099,13 +1182,13 @@ final class OauthTokensIntegrationTest extends WP_UnitTestCase {
 
 		$user->remove_role( 'administrator' );
 		$user->add_role( 'editor' );
-		$this->assertOauthError( Tokens::refresh( array( 'refresh_token' => $pair['refresh_token'] ), self::NOW + 1 ), 'invalid_grant', 400, 'Capability lost' );
+		$this->assertOauthError( $this->refresh( $pair['refresh_token'], self::NOW + 1 ), 'invalid_grant', 400, 'Capability lost' );
 		$this->assertNull( $this->token_row( $pair['refresh_token'] )['used_at'], 'The refused refresh leaves the token unused' );
 		$this->assertNull( $this->rows( Schema::grants_table() )[0]['revoked_at'], 'Refused, not revoked' );
 
 		$user->remove_role( 'editor' );
 		$user->add_role( 'administrator' );
-		$this->assertIsArray( Tokens::refresh( array( 'refresh_token' => $pair['refresh_token'] ), self::NOW + 2 ), 'Capability back' );
+		$this->assertIsArray( $this->refresh( $pair['refresh_token'], self::NOW + 2 ), 'Capability back' );
 	}
 
 	/**
@@ -1123,7 +1206,7 @@ final class OauthTokensIntegrationTest extends WP_UnitTestCase {
 		}
 
 		$this->sql( 'UPDATE {grants} SET user_id = ' . ( $this->user + 1000 ) );
-		$this->assertOauthError( Tokens::refresh( array( 'refresh_token' => $pair['refresh_token'] ), self::NOW + 1 ), 'invalid_grant', 400, 'User gone' );
+		$this->assertOauthError( $this->refresh( $pair['refresh_token'], self::NOW + 1 ), 'invalid_grant', 400, 'User gone' );
 		wp_set_current_user( 0 );
 
 		$this->sql( 'UPDATE {grants} SET user_id = ' . $this->user );
@@ -1132,15 +1215,15 @@ final class OauthTokensIntegrationTest extends WP_UnitTestCase {
 
 			// Membership ends without the removal hook, which would revoke the grant first (Lifecycle).
 			delete_user_meta( $this->user, $wpdb->get_blog_prefix() . 'capabilities' );
-			$this->assertOauthError( Tokens::refresh( array( 'refresh_token' => $pair['refresh_token'] ), self::NOW + 1 ), 'invalid_grant', 400, 'Removed from the site' );
+			$this->assertOauthError( $this->refresh( $pair['refresh_token'], self::NOW + 1 ), 'invalid_grant', 400, 'Removed from the site' );
 
 			grant_super_admin( $this->user );
-			$this->assertIsArray( Tokens::refresh( array( 'refresh_token' => $pair['refresh_token'] ), self::NOW + 2 ), 'Super admin without membership' );
+			$this->assertIsArray( $this->refresh( $pair['refresh_token'], self::NOW + 2 ), 'Super admin without membership' );
 			revoke_super_admin( $this->user );
 			return;
 		}
 
-		$this->assertIsArray( Tokens::refresh( array( 'refresh_token' => $pair['refresh_token'] ), self::NOW + 2 ), 'User back' );
+		$this->assertIsArray( $this->refresh( $pair['refresh_token'], self::NOW + 2 ), 'User back' );
 	}
 
 	/**
@@ -1150,10 +1233,10 @@ final class OauthTokensIntegrationTest extends WP_UnitTestCase {
 	 */
 	public function test_no_retry_for_a_user_who_lost_the_capability(): void {
 		$first = $this->pair();
-		$this->assertIsArray( Tokens::refresh( array( 'refresh_token' => $first['refresh_token'] ), self::NOW + 10 ) );
+		$this->assertIsArray( $this->refresh( $first['refresh_token'], self::NOW + 10 ) );
 
 		get_userdata( $this->user )->set_role( 'editor' );
-		$this->assertOauthError( Tokens::refresh( array( 'refresh_token' => $first['refresh_token'] ), self::NOW + 11 ), 'invalid_grant', 400, 'Retry refused' );
+		$this->assertOauthError( $this->refresh( $first['refresh_token'], self::NOW + 11 ), 'invalid_grant', 400, 'Retry refused' );
 		$this->assertCount( 4, $this->rows( Schema::tokens_table() ), 'No new pair' );
 	}
 
@@ -1166,9 +1249,9 @@ final class OauthTokensIntegrationTest extends WP_UnitTestCase {
 		$first    = $this->pair();
 		$absolute = self::NOW + 20;
 		$this->sql( "UPDATE {grants} SET absolute_expires_at = {$absolute}" );
-		Tokens::refresh( array( 'refresh_token' => $first['refresh_token'] ), self::NOW + 10 );
+		$this->refresh( $first['refresh_token'], self::NOW + 10 );
 
-		$this->assertOauthError( Tokens::refresh( array( 'refresh_token' => $first['refresh_token'] ), $absolute ), 'invalid_grant' );
+		$this->assertOauthError( $this->refresh( $first['refresh_token'], $absolute ), 'invalid_grant' );
 		$this->assertNotNull( $this->rows( Schema::grants_table() )[0]['revoked_at'] );
 	}
 
@@ -1217,11 +1300,11 @@ final class OauthTokensIntegrationTest extends WP_UnitTestCase {
 	 */
 	public function test_a_second_retry_revokes_even_when_unused(): void {
 		$first = $this->pair();
-		Tokens::refresh( array( 'refresh_token' => $first['refresh_token'] ), self::NOW + 10 );
-		$retry = Tokens::refresh( array( 'refresh_token' => $first['refresh_token'] ), self::NOW + 11 );
+		$this->refresh( $first['refresh_token'], self::NOW + 10 );
+		$retry = $this->refresh( $first['refresh_token'], self::NOW + 11 );
 		$this->assertIsArray( $retry );
 
-		$this->assertOauthError( Tokens::refresh( array( 'refresh_token' => $first['refresh_token'] ), self::NOW + 12 ), 'invalid_grant' );
+		$this->assertOauthError( $this->refresh( $first['refresh_token'], self::NOW + 12 ), 'invalid_grant' );
 		$this->assertNotNull( $this->rows( Schema::grants_table() )[0]['revoked_at'] );
 	}
 
@@ -1249,13 +1332,13 @@ final class OauthTokensIntegrationTest extends WP_UnitTestCase {
 		};
 
 		$first = $this->pair();
-		Tokens::refresh( array( 'refresh_token' => $first['refresh_token'] ), self::NOW + 10 );
+		$this->refresh( $first['refresh_token'], self::NOW + 10 );
 		$result = $run(
 			static function ( $query ) use ( $tokens ) {
 				return 0 === strpos( $query, "SELECT COUNT(*) FROM {$tokens}" );
 			},
-			static function () use ( $first ) {
-				return Tokens::refresh( array( 'refresh_token' => $first['refresh_token'] ), self::NOW + 11 );
+			function () use ( $first ) {
+				return $this->refresh( $first['refresh_token'], self::NOW + 11 );
 			}
 		);
 		$this->assertOauthError( $result, Tokens::ERROR_SERVER, 500, 'Child count' );
@@ -1311,14 +1394,14 @@ final class OauthTokensIntegrationTest extends WP_UnitTestCase {
 	 */
 	public function test_refresh_reuse_is_logged_once(): void {
 		$first = $this->pair();
-		$next  = Tokens::refresh( array( 'refresh_token' => $first['refresh_token'] ), self::NOW + 10 );
+		$next  = $this->refresh( $first['refresh_token'], self::NOW + 10 );
 		$this->assertIsArray( $next );
-		$this->assertIsArray( Tokens::refresh( array( 'refresh_token' => $first['refresh_token'] ), self::NOW + 11 ), 'One retry inside the window.' );
+		$this->assertIsArray( $this->refresh( $first['refresh_token'], self::NOW + 11 ), 'One retry inside the window.' );
 		$this->assertSame( array(), $this->events() );
 
 		$late = self::NOW + 10 + Tokens::RETRY_GRACE + 1;
-		$this->assertOauthError( Tokens::refresh( array( 'refresh_token' => $first['refresh_token'] ), $late ), 'invalid_grant' );
-		$this->assertOauthError( Tokens::refresh( array( 'refresh_token' => $first['refresh_token'] ), $late + 1 ), 'invalid_grant' );
+		$this->assertOauthError( $this->refresh( $first['refresh_token'], $late ), 'invalid_grant' );
+		$this->assertOauthError( $this->refresh( $first['refresh_token'], $late + 1 ), 'invalid_grant' );
 
 		$events = $this->events();
 		$this->assertSame( array( 'oauth/refresh_token_reused' ), array_column( $events, 'ability' ) );

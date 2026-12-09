@@ -215,6 +215,7 @@ final class OauthTokenRouteIntegrationTest extends WP_UnitTestCase {
 			array(
 				'grant_type'    => 'refresh_token',
 				'refresh_token' => $next->get_data()['refresh_token'],
+				'client_id'     => self::CLIENT,
 			)
 		);
 		$this->assertOauthError( $dead, 400, 'invalid_grant' );

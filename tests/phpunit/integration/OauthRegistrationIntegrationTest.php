@@ -1,7 +1,7 @@
 <?php
 /**
- * Dynamic client registration: public-client metadata validation, opaque identifiers and the bounded
- * unused-client pool.
+ * Dynamic client registration: public-client metadata validation, opaque identifiers, the bounded
+ * unused-client pool and the per-address limit.
  *
  * @package ShapedKit
  */
@@ -18,6 +18,13 @@ final class OauthRegistrationIntegrationTest extends WP_UnitTestCase {
 	const NOW = 1700000000;
 
 	/**
+	 * REMOTE_ADDR before the test.
+	 *
+	 * @var mixed
+	 */
+	private $address;
+
+	/**
 	 * Install the site-local OAuth tables.
 	 *
 	 * @return void
@@ -26,6 +33,7 @@ final class OauthRegistrationIntegrationTest extends WP_UnitTestCase {
 		parent::set_up();
 		Schema::install();
 		$this->release_lock();
+		$this->address = $_SERVER['REMOTE_ADDR'] ?? null; // phpcs:ignore WordPress.Security.ValidatedSanitizedInput -- Saved raw to restore after the test.
 	}
 
 	/**
@@ -34,6 +42,7 @@ final class OauthRegistrationIntegrationTest extends WP_UnitTestCase {
 	 * @return void
 	 */
 	public function tear_down(): void {
+		$_SERVER['REMOTE_ADDR'] = $this->address;
 		$this->release_lock();
 		Schema::drop();
 		parent::tear_down();
@@ -491,5 +500,332 @@ final class OauthRegistrationIntegrationTest extends WP_UnitTestCase {
 
 		// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching, WordPress.DB.PreparedSQL.NotPrepared, WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- Constant table helper and prepared value.
 		return (int) $wpdb->get_var( $wpdb->prepare( 'SELECT COUNT(*) FROM ' . Schema::clients_table() . ' WHERE client_id = %s', $id ) );
+	}
+
+	/**
+	 * Counter name the Kit uses for an address (mirrors Registration::rate_key()).
+	 *
+	 * @param string $address Address.
+	 * @return string
+	 */
+	private function rate_key( string $address ): string {
+		return Registration::RATE_PREFIX . substr( hash_hmac( 'sha256', $address, wp_salt( 'nonce' ) ), 0, 40 );
+	}
+
+	/**
+	 * Register at a given time.
+	 *
+	 * @param int $now Time.
+	 * @return array|WP_Error
+	 */
+	private function register_at( int $now ) {
+		return Registration::register(
+			array(
+				'redirect_uris'              => array( 'https://app.example/callback' ),
+				'token_endpoint_auth_method' => 'none',
+			),
+			$now
+		);
+	}
+
+	/**
+	 * One address gets RATE_MAX registrations per fixed window, then 429 with the time left; the refused
+	 * one stores nothing, and the next window starts exactly at its end (review F5).
+	 *
+	 * @return void
+	 */
+	public function test_one_address_is_limited_per_window(): void {
+		$this->assertSame( 10, Registration::RATE_MAX );
+		$this->assertSame( 600, Registration::RATE_WINDOW );
+
+		for ( $i = 0; $i < Registration::RATE_MAX; $i++ ) {
+			$this->assertIsArray( $this->register_at( self::NOW + $i ), (string) $i );
+		}
+
+		$refused = $this->register_at( self::NOW + 599 );
+		$this->assertWPError( $refused );
+		$this->assertSame( 'temporarily_unavailable', $refused->get_error_code() );
+		$this->assertSame( 429, $refused->get_error_data()['status'] );
+		$this->assertSame( 1, $refused->get_error_data()['retry_after'] );
+		$this->assertSame( Registration::RATE_MAX, $this->client_count() );
+
+		$this->assertIsArray( $this->register_at( self::NOW + 600 ) );
+		$this->assertSame( Registration::RATE_MAX + 1, $this->client_count() );
+	}
+
+	/**
+	 * Each address has its own count, and the counter holds neither the address nor anything readable
+	 * as one.
+	 *
+	 * @return void
+	 */
+	public function test_each_address_has_its_own_count_and_none_is_stored(): void {
+		global $wpdb;
+
+		for ( $i = 0; $i < Registration::RATE_MAX; $i++ ) {
+			$this->register_at( self::NOW );
+		}
+		$this->assertWPError( $this->register_at( self::NOW ) );
+
+		$_SERVER['REMOTE_ADDR'] = '203.0.113.7';
+		$this->assertIsArray( $this->register_at( self::NOW ) );
+
+		// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching -- Test reads the options table.
+		$rows = $wpdb->get_results( $wpdb->prepare( "SELECT option_name, option_value FROM {$wpdb->options} WHERE option_name LIKE %s", '%' . $wpdb->esc_like( Registration::RATE_PREFIX ) . '%' ), ARRAY_A );
+		$this->assertCount( 4, $rows, 'Two counters, each with its timeout.' );
+		$dump = wp_json_encode( $rows );
+		$this->assertStringNotContainsString( '127.0.0.1', $dump );
+		$this->assertStringNotContainsString( '203.0.113', $dump );
+		$this->assertSame(
+			array(
+				'count' => 1,
+				'start' => self::NOW,
+			),
+			get_transient( $this->rate_key( '203.0.113.7' ) )
+		);
+	}
+
+	/**
+	 * A later registration never pushes the counter's expiry past its window's end.
+	 *
+	 * @return void
+	 */
+	public function test_the_counter_expires_with_its_window(): void {
+		$timeout = function () {
+			return (int) get_option( '_transient_timeout_' . $this->rate_key( '127.0.0.1' ) );
+		};
+
+		$this->register_at( self::NOW );
+		$first = $timeout() - time();
+		$this->register_at( self::NOW + 100 );
+		$second = $timeout() - time();
+
+		$this->assertEqualsWithDelta( Registration::RATE_WINDOW, $first, 2 );
+		$this->assertEqualsWithDelta( Registration::RATE_WINDOW - 100, $second, 2 );
+	}
+
+	/**
+	 * Only stored registrations count: refusals for invalid metadata or a full pool do not.
+	 *
+	 * @return void
+	 */
+	public function test_refusals_do_not_count(): void {
+		for ( $i = 0; $i <= Registration::RATE_MAX; $i++ ) {
+			$this->assertSame( 'invalid_client_metadata', $this->register( array( 'token_endpoint_auth_method' => 'client_secret_basic' ) )->get_error_code() );
+		}
+
+		for ( $i = 0; $i < Registration::UNUSED_MAX; $i++ ) {
+			$this->fixture( 'young-' . $i, self::NOW - 1 );
+		}
+		for ( $i = 0; $i <= Registration::RATE_MAX; $i++ ) {
+			$this->assertSame( Registration::EVICT_AFTER - 1, $this->register_at( self::NOW )->get_error_data()['retry_after'], 'The pool, not the address, refuses.' );
+		}
+		$this->assertFalse( get_transient( $this->rate_key( '127.0.0.1' ) ) );
+	}
+
+	/**
+	 * A malformed counter, one with no start, and one whose window lies in the future all start a new
+	 * window instead of refusing.
+	 *
+	 * @return void
+	 */
+	public function test_a_malformed_or_future_counter_starts_over(): void {
+		$key = $this->rate_key( '127.0.0.1' );
+		$bad = array(
+			'junk',
+			array( 'count' => 99 ),
+			array(
+				'count' => 99,
+				'start' => self::NOW + 1,
+			),
+		);
+
+		foreach ( $bad as $value ) {
+			set_transient( $key, $value, 600 );
+			$this->assertIsArray( $this->register_at( self::NOW ), wp_json_encode( $value ) );
+			$this->assertSame(
+				array(
+					'count' => 1,
+					'start' => self::NOW,
+				),
+				get_transient( $key )
+			);
+		}
+
+		set_transient(
+			$key,
+			array(
+				'count' => Registration::RATE_MAX,
+				'start' => self::NOW,
+			),
+			600
+		);
+		$this->assertWPError( $this->register_at( self::NOW ), 'A well-formed full counter does refuse.' );
+	}
+
+	/**
+	 * An address over its limit is refused before the pool is touched, so it cannot make the pool evict
+	 * a waiting client for it.
+	 *
+	 * @return void
+	 */
+	public function test_an_address_over_its_limit_evicts_nothing(): void {
+		$this->fixture( 'oldest', self::NOW - Registration::EVICT_AFTER - 1 );
+		for ( $i = 1; $i < Registration::UNUSED_MAX; $i++ ) {
+			$this->fixture( 'client-' . $i, self::NOW - 1 );
+		}
+		set_transient(
+			$this->rate_key( '127.0.0.1' ),
+			array(
+				'count' => Registration::RATE_MAX,
+				'start' => self::NOW,
+			),
+			600
+		);
+
+		$result = $this->register_at( self::NOW );
+		$this->assertSame( Registration::RATE_WINDOW, $result->get_error_data()['retry_after'] );
+		$this->assertSame( 1, $this->row_count( 'oldest' ) );
+		$this->assertSame( Registration::UNUSED_MAX, $this->client_count() );
+	}
+
+	/**
+	 * Writes to the refusal note made while running a callback.
+	 *
+	 * @param callable $call Callback.
+	 * @return int
+	 */
+	private function note_writes( callable $call ): int {
+		$writes = 0;
+		$count  = static function ( $query ) use ( &$writes ) {
+			if ( 1 === preg_match( '/^\s*(INSERT|UPDATE)\b/i', $query ) && false !== strpos( $query, Registration::REFUSED_OPTION ) ) {
+				++$writes;
+			}
+			return $query;
+		};
+		add_filter( 'query', $count );
+		$call();
+		remove_filter( 'query', $count );
+
+		return $writes;
+	}
+
+	/**
+	 * A full pool leaves one note (time and reason only, not autoloaded); a flood writes it once per
+	 * window, and the next window writes it again (review F5).
+	 *
+	 * @return void
+	 */
+	public function test_a_full_pool_leaves_one_note_per_window(): void {
+		global $wpdb;
+
+		// Created after every time used below, so the pool stays full (nothing becomes evictable).
+		for ( $i = 0; $i < Registration::UNUSED_MAX; $i++ ) {
+			$this->fixture( 'young-' . $i, self::NOW + 10000 );
+		}
+
+		$this->assertSame( 'temporarily_unavailable', $this->register_at( self::NOW )->get_error_code() );
+		$this->assertSame(
+			array(
+				'at'     => self::NOW,
+				'reason' => 'pool_full',
+			),
+			get_option( Registration::REFUSED_OPTION )
+		);
+		// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching -- Test reads the autoload flag.
+		$autoload = $wpdb->get_var( $wpdb->prepare( "SELECT autoload FROM {$wpdb->options} WHERE option_name = %s", Registration::REFUSED_OPTION ) );
+		$this->assertContains( $autoload, array( 'no', 'off' ) );
+
+		$writes = $this->note_writes(
+			function () {
+				for ( $i = 1; $i <= 20; $i++ ) {
+					$this->register_at( self::NOW + $i );
+				}
+				$this->register_at( self::NOW + Registration::RATE_WINDOW - 1 );
+			}
+		);
+		$this->assertSame( 0, $writes, 'A flood inside the window writes nothing more.' );
+
+		$this->assertSame( 1, $this->note_writes( fn() => $this->register_at( self::NOW + Registration::RATE_WINDOW ) ) );
+		$this->assertSame( self::NOW + Registration::RATE_WINDOW, get_option( Registration::REFUSED_OPTION )['at'] );
+	}
+
+	/**
+	 * An address over its limit is noted with its own reason.
+	 *
+	 * @return void
+	 */
+	public function test_an_address_limit_is_noted(): void {
+		set_transient(
+			$this->rate_key( '127.0.0.1' ),
+			array(
+				'count' => Registration::RATE_MAX,
+				'start' => self::NOW,
+			),
+			600
+		);
+
+		$this->assertWPError( $this->register_at( self::NOW ) );
+		$this->assertSame( 'address_limit', get_option( Registration::REFUSED_OPTION )['reason'] );
+	}
+
+	/**
+	 * Invalid metadata, lock contention and a successful registration leave no note; a note dated in the
+	 * future is stale and replaced; a failed write changes no answer.
+	 *
+	 * @return void
+	 */
+	public function test_only_limit_refusals_are_noted(): void {
+		$this->assertWPError( $this->register( array( 'token_endpoint_auth_method' => 'client_secret_basic' ) ) );
+
+		$clients = Schema::clients_table();
+		$break   = static function ( $query ) use ( $clients ) {
+			return 0 === strpos( ltrim( $query ), "SELECT COUNT(*) FROM {$clients}" ) ? 'SELECT broken FROM nowhere' : $query;
+		};
+		add_filter( 'query', $break );
+		$suppress = $GLOBALS['wpdb']->suppress_errors();
+		$failed   = $this->register_at( self::NOW );
+		$GLOBALS['wpdb']->suppress_errors( $suppress );
+		remove_filter( 'query', $break );
+		$this->assertSame( 500, $failed->get_error_data()['status'], 'A database error is not a full pool.' );
+
+		$this->assertIsArray( $this->register_at( self::NOW ) );
+
+		if ( ! class_exists( '\WP_Upgrader', false ) ) {
+			require_once ABSPATH . 'wp-admin/includes/class-wp-upgrader.php';
+		}
+		$this->assertTrue( \WP_Upgrader::create_lock( Registration::LOCK_NAME, Registration::LOCK_TIMEOUT ) );
+		try {
+			$this->assertSame( 429, $this->register_at( self::NOW )->get_error_data()['status'] );
+		} finally {
+			\WP_Upgrader::release_lock( Registration::LOCK_NAME );
+		}
+		$this->assertFalse( get_option( Registration::REFUSED_OPTION ) );
+
+		// Created after every time used below, so the pool stays full (nothing becomes evictable).
+		for ( $i = 0; $i < Registration::UNUSED_MAX; $i++ ) {
+			$this->fixture( 'young-' . $i, self::NOW + 10000 );
+		}
+		update_option(
+			Registration::REFUSED_OPTION,
+			array(
+				'at'     => self::NOW + 1000,
+				'reason' => 'pool_full',
+			),
+			false
+		);
+		$this->register_at( self::NOW );
+		$this->assertSame( self::NOW, get_option( Registration::REFUSED_OPTION )['at'], 'A future note is stale.' );
+
+		delete_option( Registration::REFUSED_OPTION );
+		$keep = static function ( $value, $old_value ) {
+			return $old_value;
+		};
+		add_filter( 'pre_update_option_' . Registration::REFUSED_OPTION, $keep, 10, 2 );
+		$result = $this->register_at( self::NOW + 1 );
+		remove_filter( 'pre_update_option_' . Registration::REFUSED_OPTION, $keep, 10 );
+		$this->assertSame( 'temporarily_unavailable', $result->get_error_code() );
+		$this->assertSame( 429, $result->get_error_data()['status'] );
+		$this->assertFalse( get_option( Registration::REFUSED_OPTION ), 'The blocked write left nothing.' );
 	}
 }

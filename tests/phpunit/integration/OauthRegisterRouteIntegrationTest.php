@@ -1,7 +1,7 @@
 <?php
 /**
  * The public dynamic client registration route: JSON-only RFC 7591 responses, body limits, no-store
- * headers and no route while OAuth is disabled.
+ * headers and no route while OAuth or open registration is off.
  *
  * @package ShapedKit
  */
@@ -20,14 +20,17 @@ final class OauthRegisterRouteIntegrationTest extends WP_UnitTestCase {
 	const ROUTE = '/shaped-kit/v1' . OauthController::REGISTER_ROUTE;
 
 	/**
-	 * Install tables, enable OAuth and register the real route.
+	 * Install tables, enable OAuth and open registration, and register the real route.
 	 *
 	 * @return void
 	 */
 	public function set_up(): void {
 		parent::set_up();
 		Schema::install();
+		update_option( 'home', 'https://example.org' );
+		update_option( 'siteurl', 'https://example.org' );
 		update_option( Endpoint::OPTION_ENABLED, '1' );
+		update_option( OauthController::OPEN_REGISTRATION_OPTION, '1' );
 		OauthController::register();
 		do_action( 'rest_api_init' );
 	}
@@ -199,6 +202,166 @@ final class OauthRegisterRouteIntegrationTest extends WP_UnitTestCase {
 		$this->assertSame( 404, rest_get_server()->dispatch( $request )->get_status() );
 
 		$this->assertSame( 0, $this->client_count() );
+	}
+
+	/**
+	 * Open registration off (unset, '0' or any other value) answers exactly like a missing route, before
+	 * the body is read, and stores nothing (review F5).
+	 *
+	 * @return void
+	 */
+	public function test_registration_is_not_available_while_open_registration_is_off(): void {
+		$bodies = array(
+			'valid'    => wp_json_encode( $this->metadata() ),
+			'broken'   => '{bad',
+			'oversize' => '{' . str_repeat( 'x', Registration::BODY_MAX ),
+		);
+
+		foreach ( array( null, '0', 'yes', '' ) as $value ) {
+			if ( null === $value ) {
+				delete_option( OauthController::OPEN_REGISTRATION_OPTION );
+			} else {
+				update_option( OauthController::OPEN_REGISTRATION_OPTION, $value );
+			}
+
+			foreach ( $bodies as $label => $body ) {
+				$response = $this->post( $body );
+				$this->assertSame( 404, $response->get_status(), wp_json_encode( $value ) . ' ' . $label );
+				$this->assertSame( 'rest_no_route', $response->get_data()['code'], $label );
+			}
+		}
+
+		$this->assertSame( 0, $this->client_count() );
+
+		update_option( OauthController::OPEN_REGISTRATION_OPTION, '1' );
+		$this->assertSame( 201, $this->post( wp_json_encode( $this->metadata() ) )->get_status() );
+	}
+
+	/**
+	 * The settings route reports open registration (off by default) and saves it on its own, leaving the
+	 * switch and the connection capability alone.
+	 *
+	 * @return void
+	 */
+	public function test_settings_report_and_save_open_registration(): void {
+		delete_option( OauthController::OPEN_REGISTRATION_OPTION );
+		$this->assertFalse( OauthController::get_settings()->get_data()['open_registration'] );
+
+		$request = new WP_REST_Request( 'POST', '/shaped-kit/v1' . OauthController::SETTINGS_ROUTE );
+		$request->set_param( 'open_registration', true );
+		$this->assertTrue( OauthController::save_settings( $request )->get_data()['open_registration'] );
+		$this->assertSame( '1', get_option( OauthController::OPEN_REGISTRATION_OPTION ) );
+		$this->assertSame( '1', get_option( Endpoint::OPTION_ENABLED ) );
+		$this->assertFalse( get_option( OauthController::CONNECT_CAPABILITY_OPTION ) );
+
+		$this->assertTrue( OauthController::save_settings( $request )->get_data()['open_registration'], 'Saving the same value is not an error.' );
+
+		$request->set_param( 'open_registration', false );
+		$this->assertFalse( OauthController::save_settings( $request )->get_data()['open_registration'] );
+		$this->assertSame( '0', get_option( OauthController::OPEN_REGISTRATION_OPTION ) );
+		$this->assertSame( '1', get_option( Endpoint::OPTION_ENABLED ) );
+
+		$empty = OauthController::save_settings( new WP_REST_Request( 'POST', '/shaped-kit/v1' . OauthController::SETTINGS_ROUTE ) );
+		$this->assertSame( 'invalid_settings', $empty->get_error_code() );
+
+		// Returning the old value makes update_option() report no change while the stored value stays off.
+		$fail = static function ( $value, $old_value ) {
+			return $old_value;
+		};
+		add_filter( 'pre_update_option_' . OauthController::OPEN_REGISTRATION_OPTION, $fail, 10, 2 );
+		$request->set_param( 'open_registration', true );
+		$error = OauthController::save_settings( $request );
+		remove_filter( 'pre_update_option_' . OauthController::OPEN_REGISTRATION_OPTION, $fail );
+		$this->assertSame( 500, $error->get_error_data()['status'], 'A write that did not stick is reported.' );
+	}
+
+	/**
+	 * The settings route reports the last refused registration only in the shape the registration code
+	 * writes it, and never passes on anything else stored there (review F5).
+	 *
+	 * @return void
+	 */
+	public function test_settings_report_the_last_refused_registration(): void {
+		$read = static function () {
+			return OauthController::get_settings()->get_data()['registration_refused'];
+		};
+
+		delete_option( Registration::REFUSED_OPTION );
+		$this->assertNull( $read() );
+
+		foreach ( array( 'address_limit', 'pool_full' ) as $reason ) {
+			update_option(
+				Registration::REFUSED_OPTION,
+				array(
+					'at'     => 1700000000,
+					'reason' => $reason,
+					'extra'  => '203.0.113.7',
+				)
+			);
+			$this->assertSame(
+				array(
+					'at'     => 1700000000,
+					'reason' => $reason,
+				),
+				$read(),
+				$reason
+			);
+		}
+
+		$bad = array(
+			'junk',
+			array( 'reason' => 'pool_full' ),
+			array(
+				'at'     => '1700000000',
+				'reason' => 'pool_full',
+			),
+			array(
+				'at'     => 0,
+				'reason' => 'pool_full',
+			),
+			array(
+				'at'     => 1700000000,
+				'reason' => 'other',
+			),
+			array(
+				'at'     => 1700000000,
+				'reason' => array( 'pool_full' ),
+			),
+			array(
+				'at'     => 1700000000,
+				'reason' => true,
+			),
+			array(
+				'at'     => 1700000000,
+				'reason' => 0,
+			),
+		);
+		foreach ( $bad as $value ) {
+			update_option( Registration::REFUSED_OPTION, $value );
+			$this->assertNull( $read(), wp_json_encode( $value ) );
+		}
+	}
+
+	/**
+	 * End to end: a registration refused through the route shows up in the settings.
+	 *
+	 * @return void
+	 */
+	public function test_a_refusal_through_the_route_reaches_the_settings(): void {
+		$address = isset( $_SERVER['REMOTE_ADDR'] ) ? sanitize_text_field( wp_unslash( $_SERVER['REMOTE_ADDR'] ) ) : '';
+		set_transient(
+			Registration::RATE_PREFIX . substr( hash_hmac( 'sha256', $address, wp_salt( 'nonce' ) ), 0, 40 ),
+			array(
+				'count' => Registration::RATE_MAX,
+				'start' => time(),
+			),
+			600
+		);
+
+		$this->assertSame( 429, $this->post( wp_json_encode( $this->metadata() ) )->get_status() );
+		$refused = OauthController::get_settings()->get_data()['registration_refused'];
+		$this->assertSame( 'address_limit', $refused['reason'] );
+		$this->assertEqualsWithDelta( time(), $refused['at'], 2 );
 	}
 
 	/**

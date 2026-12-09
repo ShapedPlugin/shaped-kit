@@ -41,6 +41,7 @@ final class OauthDecisionIntegrationTest extends WP_UnitTestCase {
 		parent::set_up();
 		Schema::install();
 		update_option( 'home', 'https://site.example' );
+		update_option( 'siteurl', 'https://site.example' );
 		update_option( Endpoint::OPTION_ENABLED, '1' );
 		add_filter( 'shaped_kit/products', array( $this, 'products' ) );
 

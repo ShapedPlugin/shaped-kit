@@ -64,6 +64,35 @@ const formatTime = ( timestamp ) =>
 		? new Date( timestamp * 1000 ).toLocaleString()
 		: __( 'Never', 'shaped-kit' );
 
+// Refusals older than this are no longer shown (review F5).
+const REFUSAL_SHOWN_FOR = 7 * 24 * 60 * 60;
+
+const refusalReason = ( reason ) =>
+	( {
+		address_limit: __(
+			'one address reached its limit of 10 registrations in 10 minutes.',
+			'shaped-kit'
+		),
+		pool_full: __(
+			'the site already holds 200 registered apps that were never used.',
+			'shaped-kit'
+		),
+	} )[ reason ];
+
+const recentRefusal = ( refused ) => {
+	const now = Math.floor( Date.now() / 1000 );
+	if (
+		! refused ||
+		! Number.isInteger( refused.at ) ||
+		refused.at > now ||
+		now - refused.at > REFUSAL_SHOWN_FOR ||
+		! refusalReason( refused.reason )
+	) {
+		return null;
+	}
+	return refused;
+};
+
 const appName = ( app ) =>
 	app.client_name || app.client_id || __( 'Unknown app', 'shaped-kit' );
 
@@ -231,6 +260,22 @@ const OauthPanel = () => {
 				setCapability( next?.connect_capability || capability.trim() );
 				setNotice( __( 'Connection capability saved.', 'shaped-kit' ) );
 				return refresh( false );
+			} )
+			.catch( ( failure ) => setError( describeError( failure ) ) )
+			.finally( () => setBusy( false ) );
+	};
+
+	// Saved on its own, like the capability: it never ends a connection, so nothing else is reloaded.
+	const saveOpenRegistration = ( open ) => {
+		start();
+		saveOauthSettings( { open_registration: open } )
+			.then( ( next ) => {
+				setSettings( next );
+				setNotice(
+					next?.open_registration
+						? __( 'Open registration is on.', 'shaped-kit' )
+						: __( 'Open registration is off.', 'shaped-kit' )
+				);
 			} )
 			.catch( ( failure ) => setError( describeError( failure ) ) )
 			.finally( () => setBusy( false ) );
@@ -452,6 +497,27 @@ const OauthPanel = () => {
 				</header>
 
 				<div className="shaped-kit-oauth-card-body">
+					{ settings.paused_insecure_address && (
+						<div
+							className="shaped-kit-notice shaped-kit-notice-warn shaped-kit-oauth-paused"
+							role="note"
+						>
+							<p>
+								{ __(
+									'OAuth is switched on but paused: the WordPress Address or Site Address in Settings → General is not https. Sign-ins and connected apps stop until both use https, then resume on their own.',
+									'shaped-kit'
+								) }
+							</p>
+							<button
+								type="button"
+								className="button"
+								disabled={ busy }
+								onClick={ () => saveSwitch( false ) }
+							>
+								{ __( 'Turn off completely', 'shaped-kit' ) }
+							</button>
+						</div>
+					) }
 					{ failedChecks.length > 0 && (
 						<div className="shaped-kit-notice shaped-kit-notice-warn shaped-kit-oauth-checks">
 							<p>
@@ -640,6 +706,65 @@ const OauthPanel = () => {
 							</div>
 						) }
 					</form>
+
+					<div className="shaped-kit-oauth-subsection shaped-kit-oauth-field">
+						<label htmlFor="shaped-kit-oauth-open-registration">
+							<input
+								id="shaped-kit-oauth-open-registration"
+								type="checkbox"
+								checked={ !! settings.open_registration }
+								disabled={ busy }
+								aria-describedby="shaped-kit-oauth-open-registration-help"
+								onChange={ ( event ) =>
+									saveOpenRegistration( event.target.checked )
+								}
+							/>{ ' ' }
+							{ __(
+								'Allow open registration (older apps)',
+								'shaped-kit'
+							) }
+						</label>
+						<p
+							id="shaped-kit-oauth-open-registration-help"
+							className="description"
+						>
+							{ __(
+								'Claude and ChatGPT identify themselves with a published app document and do not need this. Turn it on only for an app that asks to register first. Apps that already registered keep working while it is off.',
+								'shaped-kit'
+							) }
+						</p>
+						{ settings.open_registration && (
+							<div
+								className="shaped-kit-notice shaped-kit-notice-warn shaped-kit-oauth-inline-notice"
+								role="note"
+							>
+								{ __(
+									'While this is on, anyone can register an app, up to 10 every 10 minutes from one address. Each sign-in still needs a user’s approval on the consent screen.',
+									'shaped-kit'
+								) }
+							</div>
+						) }
+						{ recentRefusal( settings.registration_refused ) && (
+							<div
+								className="shaped-kit-notice shaped-kit-notice-warn shaped-kit-oauth-inline-notice"
+								role="note"
+							>
+								{ sprintf(
+									/* translators: 1: date and time, 2: reason for the refusal. */
+									__(
+										'Registrations were refused on %1$s: %2$s',
+										'shaped-kit'
+									),
+									formatTime(
+										settings.registration_refused.at
+									),
+									refusalReason(
+										settings.registration_refused.reason
+									)
+								) }
+							</div>
+						) }
+					</div>
 				</div>
 			</div>
 

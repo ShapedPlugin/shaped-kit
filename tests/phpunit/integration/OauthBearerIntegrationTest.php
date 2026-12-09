@@ -57,6 +57,7 @@ final class OauthBearerIntegrationTest extends WP_UnitTestCase {
 		LogListener::reset_state();
 		delete_option( OauthController::CONNECT_CAPABILITY_OPTION );
 		update_option( 'home', 'https://site.example' );
+		update_option( 'siteurl', 'https://site.example' );
 		update_option( Endpoint::OPTION_ENABLED, '1' );
 		add_filter( 'shaped_kit/products', array( $this, 'products' ) );
 		BearerAuth::register();

@@ -16,6 +16,8 @@
  * - RFC 9728 §3.1: a resource's metadata is at its URL with `/.well-known/oauth-protected-resource`
  *   inserted between host and path. §3.3: `resource` must equal the URL the client started from, so only
  *   the exact canonical endpoint path is answered.
+ * - RFC 8414 §2: `registration_endpoint` is OPTIONAL, so it is advertised only while open registration is on
+ *   (OauthController::open_registration()); clients then use client metadata documents.
  * - `/.well-known/openid-configuration` is not answered: the Kit is not an OpenID provider, and a live
  *   client that probed it carried on after a 404 (lesson L-15).
  *
@@ -167,12 +169,18 @@ final class WellKnown {
 			return null;
 		}
 
-		return array(
-			'issuer'                                     => $issuer,
-			'authorization_endpoint'                     => $authorize,
-			'token_endpoint'                             => Endpoint::rest_url( McpController::REST_NAMESPACE . '/oauth/token' ),
-			'revocation_endpoint'                        => Endpoint::rest_url( McpController::REST_NAMESPACE . '/oauth/revoke' ),
-			'registration_endpoint'                      => Endpoint::rest_url( McpController::REST_NAMESPACE . OauthController::REGISTER_ROUTE ),
+		$metadata = array(
+			'issuer'                 => $issuer,
+			'authorization_endpoint' => $authorize,
+			'token_endpoint'         => Endpoint::rest_url( McpController::REST_NAMESPACE . '/oauth/token' ),
+			'revocation_endpoint'    => Endpoint::rest_url( McpController::REST_NAMESPACE . '/oauth/revoke' ),
+		);
+
+		if ( OauthController::open_registration() ) {
+			$metadata['registration_endpoint'] = Endpoint::rest_url( McpController::REST_NAMESPACE . OauthController::REGISTER_ROUTE );
+		}
+
+		return $metadata + array(
 			'response_types_supported'                   => array( 'code' ),
 			'grant_types_supported'                      => array( 'authorization_code', 'refresh_token' ),
 			'code_challenge_methods_supported'           => array( 'S256' ),

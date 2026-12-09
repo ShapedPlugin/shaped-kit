@@ -42,6 +42,7 @@ final class OauthChallengeIntegrationTest extends WP_UnitTestCase {
 
 		Schema::install();
 		update_option( 'home', 'https://site.example' );
+		update_option( 'siteurl', 'https://site.example' );
 		update_option( Endpoint::OPTION_ENABLED, '1' );
 		add_filter( 'shaped_kit/products', array( $this, 'products' ) );
 		BearerAuth::register();
@@ -305,18 +306,19 @@ final class OauthChallengeIntegrationTest extends WP_UnitTestCase {
 	}
 
 	/**
-	 * The metadata URL comes from the stored home URL: a forged Host header or an https request does not
-	 * change it, and characters that could break the quoted header value are removed.
+	 * The metadata URL comes from the stored home URL: a forged Host header or a plain-http request does
+	 * not change it, and characters that could break the quoted header value are removed. (An http home
+	 * turns OAuth off, review F1.)
 	 *
 	 * @return void
 	 */
 	public function test_the_metadata_url_ignores_the_request(): void {
 		$_SERVER['HTTP_HOST']   = 'evil.example';
 		$_SERVER['SERVER_NAME'] = 'evil.example';
-		$_SERVER['HTTPS']       = 'on';
-		update_option( 'home', 'http://site.example' );
+		unset( $_SERVER['HTTPS'] );
+		$_SERVER['SERVER_PORT'] = '80';
 
-		$this->assertStringContainsString( 'resource_metadata="http://site.example/wp-json/shaped-kit/v1/oauth/protected-resource/demo"', $this->serve( '/demo/mcp' )['headers']['WWW-Authenticate'] );
+		$this->assertStringContainsString( 'resource_metadata="https://site.example/wp-json/shaped-kit/v1/oauth/protected-resource/demo"', $this->serve( '/demo/mcp' )['headers']['WWW-Authenticate'] );
 
 		$quoted = static function () {
 			return 'https://site.example/a"b\\c';

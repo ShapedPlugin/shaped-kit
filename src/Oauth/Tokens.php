@@ -14,7 +14,8 @@
  * - Code exchange: `client_id` is required from a public client (RFC 6749 §3.2.1); `redirect_uri` must
  *   be identical when the authorization request carried it (§4.1.3); a wrong verifier is `invalid_grant`
  *   (RFC 7636 §4.6); a code is single use, and a repeat revokes what it issued (RFC 6749 §10.5).
- * - Refresh: the token stays bound to its client (§10.4) and keeps the grant's scope (§6). Rotation with
+ * - Refresh: `client_id` is required and the token stays bound to that client (§10.4; required by choice,
+ *   since §6 lets a public client leave it out: review F7), and keeps the grant's scope (§6). Rotation with
  *   reuse detection (§10.4): a used refresh token presented again revokes the grant, except one retry
  *   within RETRY_GRACE seconds whose answer was never used (decision D-O9).
  * - Revocation: only a token issued to the asking client is revoked; an unknown token is not an error
@@ -70,7 +71,8 @@ final class Tokens {
 	public const REFRESH_TTL = 2592000;
 
 	/**
-	 * A grant's absolute lifetime from its first token; no refresh reaches past it (decision D-O5).
+	 * A grant's absolute lifetime from its first token; no token reaches past it and none is accepted past it
+	 * (decision D-O5). A NULL limit means no limit, as the connections list reads it.
 	 */
 	public const ABSOLUTE_TTL = 31536000;
 
@@ -164,8 +166,10 @@ final class Tokens {
 					AND t.expires_at > %d
 					AND g.activated_at IS NOT NULL
 					AND g.revoked_at IS NULL
+					AND ( g.absolute_expires_at IS NULL OR g.absolute_expires_at > %d )
 				LIMIT 1",
 				self::hash( $token ),
+				$now,
 				$now
 			)
 		);
@@ -325,7 +329,9 @@ final class Tokens {
 		$client_id = Params::read( $params, 'client_id' );
 		$target    = Params::read( $params, 'resource' );
 
-		if ( in_array( null, array( $token, $client_id, $target ), true ) || '' === $token ) {
+		// client_id is required: every Kit client is public, so the identifier is the only binding it presents
+		// (review F7; probed: both hosted clients send it on refresh).
+		if ( in_array( null, array( $token, $client_id, $target ), true ) || '' === $token || '' === $client_id ) {
 			return self::oauth_error( 'invalid_request', __( 'The request is missing a parameter or has a malformed one.', 'shaped-kit' ) );
 		}
 
@@ -356,8 +362,8 @@ final class Tokens {
 
 		$row = 1 === $found && isset( $wpdb->last_result[0] ) ? $wpdb->last_result[0] : null;
 
-		// A public client may leave out client_id on refresh (RFC 6749 §3.2.1); when sent, it must match.
-		if ( null === $row || null === $row->activated_at || null !== $row->grant_revoked_at || null !== $row->revoked_at || ( '' !== $client_id && ! hash_equals( (string) $row->client_id, $client_id ) ) ) {
+		// The token must belong to the client that presents it (RFC 6749 §10.4).
+		if ( null === $row || null === $row->activated_at || null !== $row->grant_revoked_at || null !== $row->revoked_at || ! hash_equals( (string) $row->client_id, $client_id ) ) {
 			return self::invalid_grant();
 		}
 
@@ -571,12 +577,13 @@ final class Tokens {
 	 * @param string   $endpoint Canonical endpoint URL.
 	 * @param string   $scope    Granted scope.
 	 * @param int      $now      Current UTC Unix time.
-	 * @param int      $absolute The grant's absolute expiry; the refresh token never outlives it.
+	 * @param int      $absolute The grant's absolute expiry; neither token outlives it (D-O5).
 	 * @return array|WP_Error
 	 */
 	private static function issue_pair( int $grant_id, ?int $parent_id, string $endpoint, string $scope, int $now, int $absolute ) {
-		$access  = self::store( 'access', $grant_id, $parent_id, $endpoint, $scope, $now, $now + self::ACCESS_TTL );
-		$refresh = is_wp_error( $access ) ? $access : self::store( 'refresh', $grant_id, $parent_id, $endpoint, $scope, $now, min( $now + self::REFRESH_TTL, $absolute ) );
+		$access_expires = min( $now + self::ACCESS_TTL, $absolute );
+		$access         = self::store( 'access', $grant_id, $parent_id, $endpoint, $scope, $now, $access_expires );
+		$refresh        = is_wp_error( $access ) ? $access : self::store( 'refresh', $grant_id, $parent_id, $endpoint, $scope, $now, min( $now + self::REFRESH_TTL, $absolute ) );
 
 		if ( is_wp_error( $refresh ) ) {
 			return $refresh;
@@ -585,7 +592,7 @@ final class Tokens {
 		return array(
 			'access_token'  => $access,
 			'token_type'    => 'Bearer',
-			'expires_in'    => self::ACCESS_TTL,
+			'expires_in'    => $access_expires - $now,
 			'refresh_token' => $refresh,
 			'scope'         => $scope,
 		);

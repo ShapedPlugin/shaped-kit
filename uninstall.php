@@ -6,7 +6,9 @@
  * - Drops {$wpdb->prefix}shaped_kit_mcp_log across all network sites on multisite installations.
  * - Drops the five OAuth tables ({$wpdb->prefix}shaped_kit_oauth_clients, _pending, _grants, _codes, _tokens),
  *   their schema version, the OAuth switch and the OAuth cleanup cron on every site, so no connection or
- *   token outlives the plugin, and the sign-in attempt trace (AttemptTrace, five options per site).
+ *   token outlives the plugin, and the sign-in attempt trace (AttemptTrace, five options per site), the
+ *   open-registration setting, its per-address counters (Registration::RATE_PREFIX transients) and the
+ *   last refused registration note (Registration::REFUSED_OPTION).
  * - Deletes Shaped Kit internal options and schema version records.
  * - Clears scheduled cron events.
  * - Revokes application passwords minted by the Kit (AppPasswords::APP_ID) so MCP Basic auth
@@ -72,7 +74,14 @@ if ( ! function_exists( 'shaped_kit_uninstall_site' ) ) {
 		delete_option( \ShapedKit\Oauth\Policy::OPTION );
 		delete_option( \ShapedKit\Rest\OauthController::CONNECT_CAPABILITY_OPTION );
 		delete_option( \ShapedKit\Rest\OauthController::CHECKS_SKIPPED_OPTION );
+		delete_option( \ShapedKit\Rest\OauthController::OPEN_REGISTRATION_OPTION );
+		delete_option( \ShapedKit\Oauth\Registration::REFUSED_OPTION );
 		\ShapedKit\Oauth\AttemptTrace::delete_all();
+		// Per-address registration counters (each expires within ten minutes anyway).
+		$dcr_like         = $wpdb->esc_like( '_transient_' . \ShapedKit\Oauth\Registration::RATE_PREFIX ) . '%';
+		$dcr_timeout_like = $wpdb->esc_like( '_transient_timeout_' . \ShapedKit\Oauth\Registration::RATE_PREFIX ) . '%';
+		// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching -- Remove only Kit-owned transient rows during uninstall.
+		$wpdb->query( $wpdb->prepare( "DELETE FROM {$wpdb->options} WHERE option_name LIKE %s OR option_name LIKE %s", $dcr_like, $dcr_timeout_like ) );
 		// Browser discovery credentials and their recorded answers (each expires within two minutes anyway).
 		$bd_like         = $wpdb->esc_like( '_transient_' . \ShapedKit\Oauth\BrowserDiscovery::PREFIX ) . '%';
 		$bd_timeout_like = $wpdb->esc_like( '_transient_timeout_' . \ShapedKit\Oauth\BrowserDiscovery::PREFIX ) . '%';

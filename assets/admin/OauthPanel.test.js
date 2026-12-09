@@ -467,6 +467,184 @@ describe( 'OauthPanel', () => {
 		} );
 	} );
 
+	describe( 'open registration', () => {
+		beforeEach( mount );
+
+		const box = () =>
+			container.querySelector( '#shaped-kit-oauth-open-registration' );
+
+		test( 'is off by default, sends only its own field and shows the server’s answer', async () => {
+			expect( box().checked ).toBe( false );
+			expect( text() ).not.toContain( 'anyone can register' );
+
+			saveOauthSettings.mockResolvedValueOnce( {
+				...settings,
+				open_registration: true,
+			} );
+			await click( box() );
+
+			expect( saveOauthSettings ).toHaveBeenCalledWith( {
+				open_registration: true,
+			} );
+			expect( box().checked ).toBe( true );
+			expect( text() ).toContain( 'anyone can register' );
+			expect( text() ).toContain( 'Open registration is on.' );
+			expect( fetchOauthConnections ).toHaveBeenCalledTimes( 1 );
+		} );
+
+		test( 'a refused save says why and leaves the box as the server has it', async () => {
+			saveOauthSettings.mockRejectedValueOnce(
+				restError( 'oauth_server_error', 'Could not save.' )
+			);
+			await click( box() );
+
+			expect( text() ).toContain( 'Could not save.' );
+			expect( box().checked ).toBe( false );
+			expect( box().disabled ).toBe( false );
+		} );
+
+		test( 'the notice and the box follow the server’s answer, not the click', async () => {
+			saveOauthSettings.mockResolvedValueOnce( {
+				...settings,
+				open_registration: false,
+			} );
+			await click( box() );
+
+			expect( text() ).toContain( 'Open registration is off.' );
+			expect( box().checked ).toBe( false );
+		} );
+
+		test( 'turning it off sends false', async () => {
+			fetchOauthSettings.mockResolvedValueOnce( {
+				...settings,
+				open_registration: true,
+			} );
+			await act( async () => root.unmount() );
+			root = createRoot( container );
+			await mount();
+			expect( box().checked ).toBe( true );
+
+			await click( box() );
+			expect( saveOauthSettings ).toHaveBeenCalledWith( {
+				open_registration: false,
+			} );
+			expect( text() ).toContain( 'Open registration is off.' );
+		} );
+	} );
+
+	describe( 'a pause for an insecure address', () => {
+		const paused = {
+			...settings,
+			enabled: false,
+			paused_insecure_address: true,
+		};
+		const showPaused = async () => {
+			fetchOauthSettings.mockResolvedValue( paused );
+			await mount();
+		};
+
+		test( 'says why OAuth is off only while paused', async () => {
+			await mount();
+			expect( text() ).not.toContain( 'switched on but paused' );
+			expect( button( 'Turn off completely' ) ).toBeUndefined();
+
+			await act( async () => root.unmount() );
+			root = createRoot( container );
+			await showPaused();
+			expect( text() ).toContain( 'switched on but paused' );
+			expect( text() ).toContain( 'resume on their own' );
+		} );
+
+		test( 'turning off completely goes through the usual confirmation', async () => {
+			await showPaused();
+			saveOauthSettings.mockRejectedValueOnce(
+				restError( 'confirmation_required', 'Confirm.', {
+					status: 400,
+					connections: 2,
+				} )
+			);
+			await click( button( 'Turn off completely' ) );
+			expect( saveOauthSettings ).toHaveBeenLastCalledWith( {
+				enabled: false,
+			} );
+			expect( text() ).toContain( 'disconnects 2 active connections' );
+
+			const off = { ...paused, paused_insecure_address: false };
+			fetchOauthSettings.mockResolvedValue( off );
+			saveOauthSettings.mockResolvedValueOnce( off );
+			await click( button( 'Confirm and turn off' ) );
+			expect( saveOauthSettings ).toHaveBeenLastCalledWith( {
+				enabled: false,
+				confirm_disable: true,
+			} );
+			expect( text() ).not.toContain( 'switched on but paused' );
+			expect( text() ).toContain( 'OAuth is off.' );
+		} );
+
+		test( 'a failed turn-off says why and keeps the notice', async () => {
+			await showPaused();
+			saveOauthSettings.mockRejectedValueOnce(
+				restError( 'oauth_server_error', 'Could not switch off.' )
+			);
+			await click( button( 'Turn off completely' ) );
+			expect( text() ).toContain( 'Could not switch off.' );
+			expect( text() ).toContain( 'switched on but paused' );
+			expect( button( 'Turn off completely' ).disabled ).toBe( false );
+		} );
+	} );
+
+	describe( 'the last refused registration', () => {
+		const now = 1700000000;
+		const show = async ( refused ) => {
+			fetchOauthSettings.mockResolvedValue( {
+				...settings,
+				registration_refused: refused,
+			} );
+			await mount();
+		};
+
+		beforeEach( () => {
+			jest.spyOn( Date, 'now' ).mockReturnValue( now * 1000 );
+		} );
+		afterEach( () => Date.now.mockRestore() );
+
+		test( 'names each reason with its time, while open registration is off too', async () => {
+			await show( { at: now - 60, reason: 'address_limit' } );
+			expect( text() ).toContain( 'Registrations were refused on' );
+			expect( text() ).toContain(
+				new Date( ( now - 60 ) * 1000 ).toLocaleString()
+			);
+			expect( text() ).toContain( 'one address reached its limit' );
+			expect( text() ).not.toContain( 'anyone can register' );
+
+			await act( async () => root.unmount() );
+			root = createRoot( container );
+			await show( { at: now - 60, reason: 'pool_full' } );
+			expect( text() ).toContain( '200 registered apps' );
+		} );
+
+		test( 'shows a refusal up to seven days old and no older', async () => {
+			await show( { at: now - 7 * 86400, reason: 'pool_full' } );
+			expect( text() ).toContain( 'Registrations were refused on' );
+
+			await act( async () => root.unmount() );
+			root = createRoot( container );
+			await show( { at: now - 7 * 86400 - 1, reason: 'pool_full' } );
+			expect( text() ).not.toContain( 'Registrations were refused' );
+		} );
+
+		test.each( [
+			[ 'none', null ],
+			[ 'missing', undefined ],
+			[ 'future', { at: now + 60, reason: 'pool_full' } ],
+			[ 'unknown reason', { at: now - 60, reason: 'other' } ],
+			[ 'string time', { at: String( now - 60 ), reason: 'pool_full' } ],
+		] )( 'shows nothing for %s', async ( _label, refused ) => {
+			await show( refused );
+			expect( text() ).not.toContain( 'Registrations were refused' );
+		} );
+	} );
+
 	describe( 'the trust policy', () => {
 		const affected = [
 			{
