@@ -553,6 +553,8 @@ final class OauthController {
 				'enabled'                 => Endpoint::enabled(),
 				// Switched on, but held off by an insecure stored address (review F1, E357).
 				'paused_insecure_address' => Endpoint::switched_on() && ! Endpoint::secure_site(),
+				// Switched on with secure addresses, but this request reached WordPress as plain http (review F1).
+				'paused_insecure_request' => Endpoint::switched_on() && Endpoint::secure_site() && ! Endpoint::secure_request(),
 				'live_connections'        => $count,
 				'connect_capability'      => self::configured_connect_capability( 'manage_options' ),
 				'open_registration'       => self::open_registration(),
@@ -959,6 +961,12 @@ final class OauthController {
 			'siteurl_https' => array(
 				'ok'   => $site_ok,
 				'code' => $site_ok ? 'ok' : 'siteurl_not_https',
+			),
+			// This admin request must be seen as https, or every OAuth request would be too: a proxy that ends
+			// TLS without setting HTTPS for WordPress would leave OAuth off (review F1). Never overridable.
+			'https_request' => array(
+				'ok'   => Endpoint::secure_request(),
+				'code' => Endpoint::secure_request() ? 'ok' : 'request_not_https',
 			),
 			'pretty_urls'   => array(
 				'ok'   => '' !== (string) get_option( 'permalink_structure', '' ),
@@ -1442,8 +1450,13 @@ final class OauthController {
 	public static function token( WP_REST_Request $request ): WP_REST_Response {
 		$params     = $request->get_body_params();
 		$grant_type = Params::read( $params, 'grant_type' );
+		$scheme     = strtok( (string) $request->get_header( 'authorization' ), ' ' );
+		// RFC 6749 §2.3.1: Basic is the header form of client authentication; scheme names ignore case (RFC 7235
+		// §2.1). Refused here too: core answers a Basic header only once an Application Password is in use on the
+		// site (wp-includes/user.php:381-383), so the header alone is not refused for us (review F6).
+		$basic = is_string( $scheme ) && 0 === strcasecmp( $scheme, 'Basic' );
 
-		if ( self::has_client_authentication( $params ) ) {
+		if ( $basic || self::has_client_authentication( $params ) ) {
 			// Every Kit client is public, so client authentication is refused before any code or token is checked (CIMD §5).
 			$result = new WP_Error( 'invalid_client', 'Client authentication is not supported.', array( 'status' => 401 ) );
 		} elseif ( self::repeats_a_parameter( (string) $request->get_body() ) ) {
@@ -1459,7 +1472,6 @@ final class OauthController {
 		}
 
 		$response = self::oauth_response( $result );
-		$scheme   = strtok( (string) $request->get_header( 'authorization' ), ' ' );
 
 		// §5.2: a client that tried header authentication gets its 401 with a challenge for its own scheme.
 		if ( is_wp_error( $result ) && 'invalid_client' === $result->get_error_code() && is_string( $scheme ) && 1 === preg_match( '/^[A-Za-z0-9!#$%&\'*+.^_`|~-]+$/D', $scheme ) ) {

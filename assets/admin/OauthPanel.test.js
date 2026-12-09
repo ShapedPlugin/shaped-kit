@@ -532,6 +532,22 @@ describe( 'OauthPanel', () => {
 		} );
 	} );
 
+	test( 'says when this request reached WordPress over plain HTTP', async () => {
+		await mount();
+		expect( text() ).not.toContain( 'over plain HTTP' );
+
+		await act( async () => root.unmount() );
+		root = createRoot( container );
+		fetchOauthSettings.mockResolvedValue( {
+			...settings,
+			enabled: false,
+			paused_insecure_request: true,
+		} );
+		await mount();
+		expect( text() ).toContain( 'over plain HTTP' );
+		expect( text() ).toContain( 'wp-config.php' );
+	} );
+
 	describe( 'a pause for an insecure address', () => {
 		const paused = {
 			...settings,

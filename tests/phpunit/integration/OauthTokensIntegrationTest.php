@@ -985,24 +985,90 @@ final class OauthTokensIntegrationTest extends WP_UnitTestCase {
 
 	/**
 	 * Every use of a connection re-checks the trust policy in force (review R2-01): a tighter policy refuses
-	 * the access and the refresh token without using or revoking anything, and a policy that trusts the app
-	 * again lets both work.
+	 * the access and the refresh token without using either, and revokes the grant once, with one
+	 * `disconnected` row, so loosening the policy later does not bring the connection back.
 	 *
 	 * @return void
 	 */
 	public function test_validation_and_refresh_follow_the_current_trust_policy(): void {
-		$pair = $this->pair();
+		global $wpdb;
 
+		$tightened  = function (): int {
+			return count(
+				array_filter(
+					$this->events(),
+					static function ( $event ) {
+						return 'policy_tightened' === $event['error_id'];
+					}
+				)
+			);
+		};
+		$revoked_at = function ( int $grant ) {
+			foreach ( $this->rows( Schema::grants_table() ) as $row ) {
+				if ( $grant === (int) $row['id'] ) {
+					return $row['revoked_at'];
+				}
+			}
+			return 'missing';
+		};
+
+		foreach ( array( 'validate', 'refresh' ) as $path ) {
+			$pair  = $this->pair();
+			$grant = (int) $this->token_row( $pair['access_token'] )['grant_id'];
+			$this->only( array( 'https://trusted.example' ) );
+			$logged = $tightened();
+
+			if ( 'validate' === $path ) {
+				$this->assertInvalid( Tokens::validate( $pair['access_token'], self::RESOURCE, self::NOW + 1 ) );
+			} else {
+				$this->assertOauthError( $this->refresh( $pair['refresh_token'], self::NOW + 1 ), 'invalid_grant', 400, 'Refresh under a tighter policy' );
+			}
+
+			$this->assertNull( $this->token_row( $pair['access_token'] )['used_at'], "{$path}: access token not marked used" );
+			$this->assertNull( $this->token_row( $pair['refresh_token'] )['used_at'], "{$path}: refresh token not used up" );
+			$this->assertSame( (string) ( self::NOW + 1 ), (string) $revoked_at( $grant ), "{$path}: grant revoked" );
+			$this->assertSame( $logged + 1, $tightened(), "{$path}: one disconnected row" );
+
+			// A repeat writes no second row (PRD E333).
+			$this->assertInvalid( Tokens::validate( $pair['access_token'], self::RESOURCE, self::NOW + 2 ) );
+			$this->assertSame( $logged + 1, $tightened(), "{$path}: no second row" );
+
+			$this->only( array( 'https://app.example' ) );
+			$this->assertInvalid( Tokens::validate( $pair['access_token'], self::RESOURCE, self::NOW + 3 ) );
+			$this->assertOauthError( $this->refresh( $pair['refresh_token'], self::NOW + 3 ), 'invalid_grant', 400, "{$path}: loosening does not revive" );
+			update_option( Policy::OPTION, array( 'mode' => Policy::MODE_ANY ) );
+		}
+
+		// A parallel request revoked it first: still refused, and only that request wrote the row.
+		$pair   = $this->pair();
+		$grants = Schema::grants_table();
 		$this->only( array( 'https://trusted.example' ) );
+		$logged = $tightened();
+		$first  = function ( $query ) use ( $grants, &$first, $wpdb ) {
+			if ( 0 === strpos( $query, "UPDATE {$grants} SET revoked_at" ) ) {
+				remove_filter( 'query', $first );
+				$wpdb->query( "UPDATE {$grants} SET revoked_at = 1" ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching, WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- Test simulates the other request.
+			}
+			return $query;
+		};
+		add_filter( 'query', $first );
 		$this->assertInvalid( Tokens::validate( $pair['access_token'], self::RESOURCE, self::NOW + 1 ) );
-		$this->assertOauthError( $this->refresh( $pair['refresh_token'], self::NOW + 1 ), 'invalid_grant', 400, 'Refresh under a tighter policy' );
-		$this->assertNull( $this->token_row( $pair['access_token'] )['used_at'], 'The refused access token is not marked used' );
-		$this->assertNull( $this->token_row( $pair['refresh_token'] )['used_at'], 'The refused refresh token is not used up' );
-		$this->assertNull( $this->rows( Schema::grants_table() )[0]['revoked_at'], 'Refused, not revoked' );
+		remove_filter( 'query', $first );
+		$this->assertSame( $logged, $tightened(), 'The losing request logs nothing' );
+		update_option( Policy::OPTION, array( 'mode' => Policy::MODE_ANY ) );
 
-		$this->only( array( 'https://app.example' ) );
-		$this->assertIsArray( Tokens::validate( $pair['access_token'], self::RESOURCE, self::NOW + 2 ) );
-		$this->assertIsArray( $this->refresh( $pair['refresh_token'], self::NOW + 2 ) );
+		// A failed revoke is a server error, never a plain refusal that leaves the grant live.
+		$pair = $this->pair();
+		$this->only( array( 'https://trusted.example' ) );
+		$break = static function ( $query ) use ( $grants ) {
+			return str_replace( "UPDATE {$grants} SET revoked_at", 'UPDATE shaped_kit_missing_table SET revoked_at', $query );
+		};
+		add_filter( 'query', $break );
+		$suppress = $wpdb->suppress_errors();
+		$result   = Tokens::validate( $pair['access_token'], self::RESOURCE, self::NOW + 1 );
+		$wpdb->suppress_errors( $suppress );
+		remove_filter( 'query', $break );
+		$this->assertOauthError( $result, Tokens::ERROR_SERVER, 500, 'Failed revoke' );
 	}
 
 	/**
@@ -1047,7 +1113,6 @@ final class OauthTokensIntegrationTest extends WP_UnitTestCase {
 		$token  = $this->token( array( 'client_id' => $client ) );
 
 		$this->only( array( 'https://client.example' ), array( $client ) );
-		$this->assertInvalid( Tokens::validate( $token, self::RESOURCE, self::NOW ) );
 
 		// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery -- Fixture row.
 		$wpdb->insert(
@@ -1066,6 +1131,10 @@ final class OauthTokensIntegrationTest extends WP_UnitTestCase {
 
 		$this->only( array( 'https://client.example' ) );
 		$this->assertInvalid( Tokens::validate( $token, self::RESOURCE, self::NOW ) );
+
+		$unregistered = $this->token( array( 'client_id' => 'https://other.example/meta.json' ) );
+		$this->only( array( 'https://other.example' ), array( 'https://other.example/meta.json' ) );
+		$this->assertInvalid( Tokens::validate( $unregistered, self::RESOURCE, self::NOW ), 'No registration row' );
 	}
 
 	/**
@@ -1196,15 +1265,22 @@ final class OauthTokensIntegrationTest extends WP_UnitTestCase {
 		$two = $this->pair();
 
 		foreach ( array( array(), array( 'token' => array( 'x' ) ), array( 'token' => 'nope' ), array( 'token' => 'skrt_' . str_repeat( 'A', 43 ) ) ) as $params ) {
-			$this->assertTrue( Tokens::revoke( $params, self::NOW ) );
+			$this->assertTrue( Tokens::revoke( array_merge( $params, array( 'client_id' => self::CLIENT ) ), self::NOW ) );
 		}
+
+		// RFC 7009 §5: a public client's request carries its client_id (review F7). Refused before any lookup,
+		// so the token stays live.
+		foreach ( array( array(), array( 'client_id' => '' ), array( 'client_id' => array( self::CLIENT ) ) ) as $missing ) {
+			$this->assertOauthError( Tokens::revoke( array_merge( array( 'token' => $one['refresh_token'] ), $missing ), self::NOW ), 'invalid_request', 400, wp_json_encode( $missing ) );
+		}
+		$this->assertSame( array( null, null ), array_column( $this->rows( Schema::grants_table() ), 'revoked_at' ), 'Nothing revoked without a client_id' );
 
 		$this->assertTrue( Tokens::revoke( array( 'token' => $one['refresh_token'], 'client_id' => self::OTHER ), self::NOW ) ); // phpcs:ignore WordPress.Arrays.ArrayDeclarationSpacing.AssociativeArrayFound -- Short fixture.
 		$this->assertTrue( Tokens::revoke( array( 'token' => $one['access_token'], 'client_id' => self::OTHER ), self::NOW ) ); // phpcs:ignore WordPress.Arrays.ArrayDeclarationSpacing.AssociativeArrayFound -- Short fixture.
 		$this->assertIsArray( Tokens::validate( $one['access_token'], self::RESOURCE, self::NOW ) );
 		$this->assertSame( array( null, null ), array_column( $this->rows( Schema::grants_table() ), 'revoked_at' ) );
 
-		$this->assertTrue( Tokens::revoke( array( 'token' => $one['access_token'] ), self::NOW ) );
+		$this->assertTrue( Tokens::revoke( array( 'token' => $one['access_token'], 'client_id' => self::CLIENT ), self::NOW ) ); // phpcs:ignore WordPress.Arrays.ArrayDeclarationSpacing.AssociativeArrayFound -- Short fixture.
 		$this->assertWPError( Tokens::validate( $one['access_token'], self::RESOURCE, self::NOW ) );
 		$this->assertIsArray( $this->refresh( $one['refresh_token'], self::NOW + 1 ), 'An access token goes alone' );
 
@@ -1250,7 +1326,7 @@ final class OauthTokensIntegrationTest extends WP_UnitTestCase {
 			} elseif ( 'refresh' === $case[1] ) {
 				$result = $this->refresh( $pair['refresh_token'], self::NOW + 1 );
 			} else {
-				$result = Tokens::revoke( array( 'token' => $pair['refresh_token'] ), self::NOW + 1 );
+				$result = Tokens::revoke( array( 'token' => $pair['refresh_token'], 'client_id' => self::CLIENT ), self::NOW + 1 ); // phpcs:ignore WordPress.Arrays.ArrayDeclarationSpacing.AssociativeArrayFound -- Short fixture.
 			}
 
 			$wpdb->suppress_errors( $suppress );
@@ -1452,6 +1528,78 @@ final class OauthTokensIntegrationTest extends WP_UnitTestCase {
 	}
 
 	/**
+	 * Run a call while every insert of a refresh token fails: the second half of a pair (review F3).
+	 *
+	 * @param callable $call Call.
+	 * @return mixed
+	 */
+	private function with_refresh_insert_failing( callable $call ) {
+		global $wpdb;
+
+		$tokens = Schema::tokens_table();
+		$break  = static function ( $query ) use ( $tokens ) {
+			return 0 === strpos( $query, "INSERT INTO `{$tokens}`" ) && false !== strpos( $query, "'refresh'" ) ? 'SELECT * FROM shaped_kit_missing_table' : $query;
+		};
+		add_filter( 'query', $break );
+		$suppress = $wpdb->suppress_errors();
+		$result   = $call();
+		$wpdb->suppress_errors( $suppress );
+		remove_filter( 'query', $break );
+
+		return $result;
+	}
+
+	/**
+	 * Review F3: a use and the pair it issues are one transaction. When the second token insert fails, the
+	 * code use, the grant activation and the access row all roll back, so the same code works on retry; the
+	 * same holds for a refresh and for the one retry inside the grace window (D-O9).
+	 *
+	 * @return void
+	 */
+	public function test_a_failed_second_insert_leaves_nothing_behind(): void {
+		$code   = $this->code();
+		$result = $this->with_refresh_insert_failing(
+			function () use ( $code ) {
+				return Tokens::exchange_code( $this->exchange( $code ), self::NOW );
+			}
+		);
+		$this->assertOauthError( $result, Tokens::ERROR_SERVER, 500, 'Exchange' );
+		$this->assertNull( $this->rows( Schema::codes_table() )[0]['used_at'], 'Code not used' );
+		$this->assertNull( $this->rows( Schema::grants_table() )[0]['activated_at'], 'Grant not activated' );
+		$this->assertSame( array(), $this->rows( Schema::tokens_table() ), 'No access half left' );
+		$this->assertSame( 0, $this->queued_emails(), 'No email for tokens never committed' );
+
+		$pair = Tokens::exchange_code( $this->exchange( $code ), self::NOW + 1 );
+		$this->assertIsArray( $pair, 'The same code works on retry' );
+		$this->assertCount( 2, $this->rows( Schema::tokens_table() ) );
+
+		$result = $this->with_refresh_insert_failing(
+			function () use ( $pair ) {
+				return $this->refresh( $pair['refresh_token'], self::NOW + 2 );
+			}
+		);
+		$this->assertOauthError( $result, Tokens::ERROR_SERVER, 500, 'Refresh' );
+		$this->assertNull( $this->token_row( $pair['refresh_token'] )['used_at'], 'Refresh token not used' );
+		$this->assertCount( 2, $this->rows( Schema::tokens_table() ), 'No access half left' );
+
+		$next = $this->refresh( $pair['refresh_token'], self::NOW + 3 );
+		$this->assertIsArray( $next, 'The same refresh token works on retry' );
+
+		// The answer to that refresh was lost: one retry inside the grace window revokes the unused pair and
+		// issues a new one. A failure there keeps the unused pair live.
+		$result = $this->with_refresh_insert_failing(
+			function () use ( $pair ) {
+				return $this->refresh( $pair['refresh_token'], self::NOW + 4 );
+			}
+		);
+		$this->assertOauthError( $result, Tokens::ERROR_SERVER, 500, 'Retry' );
+		$this->assertNull( $this->token_row( $next['refresh_token'] )['revoked_at'], 'Unused pair still live' );
+		$this->assertCount( 4, $this->rows( Schema::tokens_table() ) );
+		$this->assertNull( $this->rows( Schema::grants_table() )[0]['revoked_at'] );
+		$this->assertIsArray( $this->refresh( $pair['refresh_token'], self::NOW + 5 ), 'The retry still works' );
+	}
+
+	/**
 	 * Database failures on the less common paths: counting a retried token's children, revoking an access
 	 * token, and storing the access half of a pair.
 	 *
@@ -1493,7 +1641,7 @@ final class OauthTokensIntegrationTest extends WP_UnitTestCase {
 				return 0 === strpos( $query, "UPDATE {$tokens} SET revoked_at" );
 			},
 			static function () use ( $pair ) {
-				return Tokens::revoke( array( 'token' => $pair['access_token'] ), self::NOW );
+				return Tokens::revoke( array( 'token' => $pair['access_token'], 'client_id' => self::CLIENT ), self::NOW ); // phpcs:ignore WordPress.Arrays.ArrayDeclarationSpacing.AssociativeArrayFound -- Short fixture.
 			}
 		);
 		$this->assertOauthError( $result, Tokens::ERROR_SERVER, 503, 'Access revoke' );
@@ -1560,11 +1708,11 @@ final class OauthTokensIntegrationTest extends WP_UnitTestCase {
 	 */
 	public function test_client_revocation_is_logged_once(): void {
 		$pair = $this->pair();
-		$this->assertTrue( Tokens::revoke( array( 'token' => $pair['access_token'] ), self::NOW ) );
+		$this->assertTrue( Tokens::revoke( array( 'token' => $pair['access_token'], 'client_id' => self::CLIENT ), self::NOW ) ); // phpcs:ignore WordPress.Arrays.ArrayDeclarationSpacing.AssociativeArrayFound -- Short fixture.
 		$this->assertSame( array(), $this->events() );
 
-		$this->assertTrue( Tokens::revoke( array( 'token' => $pair['refresh_token'] ), self::NOW + 1 ) );
-		$this->assertTrue( Tokens::revoke( array( 'token' => $pair['refresh_token'] ), self::NOW + 2 ) );
+		$this->assertTrue( Tokens::revoke( array( 'token' => $pair['refresh_token'], 'client_id' => self::CLIENT ), self::NOW + 1 ) ); // phpcs:ignore WordPress.Arrays.ArrayDeclarationSpacing.AssociativeArrayFound -- Short fixture.
+		$this->assertTrue( Tokens::revoke( array( 'token' => $pair['refresh_token'], 'client_id' => self::CLIENT ), self::NOW + 2 ) ); // phpcs:ignore WordPress.Arrays.ArrayDeclarationSpacing.AssociativeArrayFound -- Short fixture.
 
 		$events = $this->events();
 		$this->assertSame( array( 'oauth/disconnected' ), array_column( $events, 'ability' ) );

@@ -21,6 +21,9 @@
  *   which beats the pretty path. So a request whose body carries `rest_route` can be dispatched to a route
  *   its URL does not show; such a request is never treated as an MCP endpoint.
  * - Core strips trailing slashes from the route (wp-includes/rest-api.php:488).
+ * - is_ssl() reads only `$_SERVER['HTTPS']` and SERVER_PORT 443 (wp-includes/load.php:1699-1713). Behind a
+ *   proxy that ends TLS, the site owner sets HTTPS in wp-config; a forwarded-protocol header is never read
+ *   here, since any client can send one.
  * - Product MCP routes are `/{slug}/mcp` (templates/product-module/Server.php:39 and :334).
  *
  * @package ShapedKit
@@ -43,14 +46,36 @@ final class Endpoint {
 	public const OPTION_ENABLED = 'shaped_kit_oauth_enabled';
 
 	/**
-	 * Is OAuth sign-in on for this site: switched on, and both stored site addresses secure? An address
-	 * changed to http after switching on stops every OAuth answer at once, so no http token endpoint is
-	 * advertised and no token is accepted over http (review F1, PRD E267).
+	 * Is OAuth sign-in on for this request: switched on, both stored site addresses secure, and the request
+	 * itself secure? An address changed to http after switching on stops every OAuth answer at once, so no
+	 * http token endpoint is advertised and no token is accepted over http (review F1, PRD E267). A plain
+	 * http request to an https site gets the same "off" answers, so no code, token or credential travels
+	 * in the clear (RFC 6749 §3.2, §10.9).
 	 *
 	 * @return bool
 	 */
 	public static function enabled(): bool {
-		return self::switched_on() && self::secure_site();
+		return self::switched_on() && self::secure_site() && self::secure_request();
+	}
+
+	/**
+	 * Did this request arrive over TLS, as far as WordPress can tell? Only required when a stored address
+	 * is https: a site allowed on a loopback or local host over http has no TLS to require.
+	 *
+	 * @return bool
+	 */
+	public static function secure_request(): bool {
+		if ( is_ssl() ) {
+			return true;
+		}
+
+		foreach ( array( 'home', 'siteurl' ) as $option ) {
+			if ( 'https' === strtolower( (string) wp_parse_url( (string) get_option( $option ), PHP_URL_SCHEME ) ) ) {
+				return false;
+			}
+		}
+
+		return true;
 	}
 
 	/**

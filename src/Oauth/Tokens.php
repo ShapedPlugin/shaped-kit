@@ -8,7 +8,9 @@
  *
  * Every check reads the database on each call, with no cache, so a disconnect takes effect on the next
  * request. Every single use (a code, a refresh token, a grant's activation) is one conditional UPDATE,
- * and only the request that changed the row continues.
+ * and only the request that changed the row continues. Each use and the pair it issues are one
+ * transaction (review F3): a failure part-way rolls back, so the code or refresh token stays usable and no
+ * half of a pair is left. A use that lost to a parallel request is rolled back before the reuse revokes.
  *
  * Protocol rules (RFC text, plan 4.3):
  * - Code exchange: `client_id` is required from a public client (RFC 6749 §3.2.1); `redirect_uri` must
@@ -18,8 +20,9 @@
  *   since §6 lets a public client leave it out: review F7), and keeps the grant's scope (§6). Rotation with
  *   reuse detection (§10.4): a used refresh token presented again revokes the grant, except one retry
  *   within RETRY_GRACE seconds whose answer was never used (decision D-O9).
- * - Revocation: only a token issued to the asking client is revoked; an unknown token is not an error
- *   (RFC 7009 §2.1, §2.2). Revoking a refresh token revokes its grant.
+ * - Revocation: `client_id` is required, as a public client's request must carry it (RFC 7009 §5, review
+ *   F7); only a token issued to that client is revoked, and an unknown token or another client's is not an
+ *   error (§2.1, §2.2). Revoking a refresh token revokes its grant.
  *
  * Verified sources (C1):
  * - wpdb::query() returns false on a database error (wp-includes/class-wpdb.php:2297-2304), when the
@@ -193,7 +196,8 @@ final class Tokens {
 		}
 
 		if ( ! $trusted ) {
-			return self::invalid();
+			$revoked = self::revoke_untrusted( (int) $row->grant_id, $now );
+			return is_wp_error( $revoked ) ? $revoked : self::invalid();
 		}
 
 		$grant_id = (int) $row->grant_id;
@@ -288,15 +292,21 @@ final class Tokens {
 			return self::invalid_grant();
 		}
 
+		$mode = self::begin();
+		if ( '' === $mode ) {
+			return self::server_error();
+		}
+
 		// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching, WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- Table name is the site prefix plus a constant.
 		$used = $wpdb->query( $wpdb->prepare( "UPDATE {$codes} SET used_at = %d WHERE id = %d AND used_at IS NULL AND expires_at > %d", $now, $row->id, $now ) );
 
 		if ( false === $used ) {
-			return self::server_error();
+			return self::abort( $mode, self::server_error() );
 		}
 
 		// A parallel exchange of the same code got there first: that is a second use.
 		if ( 1 !== $used ) {
+			self::abort( $mode, null );
 			return self::refuse_reuse( (int) $row->grant_id, $now, 'code_reused' );
 		}
 
@@ -307,16 +317,17 @@ final class Tokens {
 		$activated = $wpdb->query( $wpdb->prepare( "UPDATE {$grants} SET activated_at = %d, absolute_expires_at = %d WHERE id = %d AND activated_at IS NULL AND revoked_at IS NULL", $now, $now + self::ABSOLUTE_TTL, $row->grant_id ) );
 
 		if ( false === $activated ) {
-			return self::server_error();
+			return self::abort( $mode, self::server_error() );
 		}
 
+		// Kept, not rolled back: the code is used up on a grant that can no longer activate.
 		if ( 1 !== $activated ) {
-			return self::invalid_grant();
+			return self::commit( $mode, self::invalid_grant() );
 		}
 
-		$answer = self::issue_pair( (int) $row->grant_id, null, (string) $row->resource, (string) $row->scope, $now, $now + self::ABSOLUTE_TTL );
+		$answer = self::commit( $mode, self::issue_pair( (int) $row->grant_id, null, (string) $row->resource, (string) $row->scope, $now, $now + self::ABSOLUTE_TTL ) );
 
-		// Queued only once the tokens exist, and sent outside this request (D-O11, PRD E337).
+		// Queued only once the tokens are committed, and sent outside this request (D-O11, PRD E337).
 		if ( ! is_wp_error( $answer ) ) {
 			ConnectEmail::schedule( (int) $row->grant_id, (string) $row->redirect_uri );
 		}
@@ -386,14 +397,15 @@ final class Tokens {
 			return self::invalid_grant();
 		}
 
-		// The trust policy, like the user rule: refused without using the token (review R2-01).
+		// The trust policy: refused without using the token, and the grant revoked (review R2-01).
 		$trusted = self::client_trusted( (string) $row->client_id );
 		if ( is_wp_error( $trusted ) ) {
 			return $trusted;
 		}
 
 		if ( ! $trusted ) {
-			return self::invalid_grant();
+			$revoked = self::revoke_untrusted( (int) $row->grant_id, $now );
+			return is_wp_error( $revoked ) ? $revoked : self::invalid_grant();
 		}
 
 		if ( null !== $row->used_at ) {
@@ -405,19 +417,25 @@ final class Tokens {
 			return self::invalid_grant();
 		}
 
+		$mode = self::begin();
+		if ( '' === $mode ) {
+			return self::server_error();
+		}
+
 		// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching, WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- Table name is the site prefix plus a constant.
 		$used = $wpdb->query( $wpdb->prepare( "UPDATE {$tokens} SET used_at = %d WHERE id = %d AND used_at IS NULL AND revoked_at IS NULL", $now, $row->id ) );
 
 		if ( false === $used ) {
-			return self::server_error();
+			return self::abort( $mode, self::server_error() );
 		}
 
 		// A parallel refresh with the same token got there first: that is reuse.
 		if ( 1 !== $used ) {
+			self::abort( $mode, null );
 			return self::refuse_reuse( (int) $row->grant_id, $now, 'refresh_token_reused' );
 		}
 
-		return self::issue_pair( (int) $row->grant_id, (int) $row->id, (string) $row->resource, (string) $row->scope, $now, (int) $row->absolute_expires_at );
+		return self::commit( $mode, self::issue_pair( (int) $row->grant_id, (int) $row->id, (string) $row->resource, (string) $row->scope, $now, (int) $row->absolute_expires_at ) );
 	}
 
 	/**
@@ -426,7 +444,8 @@ final class Tokens {
 	 *
 	 * @param array $params Revocation request parameters, unslashed.
 	 * @param int   $now    Current UTC Unix time.
-	 * @return true|WP_Error A WP_Error only when the database fails (503, so the client retries; §2.2.1).
+	 * @return true|WP_Error 400 `invalid_request` for a missing or malformed `client_id`, before any database
+	 *                       read; 503 when the database fails, so the client retries (§2.2.1).
 	 */
 	public static function revoke( array $params, int $now ) {
 		global $wpdb;
@@ -434,7 +453,11 @@ final class Tokens {
 		$token     = Params::read( $params, 'token' );
 		$client_id = Params::read( $params, 'client_id' );
 
-		if ( null === $token || null === $client_id ) {
+		if ( null === $client_id || '' === $client_id ) {
+			return self::oauth_error( 'invalid_request', __( 'The request is missing a parameter or has a malformed one.', 'shaped-kit' ) );
+		}
+
+		if ( null === $token ) {
 			return true;
 		}
 
@@ -456,7 +479,7 @@ final class Tokens {
 
 		$row = 1 === $found && isset( $wpdb->last_result[0] ) ? $wpdb->last_result[0] : null;
 
-		if ( null === $row || ( '' !== $client_id && ! hash_equals( (string) $row->client_id, $client_id ) ) ) {
+		if ( null === $row || ! hash_equals( (string) $row->client_id, $client_id ) ) {
 			return true;
 		}
 
@@ -517,6 +540,11 @@ final class Tokens {
 			return self::refuse_reuse( (int) $row->grant_id, $now, 'refresh_token_reused' );
 		}
 
+		$mode = self::begin();
+		if ( '' === $mode ) {
+			return self::server_error();
+		}
+
 		// phpcs:disable WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching, WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- Table name is the site prefix plus a constant.
 		$issued = $wpdb->get_var( $wpdb->prepare( "SELECT COUNT(*) FROM {$tokens} WHERE parent_id = %d", $row->id ) );
 
@@ -527,14 +555,15 @@ final class Tokens {
 
 		// COUNT(*) always gives a row, so null here means the query failed.
 		if ( null === $issued || false === $revoked ) {
-			return self::server_error();
+			return self::abort( $mode, self::server_error() );
 		}
 
 		if ( 2 !== $revoked ) {
+			self::abort( $mode, null );
 			return self::refuse_reuse( (int) $row->grant_id, $now, 'refresh_token_reused' );
 		}
 
-		return self::issue_pair( (int) $row->grant_id, (int) $row->id, (string) $row->resource, (string) $row->scope, $now, $absolute );
+		return self::commit( $mode, self::issue_pair( (int) $row->grant_id, (int) $row->id, (string) $row->resource, (string) $row->scope, $now, $absolute ) );
 	}
 
 	/**
@@ -746,6 +775,88 @@ final class Tokens {
 	 */
 	private static function user_can_connect( int $user_id ): bool {
 		return false !== get_userdata( $user_id ) && user_can( $user_id, AuthorizePage::capability() );
+	}
+
+	/**
+	 * Start the transaction of one use and the pair it issues. When a transaction is already open (autocommit
+	 * off, as the WordPress test suite runs), a savepoint keeps it: START TRANSACTION would commit it. On a
+	 * table engine without transactions the statements are accepted and change nothing.
+	 *
+	 * @return string `transaction`, `savepoint`, or '' when the database failed.
+	 */
+	private static function begin(): string {
+		global $wpdb;
+
+		// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching -- Session setting, not data.
+		$autocommit = $wpdb->get_var( 'SELECT @@autocommit' );
+		if ( null === $autocommit ) {
+			return '';
+		}
+
+		$mode = '0' === (string) $autocommit ? 'savepoint' : 'transaction';
+		// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching, WordPress.DB.PreparedSQL.NotPrepared -- Transaction control: one of two fixed statements, no values.
+		$started = $wpdb->query( 'savepoint' === $mode ? 'SAVEPOINT shaped_kit_oauth' : 'START TRANSACTION' );
+
+		return false === $started ? '' : $mode;
+	}
+
+	/**
+	 * Keep the transaction's writes when the result is an answer, roll them back when it is an error. A
+	 * failed commit is a server error: nothing it carried may reach the client.
+	 *
+	 * @param string         $mode   From begin().
+	 * @param array|WP_Error $result Result of the writes.
+	 * @return array|WP_Error
+	 */
+	private static function commit( string $mode, $result ) {
+		global $wpdb;
+
+		if ( is_wp_error( $result ) && self::ERROR_SERVER === $result->get_error_code() ) {
+			return self::abort( $mode, $result );
+		}
+
+		// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching, WordPress.DB.PreparedSQL.NotPrepared -- Transaction control: one of two fixed statements, no values.
+		$done = $wpdb->query( 'savepoint' === $mode ? 'RELEASE SAVEPOINT shaped_kit_oauth' : 'COMMIT' );
+
+		return false === $done ? self::abort( $mode, self::server_error() ) : $result;
+	}
+
+	/**
+	 * Roll back the transaction and pass the result on.
+	 *
+	 * @param string        $mode   From begin().
+	 * @param WP_Error|null $result Result to return.
+	 * @return WP_Error|null
+	 */
+	private static function abort( string $mode, ?WP_Error $result ): ?WP_Error {
+		global $wpdb;
+
+		// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching, WordPress.DB.PreparedSQL.NotPrepared -- Transaction control: one of two fixed statements, no values.
+		$wpdb->query( 'savepoint' === $mode ? 'ROLLBACK TO SAVEPOINT shaped_kit_oauth' : 'ROLLBACK' );
+
+		return $result;
+	}
+
+	/**
+	 * Revoke a grant the current trust policy refuses, as the policy save would have (review R2-01): a
+	 * grant missed by the save's scan, or left by a failed revoke, must not come back when the policy is
+	 * loosened later. Logged only by the call that revoked it (PRD E333).
+	 *
+	 * @param int $grant_id Grant id.
+	 * @param int $now      Current UTC Unix time.
+	 * @return true|WP_Error
+	 */
+	private static function revoke_untrusted( int $grant_id, int $now ) {
+		$revoked = self::revoke_grant( $grant_id, $now );
+		if ( is_wp_error( $revoked ) ) {
+			return $revoked;
+		}
+
+		if ( 1 === $revoked ) {
+			self::log_grant_event( $grant_id, 'disconnected', array( 'grant_id' ), 'policy_tightened' );
+		}
+
+		return true;
 	}
 
 	/**

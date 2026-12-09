@@ -174,6 +174,7 @@ final class OauthLifecycleIntegrationTest extends WP_UnitTestCase {
 			update_option( OauthController::CHECKS_SKIPPED_OPTION, '1' );
 			update_option( OauthController::OPEN_REGISTRATION_OPTION, '1' );
 			update_option( Registration::REFUSED_OPTION, array( 'at' => time(), 'reason' => 'pool_full' ), false ); // phpcs:ignore WordPress.Arrays.ArrayDeclarationSpacing.AssociativeArrayFound -- Short fixture.
+			update_option( Registration::RATE_OPTION, array( 'abc' => array( 'count' => 1, 'start' => time() ) ), false ); // phpcs:ignore WordPress.Arrays.ArrayDeclarationSpacing.AssociativeArrayFound -- Short fixture.
 			set_transient( Registration::RATE_PREFIX . 'abc', array( 'count' => 1, 'start' => time() ), 600 ); // phpcs:ignore WordPress.Arrays.ArrayDeclarationSpacing.AssociativeArrayFound -- Short fixture.
 			BrowserDiscovery::mint( 1 );
 			Cleanup::register();
@@ -210,6 +211,7 @@ final class OauthLifecycleIntegrationTest extends WP_UnitTestCase {
 				'skipped' => get_option( OauthController::CHECKS_SKIPPED_OPTION ),
 				'open'    => get_option( OauthController::OPEN_REGISTRATION_OPTION ),
 				'refused' => get_option( Registration::REFUSED_OPTION ),
+				'rate'    => get_option( Registration::RATE_OPTION ),
 				'dcr'     => (int) $GLOBALS['wpdb']->get_var( $GLOBALS['wpdb']->prepare( "SELECT COUNT(*) FROM {$GLOBALS['wpdb']->options} WHERE option_name LIKE %s", '%' . $GLOBALS['wpdb']->esc_like( Registration::RATE_PREFIX ) . '%' ) ), // phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching -- Test reads the rows the uninstall removes.
 				// Read from the table: the uninstall deletes these rows with SQL, past the option cache.
 				'browser' => (int) $GLOBALS['wpdb']->get_var( $GLOBALS['wpdb']->prepare( "SELECT COUNT(*) FROM {$GLOBALS['wpdb']->options} WHERE option_name LIKE %s", '%' . $GLOBALS['wpdb']->esc_like( BrowserDiscovery::PREFIX ) . '%' ) ), // phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching -- Test reads the rows the uninstall removes.
@@ -235,6 +237,7 @@ final class OauthLifecycleIntegrationTest extends WP_UnitTestCase {
 					'skipped' => false,
 					'open'    => false,
 					'refused' => false,
+					'rate'    => false,
 					'dcr'     => 0,
 					'browser' => 0,
 					'cleanup' => false,
@@ -648,7 +651,98 @@ final class OauthLifecycleIntegrationTest extends WP_UnitTestCase {
 			$this->assertTrue( $paused() );
 			$this->assertFalse( OauthController::get_settings()->get_data()['enabled'] );
 		} finally {
-			unset( $_SERVER['HTTPS'], $_SERVER['HTTP_X_FORWARDED_PROTO'] );
+			unset( $_SERVER['HTTP_X_FORWARDED_PROTO'] );
+		}
+	}
+
+	/**
+	 * Review F1: on a site whose stored addresses are https, a request that reached WordPress as plain http
+	 * gets the "off" answers, the settings say why, and OAuth cannot be turned on from such a request, even
+	 * with every loopback check passing. Only core's is_ssl() counts, never a forwarded header; a site
+	 * allowed on a loopback host over http has no TLS to require.
+	 *
+	 * @return void
+	 */
+	public function test_a_plain_http_request_gets_the_off_answers(): void {
+		$server = $_SERVER;
+		Schema::install();
+		update_option( 'home', 'https://site.example' );
+		update_option( 'siteurl', 'https://site.example' );
+		update_option( 'permalink_structure', '/%postname%/' );
+		update_option( Endpoint::OPTION_ENABLED, '1' );
+		$settings = static function () {
+			return OauthController::get_settings()->get_data();
+		};
+
+		try {
+			$this->assertTrue( Endpoint::enabled() );
+			$this->assertFalse( $settings()['paused_insecure_request'] );
+
+			unset( $_SERVER['HTTPS'] );
+			$_SERVER['SERVER_PORT']            = '80';
+			$_SERVER['HTTP_X_FORWARDED_PROTO'] = 'https';
+			$this->assertFalse( Endpoint::enabled(), 'A forwarded header does not count' );
+			$this->assertTrue( $settings()['paused_insecure_request'] );
+			$this->assertFalse( $settings()['paused_insecure_address'] );
+			$token = rest_do_request( new WP_REST_Request( 'POST', '/shaped-kit/v1' . OauthController::TOKEN_ROUTE ) );
+			$this->assertSame( 404, $token->get_status(), 'The token route answers as if absent' );
+
+			$_SERVER['SERVER_PORT'] = '443';
+			$this->assertTrue( Endpoint::enabled(), 'Port 443 is TLS to core' );
+			$_SERVER['SERVER_PORT'] = '80';
+
+			update_option( 'siteurl', 'http://localhost' );
+			$this->assertFalse( Endpoint::enabled(), 'An https home requires TLS' );
+			update_option( 'home', 'http://localhost' );
+			update_option( 'siteurl', 'https://site.example' );
+			$this->assertFalse( Endpoint::enabled(), 'An https WordPress address requires TLS' );
+			update_option( 'home', 'http://site.example' );
+			$this->assertFalse( $settings()['paused_insecure_request'], 'An insecure address is its own pause' );
+			$this->assertTrue( $settings()['paused_insecure_address'] );
+			update_option( 'home', 'http://localhost' );
+			update_option( 'siteurl', 'http://localhost' );
+			$this->assertTrue( Endpoint::enabled(), 'No https address, no TLS to require' );
+			$this->assertFalse( $settings()['paused_insecure_request'] );
+
+			update_option( 'home', 'https://site.example' );
+			update_option( 'siteurl', 'https://site.example' );
+			update_option( Endpoint::OPTION_ENABLED, '0' );
+			$products = static function ( $products ) {
+				$products[] = array(
+					'slug'        => 'demo',
+					'name'        => 'Demo',
+					'mcp_enabled' => true,
+				);
+				return $products;
+			};
+			add_filter( 'shaped_kit/products', $products );
+			add_filter( 'pre_http_request', array( $this, 'self_check_success' ), 10, 3 );
+			$request = new WP_REST_Request( 'POST', '/shaped-kit/v1' . OauthController::SETTINGS_ROUTE );
+			$request->set_param( 'enabled', true );
+			$request->set_param( 'turn_on_anyway', true );
+			$refused = OauthController::save_settings( $request );
+			remove_filter( 'pre_http_request', array( $this, 'self_check_success' ), 10 );
+			remove_filter( 'shaped_kit/products', $products );
+
+			$this->assertWPError( $refused );
+			$this->assertSame( 'self_check_failed', $refused->get_error_code() );
+			$checks = $refused->get_error_data()['checks'];
+			$this->assertSame( 'request_not_https', $checks['https_request']['code'] );
+			$this->assertSame(
+				array( 'https_request' ),
+				array_keys(
+					array_filter(
+						$checks,
+						static function ( $check ) {
+							return ! $check['ok'];
+						}
+					)
+				),
+				'Only the request check fails'
+			);
+			$this->assertSame( '0', get_option( Endpoint::OPTION_ENABLED ) );
+		} finally {
+			$_SERVER = $server;
 		}
 	}
 

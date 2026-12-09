@@ -36,6 +36,10 @@ const checkLabel = ( key ) =>
 			'shaped-kit'
 		),
 		siteurl_https: __( 'The WordPress address uses HTTPS.', 'shaped-kit' ),
+		https_request: __(
+			'WordPress sees this page as loaded over HTTPS. Behind a proxy that ends HTTPS, set HTTPS for WordPress in wp-config.php.',
+			'shaped-kit'
+		),
 		pretty_urls: __( 'Pretty permalinks are on.', 'shaped-kit' ),
 		host_root: __(
 			'The site is installed at the root of its domain.',
@@ -516,6 +520,19 @@ const OauthPanel = () => {
 							>
 								{ __( 'Turn off completely', 'shaped-kit' ) }
 							</button>
+						</div>
+					) }
+					{ settings.paused_insecure_request && (
+						<div
+							className="shaped-kit-notice shaped-kit-notice-warn shaped-kit-oauth-paused"
+							role="note"
+						>
+							<p>
+								{ __(
+									'OAuth is switched on, but this page reached WordPress over plain HTTP, so OAuth answers nothing over this connection. If the site sits behind a proxy that ends HTTPS, set HTTPS for WordPress in wp-config.php.',
+									'shaped-kit'
+								) }
+							</p>
 						</div>
 					) }
 					{ failedChecks.length > 0 && (

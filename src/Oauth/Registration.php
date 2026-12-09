@@ -15,8 +15,11 @@
  * - RFC 7591 §3: open registration "MAY be rate-limited or otherwise limited to prevent a denial-of-service
  *   attack". The per-address limit below counts successful registrations per REMOTE_ADDR only; forwarded
  *   headers can be forged, so they are never read. Behind a proxy every visitor shares one address.
- * - get_transient(): wp-includes/option.php:1431. set_transient() rewrites the timeout to now + expiration
- *   on every call (option.php:1569), so the count is written with the time left in its window, never more.
+ * - The counters live in one option, not transients: with a persistent object cache set_transient() writes
+ *   only to the cache (wp-includes/option.php:1541-1542), which may evict a counter and reset the limit
+ *   early (review F5). Every read and write happens under the registration mutex, and finished windows are
+ *   dropped on each write, so the option holds at most one entry per address that registered in the last
+ *   RATE_WINDOW (each needs a stored client, and the unused pool is capped).
  * - wp_salt(): wp-includes/pluggable.php:2585.
  * - update_option( $option, $value, $autoload ): wp-includes/option.php:846; false keeps the refusal note
  *   out of autoload.
@@ -53,8 +56,11 @@ final class Registration {
 	/** Fixed window of the per-address limit, in seconds; the same as the eviction age. */
 	public const RATE_WINDOW = 600;
 
-	/** Prefix of the per-address counter transient; the rest is a keyed hash, never the address. */
+	/** Prefix of the per-address counter transients of earlier builds; uninstall still clears them. */
 	public const RATE_PREFIX = 'shaped_kit_dcr_';
+
+	/** Option holding the per-address counters, keyed by a keyed hash of the address, never the address. */
+	public const RATE_OPTION = 'shaped_kit_oauth_registration_rate';
 
 	/**
 	 * Site option noting the last refused registration for the dashboard: `at` and `reason` only
@@ -102,8 +108,12 @@ final class Registration {
 		try {
 			// Checked under the mutex, before eviction, so one address can neither pass the limit in a race
 			// nor make the pool evict for it.
+			$counters = self::counters( $now );
 			$rate_key = self::rate_key();
-			$rate     = self::rate( $rate_key, $now );
+			$rate     = $counters[ $rate_key ] ?? array(
+				'count' => 0,
+				'start' => $now,
+			);
 
 			if ( $rate['count'] >= self::RATE_MAX ) {
 				self::note_refusal( 'address_limit', $now );
@@ -128,14 +138,11 @@ final class Registration {
 			}
 
 			// A failed counter write is not reported: the client is already stored, and the cap still holds.
-			set_transient(
-				$rate_key,
-				array(
-					'count' => $rate['count'] + 1,
-					'start' => $rate['start'],
-				),
-				max( 1, $rate['start'] + self::RATE_WINDOW - $now )
+			$counters[ $rate_key ] = array(
+				'count' => $rate['count'] + 1,
+				'start' => $rate['start'],
 			);
+			update_option( self::RATE_OPTION, $counters, false );
 
 			return array(
 				'client_id'                  => $client_id,
@@ -177,38 +184,37 @@ final class Registration {
 	}
 
 	/**
-	 * Counter name for the request's address: a keyed hash, so the database never holds the address.
+	 * Counter key for the request's address: a keyed hash, so the database never holds the address.
 	 *
 	 * @return string
 	 */
 	private static function rate_key(): string {
 		$address = isset( $_SERVER['REMOTE_ADDR'] ) && is_string( $_SERVER['REMOTE_ADDR'] ) ? sanitize_text_field( wp_unslash( $_SERVER['REMOTE_ADDR'] ) ) : '';
 
-		return self::RATE_PREFIX . substr( hash_hmac( 'sha256', $address, wp_salt( 'nonce' ) ), 0, 40 );
+		return substr( hash_hmac( 'sha256', $address, wp_salt( 'nonce' ) ), 0, 40 );
 	}
 
 	/**
-	 * The address's count in its current window; a missing, malformed, finished or future window starts a
-	 * new one at $now.
+	 * The counters whose window is still running. A malformed entry, a finished window and one that starts in
+	 * the future are dropped, so that address starts a new window at $now.
 	 *
-	 * @param string $key Counter name.
-	 * @param int    $now Current UTC Unix time.
-	 * @return array{count:int,start:int}
+	 * @param int $now Current UTC Unix time.
+	 * @return array<string,array{count:int,start:int}>
 	 */
-	private static function rate( string $key, int $now ): array {
-		$value = get_transient( $key );
+	private static function counters( int $now ): array {
+		$stored   = get_option( self::RATE_OPTION, array() );
+		$counters = array();
 
-		if ( ! is_array( $value ) || ! isset( $value['count'], $value['start'] ) || (int) $value['start'] > $now || (int) $value['start'] + self::RATE_WINDOW <= $now ) {
-			return array(
-				'count' => 0,
-				'start' => $now,
-			);
+		foreach ( is_array( $stored ) ? $stored : array() as $key => $value ) {
+			if ( is_array( $value ) && isset( $value['count'], $value['start'] ) && (int) $value['start'] <= $now && (int) $value['start'] + self::RATE_WINDOW > $now ) {
+				$counters[ (string) $key ] = array(
+					'count' => max( 0, (int) $value['count'] ),
+					'start' => (int) $value['start'],
+				);
+			}
 		}
 
-		return array(
-			'count' => max( 0, (int) $value['count'] ),
-			'start' => (int) $value['start'],
-		);
+		return $counters;
 	}
 
 	/**

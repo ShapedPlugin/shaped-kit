@@ -105,6 +105,13 @@ if ( $shaped_kit_wp_tests_dir ) {
 	require_once $shaped_kit_wp_tests_dir . '/includes/bootstrap.php';
 
 	/*
+	 * Each test request arrives over TLS, as on a real https site: OAuth answers only a secure request
+	 * when a stored address is https (Endpoint::secure_request(), review F1). A test of plain http unsets
+	 * this itself.
+	 */
+	$_SERVER['HTTPS'] = 'on';
+
+	/*
 	 * The plugin creates its OAuth tables on `plugins_loaded`, so the test database now holds real ones.
 	 * A test builds its own temporary tables (the test case turns CREATE TABLE into CREATE TEMPORARY
 	 * TABLE), and a real table of the same name would stop dbDelta from creating them and would survive

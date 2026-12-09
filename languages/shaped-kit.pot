@@ -9,7 +9,7 @@ msgstr ""
 "MIME-Version: 1.0\n"
 "Content-Type: text/plain; charset=UTF-8\n"
 "Content-Transfer-Encoding: 8bit\n"
-"POT-Creation-Date: 2026-12-09T08:53:10+00:00\n"
+"POT-Creation-Date: 2026-12-09T09:28:40+00:00\n"
 "PO-Revision-Date: YEAR-MO-DA HO:MI+ZONE\n"
 "X-Generator: WP-CLI 2.12.0\n"
 "X-Domain: shaped-kit\n"
@@ -35,18 +35,18 @@ msgstr ""
 msgid "https://shapedplugin.com/"
 msgstr ""
 
-#: src/Admin/AuthorizePage.php:100
-#: src/Admin/AuthorizePage.php:199
-#: src/Admin/AuthorizePage.php:240
+#: src/Admin/AuthorizePage.php:104
+#: src/Admin/AuthorizePage.php:203
+#: src/Admin/AuthorizePage.php:244
 msgid "Connect an app"
 msgstr ""
 
-#: src/Admin/AuthorizePage.php:129
+#: src/Admin/AuthorizePage.php:133
 msgid "Signing in AI apps is switched off on this site."
 msgstr ""
 
-#: src/Admin/AuthorizePage.php:133
-#: src/Rest/OauthController.php:1402
+#: src/Admin/AuthorizePage.php:137
+#: src/Rest/OauthController.php:1411
 msgid "Your account cannot connect AI apps on this site."
 msgstr ""
 
@@ -82,7 +82,7 @@ msgstr ""
 
 #: src/Audit/LogListener.php:103
 #: src/Oauth/ConnectEmail.php:144
-#: assets/admin/OauthPanel.js:97
+#: assets/admin/OauthPanel.js:101
 msgid "Unknown app"
 msgstr ""
 
@@ -162,55 +162,55 @@ msgstr ""
 msgid "These arguments cannot be confirmed safely (a value is not a finite number, or the data is nested too deeply). Send plain values and try again."
 msgstr ""
 
-#: src/Oauth/Authorization.php:76
+#: src/Oauth/Authorization.php:84
 msgid "This app is not registered with this site. Start the connection again from the app."
 msgstr ""
 
-#: src/Oauth/Authorization.php:83
+#: src/Oauth/Authorization.php:91
 msgid "The app sent a return address it did not register. Nothing was connected."
 msgstr ""
 
-#: src/Oauth/Authorization.php:97
-#: src/Oauth/Authorization.php:257
+#: src/Oauth/Authorization.php:105
+#: src/Oauth/Authorization.php:283
 msgid "This app is not allowed to connect to this site."
 msgstr ""
 
-#: src/Oauth/Authorization.php:140
+#: src/Oauth/Authorization.php:148
 msgid "No product on this site has its AI connection switched on."
 msgstr ""
 
-#: src/Oauth/Authorization.php:204
+#: src/Oauth/Authorization.php:230
 msgid "This request has expired. Start the connection again from the app."
 msgstr ""
 
-#: src/Oauth/Authorization.php:208
-#: src/Oauth/Authorization.php:414
+#: src/Oauth/Authorization.php:234
+#: src/Oauth/Authorization.php:440
 msgid "This request was already answered. Start the connection again from the app."
 msgstr ""
 
-#: src/Oauth/Authorization.php:242
+#: src/Oauth/Authorization.php:268
 msgid "This product is not available for AI connections. Choose another product or switch it on first."
 msgstr ""
 
-#: src/Oauth/Authorization.php:252
+#: src/Oauth/Authorization.php:278
 msgid "This app is no longer registered with this site. Start the connection again from the app."
 msgstr ""
 
-#: src/Oauth/Authorization.php:460
+#: src/Oauth/Authorization.php:486
 msgid "This connection is already complete. Go back to the app."
 msgstr ""
 
-#: src/Oauth/Authorization.php:556
+#: src/Oauth/Authorization.php:582
 msgid "This request was not found. Start the connection again from the app."
 msgstr ""
 
-#: src/Oauth/Authorization.php:565
+#: src/Oauth/Authorization.php:591
 msgid "The site could not save the connection. Try again later."
 msgstr ""
 
 #: src/Oauth/BearerAuth.php:113
 #: src/Oauth/BearerAuth.php:166
-#: src/Oauth/Tokens.php:717
+#: src/Oauth/Tokens.php:744
 msgid "The access token is invalid or has expired."
 msgstr ""
 
@@ -254,7 +254,7 @@ msgstr ""
 
 #. translators: %s: host of the app's client ID URL.
 #: src/Oauth/ConnectEmail.php:164
-#: assets/admin/OauthPanel.js:1101
+#: assets/admin/OauthPanel.js:1118
 #, php-format,js-format
 msgid "Published by: %s"
 msgstr ""
@@ -262,7 +262,7 @@ msgstr ""
 #. translators: %s: host the app returned to after sign-in.
 #. translators: %s: hosts the app returns to after sign-in.
 #: src/Oauth/ConnectEmail.php:168
-#: assets/admin/OauthPanel.js:1109
+#: assets/admin/OauthPanel.js:1126
 #, php-format,js-format
 msgid "Returns to: %s"
 msgstr ""
@@ -301,32 +301,33 @@ msgid_plural "All apps (%d connections)"
 msgstr[0] ""
 msgstr[1] ""
 
-#: src/Oauth/Tokens.php:240
-#: src/Oauth/Tokens.php:344
+#: src/Oauth/Tokens.php:243
+#: src/Oauth/Tokens.php:354
+#: src/Oauth/Tokens.php:455
 msgid "The request is missing a parameter or has a malformed one."
 msgstr ""
 
-#: src/Oauth/Tokens.php:250
+#: src/Oauth/Tokens.php:253
 msgid "The app is not registered on this site."
 msgstr ""
 
-#: src/Oauth/Tokens.php:283
+#: src/Oauth/Tokens.php:286
 msgid "The resource does not match the one this code was issued for."
 msgstr ""
 
-#: src/Oauth/Tokens.php:380
+#: src/Oauth/Tokens.php:390
 msgid "The resource does not match the one this token was issued for."
 msgstr ""
 
-#: src/Oauth/Tokens.php:738
+#: src/Oauth/Tokens.php:765
 msgid "The code or refresh token is invalid, expired or revoked."
 msgstr ""
 
-#: src/Oauth/Tokens.php:795
+#: src/Oauth/Tokens.php:882
 msgid "The site could not revoke the token. Try again later."
 msgstr ""
 
-#: src/Oauth/Tokens.php:804
+#: src/Oauth/Tokens.php:891
 msgid "The site could not check the access token. Try again later."
 msgstr ""
 
@@ -338,122 +339,122 @@ msgid_plural "%d Shaped Kit application passwords revoked."
 msgstr[0] ""
 msgstr[1] ""
 
-#: src/Rest/OauthController.php:398
+#: src/Rest/OauthController.php:399
 msgid "The connected apps could not be loaded."
 msgstr ""
 
-#: src/Rest/OauthController.php:462
-#: src/Rest/OauthController.php:472
+#: src/Rest/OauthController.php:463
+#: src/Rest/OauthController.php:473
 msgid "The OAuth connection could not be disconnected."
 msgstr ""
 
-#: src/Rest/OauthController.php:476
+#: src/Rest/OauthController.php:477
 msgid "The OAuth connection was not found."
 msgstr ""
 
-#: src/Rest/OauthController.php:514
+#: src/Rest/OauthController.php:515
 msgid "Confirm that every connected app will be disconnected."
 msgstr ""
 
-#: src/Rest/OauthController.php:524
-#: src/Rest/OauthController.php:708
+#: src/Rest/OauthController.php:525
+#: src/Rest/OauthController.php:711
 msgid "The OAuth connections could not be disconnected."
 msgstr ""
 
-#: src/Rest/OauthController.php:578
+#: src/Rest/OauthController.php:581
 msgid "You are not allowed to run the discovery test."
 msgstr ""
 
-#: src/Rest/OauthController.php:655
+#: src/Rest/OauthController.php:658
 msgid "No OAuth setting was supplied."
 msgstr ""
 
-#: src/Rest/OauthController.php:661
+#: src/Rest/OauthController.php:664
 msgid "The connection capability is not registered on this site."
 msgstr ""
 
-#: src/Rest/OauthController.php:665
+#: src/Rest/OauthController.php:668
 msgid "The connection capability could not be saved."
 msgstr ""
 
-#: src/Rest/OauthController.php:673
+#: src/Rest/OauthController.php:676
 msgid "The open registration setting could not be saved."
 msgstr ""
 
-#: src/Rest/OauthController.php:692
+#: src/Rest/OauthController.php:695
 msgid "Confirm that switching OAuth off will disconnect every connection."
 msgstr ""
 
-#: src/Rest/OauthController.php:702
+#: src/Rest/OauthController.php:705
 msgid "The OAuth switch could not be turned off."
 msgstr ""
 
-#: src/Rest/OauthController.php:729
+#: src/Rest/OauthController.php:732
 msgid "The OAuth self-checks did not pass."
 msgstr ""
 
-#: src/Rest/OauthController.php:740
+#: src/Rest/OauthController.php:743
 msgid "Earlier OAuth connections could not be cleared, so OAuth stays off. Try again."
 msgstr ""
 
-#: src/Rest/OauthController.php:744
+#: src/Rest/OauthController.php:747
 msgid "The OAuth switch could not be turned on."
 msgstr ""
 
-#: src/Rest/OauthController.php:849
+#: src/Rest/OauthController.php:852
 msgid "The trust policy mode is invalid."
 msgstr ""
 
-#: src/Rest/OauthController.php:867
+#: src/Rest/OauthController.php:870
 msgid "Confirm that this policy will disconnect the listed apps."
 msgstr ""
 
-#: src/Rest/OauthController.php:880
-#: src/Rest/OauthController.php:885
+#: src/Rest/OauthController.php:883
+#: src/Rest/OauthController.php:888
 msgid "The affected app list is invalid."
 msgstr ""
 
-#: src/Rest/OauthController.php:896
+#: src/Rest/OauthController.php:899
 msgid "The affected app list changed. Review it again before saving."
 msgstr ""
 
-#: src/Rest/OauthController.php:913
+#: src/Rest/OauthController.php:916
 msgid "The trust policy could not be saved."
 msgstr ""
 
-#: src/Rest/OauthController.php:922
+#: src/Rest/OauthController.php:925
 msgid "The affected app connections could not be disconnected."
 msgstr ""
 
-#: src/Rest/OauthController.php:1127
-#: src/Rest/OauthController.php:1287
-#: src/Rest/OauthController.php:1328
-#: src/Rest/OauthController.php:1398
+#: src/Rest/OauthController.php:1136
+#: src/Rest/OauthController.php:1296
+#: src/Rest/OauthController.php:1337
+#: src/Rest/OauthController.php:1407
 msgid "No route was found matching the URL and request method."
 msgstr ""
 
-#: src/Rest/OauthController.php:1153
+#: src/Rest/OauthController.php:1162
 msgid "The OAuth connections could not be checked."
 msgstr ""
 
-#: src/Rest/OauthController.php:1185
+#: src/Rest/OauthController.php:1194
 msgid "The client registration is no longer available."
 msgstr ""
 
-#: src/Rest/OauthController.php:1189
+#: src/Rest/OauthController.php:1198
 msgid "The client metadata URL is not in the allowed list."
 msgstr ""
 
-#: src/Rest/OauthController.php:1192
+#: src/Rest/OauthController.php:1201
 msgid "The client registered a redirect outside the allowed list."
 msgstr ""
 
-#: src/Rest/OauthController.php:1230
+#: src/Rest/OauthController.php:1239
 msgid "The OAuth connections could not be counted."
 msgstr ""
 
 #. translators: 1: product name, 2: site name.
-#: src/Rest/OauthController.php:1370
+#: src/Rest/OauthController.php:1379
 #, php-format
 msgid "%1$s on %2$s"
 msgstr ""
@@ -858,7 +859,7 @@ msgid "Deny"
 msgstr ""
 
 #: assets/admin/connectionTest.js:77
-#: assets/admin/OauthPanel.js:1037
+#: assets/admin/OauthPanel.js:1054
 msgid "Connected"
 msgstr ""
 
@@ -1042,12 +1043,12 @@ msgid ""
 msgstr ""
 
 #: assets/admin/ConnectPanel.js:300
-#: assets/admin/OauthPanel.js:552
+#: assets/admin/OauthPanel.js:569
 msgid "Testing discovery…"
 msgstr ""
 
 #: assets/admin/ConnectPanel.js:301
-#: assets/admin/OauthPanel.js:556
+#: assets/admin/OauthPanel.js:573
 msgid "Test discovery"
 msgstr ""
 
@@ -1343,7 +1344,7 @@ msgstr ""
 
 #: assets/admin/ConnectPanel.js:1258
 #: assets/admin/DiagnosticsPanel.js:247
-#: assets/admin/OauthPanel.js:464
+#: assets/admin/OauthPanel.js:468
 msgid "Disabled"
 msgstr ""
 
@@ -1750,324 +1751,332 @@ msgid "The WordPress address uses HTTPS."
 msgstr ""
 
 #: assets/admin/OauthPanel.js:39
+msgid "WordPress sees this page as loaded over HTTPS. Behind a proxy that ends HTTPS, set HTTPS for WordPress in wp-config.php."
+msgstr ""
+
+#: assets/admin/OauthPanel.js:43
 msgid "Pretty permalinks are on."
 msgstr ""
 
-#: assets/admin/OauthPanel.js:40
+#: assets/admin/OauthPanel.js:44
 msgid "The site is installed at the root of its domain."
 msgstr ""
 
-#: assets/admin/OauthPanel.js:44
+#: assets/admin/OauthPanel.js:48
 msgid "The site can reach its own sign-in discovery address."
 msgstr ""
 
-#: assets/admin/OauthPanel.js:48
+#: assets/admin/OauthPanel.js:52
 msgid "The site can reach its own token endpoint."
 msgstr ""
 
-#: assets/admin/OauthPanel.js:52
+#: assets/admin/OauthPanel.js:56
 msgid "A product’s MCP endpoint asks unsigned callers to sign in."
 msgstr ""
 
-#: assets/admin/OauthPanel.js:56
+#: assets/admin/OauthPanel.js:60
 msgid "The site names its real address when asked under another host name."
 msgstr ""
 
-#: assets/admin/OauthPanel.js:65
+#: assets/admin/OauthPanel.js:69
 msgid "Never"
 msgstr ""
 
-#: assets/admin/OauthPanel.js:72
+#: assets/admin/OauthPanel.js:76
 msgid "one address reached its limit of 10 registrations in 10 minutes."
 msgstr ""
 
-#: assets/admin/OauthPanel.js:76
+#: assets/admin/OauthPanel.js:80
 msgid "the site already holds 200 registered apps that were never used."
 msgstr ""
 
-#: assets/admin/OauthPanel.js:153
+#: assets/admin/OauthPanel.js:157
 msgid "The browser discovery test passed."
 msgstr ""
 
-#: assets/admin/OauthPanel.js:230
+#: assets/admin/OauthPanel.js:234
 msgid "OAuth is on."
 msgstr ""
 
-#: assets/admin/OauthPanel.js:231
+#: assets/admin/OauthPanel.js:235
 msgid "OAuth is off."
 msgstr ""
 
-#: assets/admin/OauthPanel.js:261
+#: assets/admin/OauthPanel.js:265
 msgid "Connection capability saved."
 msgstr ""
 
-#: assets/admin/OauthPanel.js:276
+#: assets/admin/OauthPanel.js:280
 msgid "Open registration is on."
 msgstr ""
 
-#: assets/admin/OauthPanel.js:277
+#: assets/admin/OauthPanel.js:281
 msgid "Open registration is off."
 msgstr ""
 
-#: assets/admin/OauthPanel.js:307
+#: assets/admin/OauthPanel.js:311
 msgid "Trust policy saved."
 msgstr ""
 
-#: assets/admin/OauthPanel.js:340
+#: assets/admin/OauthPanel.js:344
 msgid "Connection disconnected."
 msgstr ""
 
-#: assets/admin/OauthPanel.js:359
+#: assets/admin/OauthPanel.js:363
 msgid "All OAuth connections were disconnected."
 msgstr ""
 
-#: assets/admin/OauthPanel.js:383
+#: assets/admin/OauthPanel.js:387
 msgid "Retry"
 msgstr ""
 
-#: assets/admin/OauthPanel.js:391
-#: assets/admin/OauthPanel.js:431
+#: assets/admin/OauthPanel.js:395
+#: assets/admin/OauthPanel.js:435
 msgid "OAuth settings"
 msgstr ""
 
-#: assets/admin/OauthPanel.js:396
+#: assets/admin/OauthPanel.js:400
 msgid "Loading OAuth settings…"
 msgstr ""
 
-#: assets/admin/OauthPanel.js:451
+#: assets/admin/OauthPanel.js:455
 msgid "OAuth connections"
 msgstr ""
 
-#: assets/admin/OauthPanel.js:453
+#: assets/admin/OauthPanel.js:457
 msgid "Beta"
 msgstr ""
 
-#: assets/admin/OauthPanel.js:463
+#: assets/admin/OauthPanel.js:467
 msgid "Enabled"
 msgstr ""
 
-#: assets/admin/OauthPanel.js:468
+#: assets/admin/OauthPanel.js:472
 msgid "Allow approved AI apps to connect to this site through OAuth sign-in."
 msgstr ""
 
-#: assets/admin/OauthPanel.js:480
+#: assets/admin/OauthPanel.js:484
 msgid "Enable OAuth"
 msgstr ""
 
-#: assets/admin/OauthPanel.js:506
+#: assets/admin/OauthPanel.js:510
 msgid "OAuth is switched on but paused: the WordPress Address or Site Address in Settings → General is not https. Sign-ins and connected apps stop until both use https, then resume on their own."
 msgstr ""
 
-#: assets/admin/OauthPanel.js:517
+#: assets/admin/OauthPanel.js:521
 msgid "Turn off completely"
 msgstr ""
 
-#: assets/admin/OauthPanel.js:525
+#: assets/admin/OauthPanel.js:531
+msgid "OAuth is switched on, but this page reached WordPress over plain HTTP, so OAuth answers nothing over this connection. If the site sits behind a proxy that ends HTTPS, set HTTPS for WordPress in wp-config.php."
+msgstr ""
+
+#: assets/admin/OauthPanel.js:542
 msgid "OAuth stays off until these checks pass:"
 msgstr ""
 
-#: assets/admin/OauthPanel.js:539
+#: assets/admin/OauthPanel.js:556
 msgid "Only the checks the site runs against itself failed, and some hosts block those. Run the discovery test from this browser instead; if it passes, you can turn OAuth on anyway."
 msgstr ""
 
-#: assets/admin/OauthPanel.js:578
+#: assets/admin/OauthPanel.js:595
 msgid "Fix the other checks first: only the self-calling checks can be skipped."
 msgstr ""
 
-#: assets/admin/OauthPanel.js:590
+#: assets/admin/OauthPanel.js:607
 msgid "The browser discovery test passed. You can turn OAuth on even though the site cannot run its loopback checks."
 msgstr ""
 
-#: assets/admin/OauthPanel.js:604
+#: assets/admin/OauthPanel.js:621
 msgid "Turn on anyway"
 msgstr ""
 
-#: assets/admin/OauthPanel.js:615
+#: assets/admin/OauthPanel.js:632
 msgid "Self-checks skipped: loopback blocked."
 msgstr ""
 
 #. translators: %d: number of active connections.
-#: assets/admin/OauthPanel.js:630
+#: assets/admin/OauthPanel.js:647
 #, js-format
 msgid "Turning OAuth off disconnects %d active connection. Turning it on again does not bring it back."
 msgid_plural "Turning OAuth off disconnects %d active connections. Turning it on again does not bring them back."
 msgstr[0] ""
 msgstr[1] ""
 
-#: assets/admin/OauthPanel.js:646
+#: assets/admin/OauthPanel.js:663
 msgid "Confirm and turn off"
 msgstr ""
 
-#: assets/admin/OauthPanel.js:654
-#: assets/admin/OauthPanel.js:1013
+#: assets/admin/OauthPanel.js:671
+#: assets/admin/OauthPanel.js:1030
 #: assets/admin/StorePanel.js:914
 #: assets/admin/StorePanel.js:964
 msgid "Cancel"
 msgstr ""
 
-#: assets/admin/OauthPanel.js:666
+#: assets/admin/OauthPanel.js:683
 msgid "Who can connect AI apps"
 msgstr ""
 
-#: assets/admin/OauthPanel.js:684
+#: assets/admin/OauthPanel.js:701
 msgid "Save capability"
 msgstr ""
 
-#: assets/admin/OauthPanel.js:691
+#: assets/admin/OauthPanel.js:708
 msgid "A WordPress capability. The default, manage_options, means administrators only."
 msgstr ""
 
-#: assets/admin/OauthPanel.js:702
+#: assets/admin/OauthPanel.js:719
 msgid "Every user who has this capability can connect an AI app that acts as them, with all of their permissions. A broad capability such as “read” lets every subscriber connect."
 msgstr ""
 
-#: assets/admin/OauthPanel.js:722
+#: assets/admin/OauthPanel.js:739
 msgid "Allow open registration (older apps)"
 msgstr ""
 
-#: assets/admin/OauthPanel.js:731
+#: assets/admin/OauthPanel.js:748
 msgid "Claude and ChatGPT identify themselves with a published app document and do not need this. Turn it on only for an app that asks to register first. Apps that already registered keep working while it is off."
 msgstr ""
 
-#: assets/admin/OauthPanel.js:741
+#: assets/admin/OauthPanel.js:758
 msgid "While this is on, anyone can register an app, up to 10 every 10 minutes from one address. Each sign-in still needs a user’s approval on the consent screen."
 msgstr ""
 
 #. translators: 1: date and time, 2: reason for the refusal.
-#: assets/admin/OauthPanel.js:754
+#: assets/admin/OauthPanel.js:771
 #, js-format
 msgid "Registrations were refused on %1$s: %2$s"
 msgstr ""
 
-#: assets/admin/OauthPanel.js:774
+#: assets/admin/OauthPanel.js:791
 msgid "Trust policy"
 msgstr ""
 
-#: assets/admin/OauthPanel.js:776
+#: assets/admin/OauthPanel.js:793
 msgid "Choose whether any client may request sign-in or restrict connections to specific callback origins and metadata URLs."
 msgstr ""
 
-#: assets/admin/OauthPanel.js:788
+#: assets/admin/OauthPanel.js:805
 msgid "Which apps may connect"
 msgstr ""
 
-#: assets/admin/OauthPanel.js:806
+#: assets/admin/OauthPanel.js:823
 msgid "Any registered app"
 msgstr ""
 
-#: assets/admin/OauthPanel.js:812
+#: assets/admin/OauthPanel.js:829
 msgid "Allowed users still review and approve each app on the consent screen."
 msgstr ""
 
-#: assets/admin/OauthPanel.js:834
+#: assets/admin/OauthPanel.js:851
 msgid "Only these apps"
 msgstr ""
 
-#: assets/admin/OauthPanel.js:840
+#: assets/admin/OauthPanel.js:857
 msgid "Allow only redirect origins and metadata URLs listed below."
 msgstr ""
 
-#: assets/admin/OauthPanel.js:854
+#: assets/admin/OauthPanel.js:871
 msgid "Allowed app origins, one per line"
 msgstr ""
 
-#: assets/admin/OauthPanel.js:875
+#: assets/admin/OauthPanel.js:892
 msgid "Allowed metadata URLs, one per line"
 msgstr ""
 
-#: assets/admin/OauthPanel.js:901
+#: assets/admin/OauthPanel.js:918
 msgid "Save trust policy"
 msgstr ""
 
-#: assets/admin/OauthPanel.js:913
+#: assets/admin/OauthPanel.js:930
 msgid "Saving this policy disconnects these apps:"
 msgstr ""
 
 #. translators: %d: number of connections.
-#: assets/admin/OauthPanel.js:925
+#: assets/admin/OauthPanel.js:942
 #, js-format
 msgid "(%d connection)"
 msgid_plural "(%d connections)"
 msgstr[0] ""
 msgstr[1] ""
 
-#: assets/admin/OauthPanel.js:944
+#: assets/admin/OauthPanel.js:961
 msgid "Confirm and save policy"
 msgstr ""
 
-#: assets/admin/OauthPanel.js:959
+#: assets/admin/OauthPanel.js:976
 msgid "Connected apps"
 msgstr ""
 
-#: assets/admin/OauthPanel.js:965
+#: assets/admin/OauthPanel.js:982
 msgid "Active OAuth connections granted on this site. Disconnecting revokes tokens immediately."
 msgstr ""
 
-#: assets/admin/OauthPanel.js:978
+#: assets/admin/OauthPanel.js:995
 msgid "Disconnect all"
 msgstr ""
 
-#: assets/admin/OauthPanel.js:990
+#: assets/admin/OauthPanel.js:1007
 msgid "Disconnect every connected app, for every user?"
 msgstr ""
 
-#: assets/admin/OauthPanel.js:1002
+#: assets/admin/OauthPanel.js:1019
 msgid "Confirm disconnect all"
 msgstr ""
 
-#: assets/admin/OauthPanel.js:1021
+#: assets/admin/OauthPanel.js:1038
 msgid "No connected apps."
 msgstr ""
 
-#: assets/admin/OauthPanel.js:1028
+#: assets/admin/OauthPanel.js:1045
 msgid "App"
 msgstr ""
 
-#: assets/admin/OauthPanel.js:1030
+#: assets/admin/OauthPanel.js:1047
 msgid "Identity"
 msgstr ""
 
-#: assets/admin/OauthPanel.js:1032
+#: assets/admin/OauthPanel.js:1049
 msgid "User"
 msgstr ""
 
-#: assets/admin/OauthPanel.js:1034
+#: assets/admin/OauthPanel.js:1051
 #: assets/admin/ToolTester.js:248
 #: assets/admin/ToolTester.js:267
 msgid "Product"
 msgstr ""
 
-#: assets/admin/OauthPanel.js:1040
+#: assets/admin/OauthPanel.js:1057
 msgid "Last used"
 msgstr ""
 
-#: assets/admin/OauthPanel.js:1044
+#: assets/admin/OauthPanel.js:1061
 msgid "Actions"
 msgstr ""
 
-#: assets/admin/OauthPanel.js:1078
+#: assets/admin/OauthPanel.js:1095
 msgid "This user no longer exists. Disconnect the app."
 msgstr ""
 
-#: assets/admin/OauthPanel.js:1083
+#: assets/admin/OauthPanel.js:1100
 msgid "This user may no longer connect apps, so the app is refused. Disconnect it."
 msgstr ""
 
-#: assets/admin/OauthPanel.js:1115
+#: assets/admin/OauthPanel.js:1132
 msgid "Self-registered; the publisher is not verified."
 msgstr ""
 
-#: assets/admin/OauthPanel.js:1126
+#: assets/admin/OauthPanel.js:1143
 msgid "Deleted user"
 msgstr ""
 
 #. translators: %s: app name.
-#: assets/admin/OauthPanel.js:1146
+#: assets/admin/OauthPanel.js:1163
 #, js-format
 msgid "Disconnect %s"
 msgstr ""
 
-#: assets/admin/OauthPanel.js:1151
+#: assets/admin/OauthPanel.js:1168
 msgid "Disconnect"
 msgstr ""
 

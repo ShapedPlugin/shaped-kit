@@ -306,16 +306,15 @@ final class OauthChallengeIntegrationTest extends WP_UnitTestCase {
 	}
 
 	/**
-	 * The metadata URL comes from the stored home URL: a forged Host header or a plain-http request does
-	 * not change it, and characters that could break the quoted header value are removed. (An http home
-	 * turns OAuth off, review F1.)
+	 * The metadata URL comes from the stored home URL: a forged Host header or port does not change it, and
+	 * characters that could break the quoted header value are removed. (An http home or a plain-http
+	 * request turns OAuth off, review F1.)
 	 *
 	 * @return void
 	 */
 	public function test_the_metadata_url_ignores_the_request(): void {
 		$_SERVER['HTTP_HOST']   = 'evil.example';
 		$_SERVER['SERVER_NAME'] = 'evil.example';
-		unset( $_SERVER['HTTPS'] );
 		$_SERVER['SERVER_PORT'] = '80';
 
 		$this->assertStringContainsString( 'resource_metadata="https://site.example/wp-json/shaped-kit/v1/oauth/protected-resource/demo"', $this->serve( '/demo/mcp' )['headers']['WWW-Authenticate'] );

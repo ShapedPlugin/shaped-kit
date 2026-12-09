@@ -7,7 +7,8 @@
  * - Drops the five OAuth tables ({$wpdb->prefix}shaped_kit_oauth_clients, _pending, _grants, _codes, _tokens),
  *   their schema version, the OAuth switch and the OAuth cleanup cron on every site, so no connection or
  *   token outlives the plugin, and the sign-in attempt trace (AttemptTrace, five options per site), the
- *   open-registration setting, its per-address counters (Registration::RATE_PREFIX transients) and the
+ *   open-registration setting, its per-address counters (Registration::RATE_OPTION, and the
+ *   Registration::RATE_PREFIX transients earlier builds wrote) and the
  *   last refused registration note (Registration::REFUSED_OPTION).
  * - Deletes Shaped Kit internal options and schema version records.
  * - Clears scheduled cron events.
@@ -76,8 +77,9 @@ if ( ! function_exists( 'shaped_kit_uninstall_site' ) ) {
 		delete_option( \ShapedKit\Rest\OauthController::CHECKS_SKIPPED_OPTION );
 		delete_option( \ShapedKit\Rest\OauthController::OPEN_REGISTRATION_OPTION );
 		delete_option( \ShapedKit\Oauth\Registration::REFUSED_OPTION );
+		delete_option( \ShapedKit\Oauth\Registration::RATE_OPTION );
 		\ShapedKit\Oauth\AttemptTrace::delete_all();
-		// Per-address registration counters (each expires within ten minutes anyway).
+		// Per-address registration counters earlier builds kept as transients (each expired within ten minutes).
 		$dcr_like         = $wpdb->esc_like( '_transient_' . \ShapedKit\Oauth\Registration::RATE_PREFIX ) . '%';
 		$dcr_timeout_like = $wpdb->esc_like( '_transient_timeout_' . \ShapedKit\Oauth\Registration::RATE_PREFIX ) . '%';
 		// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching -- Remove only Kit-owned transient rows during uninstall.

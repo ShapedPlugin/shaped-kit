@@ -349,13 +349,15 @@ final class OauthRegisterRouteIntegrationTest extends WP_UnitTestCase {
 	 */
 	public function test_a_refusal_through_the_route_reaches_the_settings(): void {
 		$address = isset( $_SERVER['REMOTE_ADDR'] ) ? sanitize_text_field( wp_unslash( $_SERVER['REMOTE_ADDR'] ) ) : '';
-		set_transient(
-			Registration::RATE_PREFIX . substr( hash_hmac( 'sha256', $address, wp_salt( 'nonce' ) ), 0, 40 ),
+		update_option(
+			Registration::RATE_OPTION,
 			array(
-				'count' => Registration::RATE_MAX,
-				'start' => time(),
+				substr( hash_hmac( 'sha256', $address, wp_salt( 'nonce' ) ), 0, 40 ) => array(
+					'count' => Registration::RATE_MAX,
+					'start' => time(),
+				),
 			),
-			600
+			false
 		);
 
 		$this->assertSame( 429, $this->post( wp_json_encode( $this->metadata() ) )->get_status() );

@@ -205,7 +205,13 @@ final class OauthTokenRouteIntegrationTest extends WP_UnitTestCase {
 		$this->assertSame( 200, $next->get_status() );
 		$this->assertNoStore( $next );
 
-		$revoked = $this->post( self::REVOKE, array( 'token' => $next->get_data()['refresh_token'] ) );
+		$revoked = $this->post(
+			self::REVOKE,
+			array(
+				'token'     => $next->get_data()['refresh_token'],
+				'client_id' => self::CLIENT,
+			)
+		);
 		$this->assertSame( 200, $revoked->get_status() );
 		$this->assertSame( array(), $revoked->get_data() );
 		$this->assertNoStore( $revoked );
@@ -282,12 +288,45 @@ final class OauthTokenRouteIntegrationTest extends WP_UnitTestCase {
 		$plain = $this->post( self::TOKEN, $params );
 		$this->assertArrayNotHasKey( 'WWW-Authenticate', $plain->get_headers() );
 
-		$other = $this->post( self::TOKEN, array_merge( $params, array( 'client_id' => self::CLIENT, 'code' => str_repeat( 'A', 43 ) ) ), null, array( 'Authorization' => 'Basic Zm9vOmJhcg==' ) ); // phpcs:ignore WordPress.Arrays.ArrayDeclarationSpacing.AssociativeArrayFound -- Short fixture.
+		$other = $this->post( self::TOKEN, array_merge( $params, array( 'client_id' => self::CLIENT, 'code' => str_repeat( 'A', 43 ) ) ), null, array( 'Authorization' => 'Bearer x' ) ); // phpcs:ignore WordPress.Arrays.ArrayDeclarationSpacing.AssociativeArrayFound -- Short fixture.
 		$this->assertOauthError( $other, 400, 'invalid_grant', 'Only invalid_client gets the challenge' );
 		$this->assertArrayNotHasKey( 'WWW-Authenticate', $other->get_headers() );
 
 		$odd = $this->post( self::TOKEN, $params, null, array( 'Authorization' => 'Bad"Scheme x' ) );
 		$this->assertArrayNotHasKey( 'WWW-Authenticate', $odd->get_headers() );
+	}
+
+	/**
+	 * A Basic header alone is client authentication too (RFC 6749 §2.3.1), refused before the code is read, in
+	 * any letter case, so the code still exchanges afterwards (review F6). Another scheme is not client
+	 * authentication and is ignored.
+	 *
+	 * @return void
+	 */
+	public function test_a_basic_header_alone_is_refused_without_using_the_code(): void {
+		$code = $this->code();
+
+		foreach ( array( 'Basic ', 'basic ', 'BASIC ' ) as $scheme ) {
+			$response = $this->post( self::TOKEN, $this->exchange( $code ), null, array( 'Authorization' => $scheme . base64_encode( self::CLIENT . ':' ) ) ); // phpcs:ignore WordPress.PHP.DiscouragedPHPFunctions.obfuscation_base64_encode -- Basic header fixture.
+			$this->assertOauthError( $response, 401, 'invalid_client', $scheme );
+			$this->assertSame( trim( $scheme ), $response->get_headers()['WWW-Authenticate'], $scheme );
+		}
+		$this->assertSame( array(), $this->tokens(), 'Nothing issued' );
+
+		$pair = $this->post( self::TOKEN, $this->exchange( $code ), null, array( 'Authorization' => 'Bearer something' ) );
+		$this->assertSame( 200, $pair->get_status(), 'The code was not used; another scheme is ignored' );
+
+		$refresh = $this->post(
+			self::TOKEN,
+			array(
+				'grant_type'    => 'refresh_token',
+				'refresh_token' => $pair->get_data()['refresh_token'],
+				'client_id'     => self::CLIENT,
+			),
+			null,
+			array( 'Authorization' => 'Basic ' . base64_encode( self::CLIENT . ':' ) ) // phpcs:ignore WordPress.PHP.DiscouragedPHPFunctions.obfuscation_base64_encode -- Basic header fixture.
+		);
+		$this->assertOauthError( $refresh, 401, 'invalid_client', 'Refresh' );
 	}
 
 	/**
@@ -362,6 +401,7 @@ final class OauthTokenRouteIntegrationTest extends WP_UnitTestCase {
 			self::REVOKE,
 			array(
 				'token'                 => $pair->get_data()['refresh_token'],
+				'client_id'             => self::CLIENT,
 				'client_secret'         => 'credential',
 				'client_assertion'      => 'credential',
 				'client_assertion_type' => 'credential',
@@ -398,7 +438,13 @@ final class OauthTokenRouteIntegrationTest extends WP_UnitTestCase {
 		$suppress = $wpdb->suppress_errors();
 
 		$token  = $this->post( self::TOKEN, $this->exchange( $code ) );
-		$revoke = $this->post( self::REVOKE, array( 'token' => 'skrt_' . str_repeat( 'A', 43 ) ) );
+		$revoke = $this->post(
+			self::REVOKE,
+			array(
+				'token'     => 'skrt_' . str_repeat( 'A', 43 ),
+				'client_id' => self::CLIENT,
+			)
+		);
 
 		$wpdb->suppress_errors( $suppress );
 		remove_filter( 'query', $break );
@@ -427,7 +473,8 @@ final class OauthTokenRouteIntegrationTest extends WP_UnitTestCase {
 	}
 
 	/**
-	 * Revocation: a missing or repeated token is a bad request; an unknown one is 200.
+	 * Revocation: a missing or repeated token, or a missing client_id (RFC 7009 §5, review F7), is a bad
+	 * request; an unknown token is 200.
 	 *
 	 * @return void
 	 */
@@ -435,11 +482,13 @@ final class OauthTokenRouteIntegrationTest extends WP_UnitTestCase {
 		$this->assertOauthError( $this->post( self::REVOKE, array() ), 400, 'invalid_request' );
 		$this->assertOauthError( $this->post( self::REVOKE, array( 'token' => array( 'x' ) ) ), 400, 'invalid_request' );
 		$this->assertOauthError( $this->post( self::REVOKE, array( 'token' => 'a' ), 'token=a&token=b' ), 400, 'invalid_request' );
+		$this->assertOauthError( $this->post( self::REVOKE, array( 'token' => 'skrt_' . str_repeat( 'A', 43 ) ) ), 400, 'invalid_request', 'No client_id' );
 
 		$unknown = $this->post(
 			self::REVOKE,
 			array(
 				'token'           => 'skat_' . str_repeat( 'A', 43 ),
+				'client_id'       => self::CLIENT,
 				'token_type_hint' => 'nonsense',
 			)
 		);

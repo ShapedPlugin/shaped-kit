@@ -83,7 +83,6 @@ final class OauthWellKnownIntegrationTest extends WP_UnitTestCase {
 		update_option( OauthController::OPEN_REGISTRATION_OPTION, '1' );
 		update_option( 'siteurl', 'https://site.example/wp' );
 		$_SERVER['HTTP_HOST'] = 'evil.example';
-		$_SERVER['HTTPS']     = 'off';
 
 		$this->assertSame(
 			array(

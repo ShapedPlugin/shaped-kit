@@ -503,13 +503,33 @@ final class OauthRegistrationIntegrationTest extends WP_UnitTestCase {
 	}
 
 	/**
-	 * Counter name the Kit uses for an address (mirrors Registration::rate_key()).
+	 * Counter key the Kit uses for an address (mirrors Registration::rate_key()).
 	 *
 	 * @param string $address Address.
 	 * @return string
 	 */
 	private function rate_key( string $address ): string {
-		return Registration::RATE_PREFIX . substr( hash_hmac( 'sha256', $address, wp_salt( 'nonce' ) ), 0, 40 );
+		return substr( hash_hmac( 'sha256', $address, wp_salt( 'nonce' ) ), 0, 40 );
+	}
+
+	/**
+	 * One address's stored counter, or false.
+	 *
+	 * @param string $address Address.
+	 * @return array|false
+	 */
+	private function counter( string $address ) {
+		return get_option( Registration::RATE_OPTION, array() )[ $this->rate_key( $address ) ] ?? false;
+	}
+
+	/**
+	 * Store one counter value for the local address, replacing all counters.
+	 *
+	 * @param mixed $value Value.
+	 * @return void
+	 */
+	private function set_counter( $value ): void {
+		update_option( Registration::RATE_OPTION, array( $this->rate_key( '127.0.0.1' ) => $value ), false );
 	}
 
 	/**
@@ -571,37 +591,45 @@ final class OauthRegistrationIntegrationTest extends WP_UnitTestCase {
 		$this->assertIsArray( $this->register_at( self::NOW ) );
 
 		// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching -- Test reads the options table.
-		$rows = $wpdb->get_results( $wpdb->prepare( "SELECT option_name, option_value FROM {$wpdb->options} WHERE option_name LIKE %s", '%' . $wpdb->esc_like( Registration::RATE_PREFIX ) . '%' ), ARRAY_A );
-		$this->assertCount( 4, $rows, 'Two counters, each with its timeout.' );
-		$dump = wp_json_encode( $rows );
-		$this->assertStringNotContainsString( '127.0.0.1', $dump );
-		$this->assertStringNotContainsString( '203.0.113', $dump );
+		$row = $wpdb->get_row( $wpdb->prepare( "SELECT option_value, autoload FROM {$wpdb->options} WHERE option_name = %s", Registration::RATE_OPTION ), ARRAY_A );
+		$this->assertCount( 2, get_option( Registration::RATE_OPTION ), 'Two counters in one option row.' );
+		$this->assertStringNotContainsString( '127.0.0.1', $row['option_value'] );
+		$this->assertStringNotContainsString( '203.0.113', $row['option_value'] );
+		$this->assertContains( $row['autoload'], array( 'no', 'off' ), 'Not autoloaded.' );
 		$this->assertSame(
 			array(
 				'count' => 1,
 				'start' => self::NOW,
 			),
-			get_transient( $this->rate_key( '203.0.113.7' ) )
+			$this->counter( '203.0.113.7' )
 		);
+		$this->assertSame( 0, (int) $wpdb->get_var( $wpdb->prepare( "SELECT COUNT(*) FROM {$wpdb->options} WHERE option_name LIKE %s", '%' . $wpdb->esc_like( Registration::RATE_PREFIX ) . '%' ) ), 'No transients.' ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching -- Test reads the options table.
 	}
 
 	/**
-	 * A later registration never pushes the counter's expiry past its window's end.
+	 * A later registration keeps its window's start, and a finished window is dropped on the next write, so
+	 * the option holds only running windows (review F5: the counters left transients, which a persistent
+	 * object cache may evict).
 	 *
 	 * @return void
 	 */
-	public function test_the_counter_expires_with_its_window(): void {
-		$timeout = function () {
-			return (int) get_option( '_transient_timeout_' . $this->rate_key( '127.0.0.1' ) );
-		};
-
+	public function test_finished_windows_are_dropped(): void {
 		$this->register_at( self::NOW );
-		$first = $timeout() - time();
 		$this->register_at( self::NOW + 100 );
-		$second = $timeout() - time();
+		$this->assertSame(
+			array(
+				'count' => 2,
+				'start' => self::NOW,
+			),
+			$this->counter( '127.0.0.1' )
+		);
 
-		$this->assertEqualsWithDelta( Registration::RATE_WINDOW, $first, 2 );
-		$this->assertEqualsWithDelta( Registration::RATE_WINDOW - 100, $second, 2 );
+		$_SERVER['REMOTE_ADDR'] = '203.0.113.7';
+		$this->register_at( self::NOW + Registration::RATE_WINDOW - 1 );
+		$this->assertCount( 2, get_option( Registration::RATE_OPTION ), 'Window still running' );
+
+		$this->register_at( self::NOW + Registration::RATE_WINDOW );
+		$this->assertSame( array( $this->rate_key( '203.0.113.7' ) ), array_keys( get_option( Registration::RATE_OPTION ) ), 'The finished window is gone' );
 	}
 
 	/**
@@ -620,7 +648,7 @@ final class OauthRegistrationIntegrationTest extends WP_UnitTestCase {
 		for ( $i = 0; $i <= Registration::RATE_MAX; $i++ ) {
 			$this->assertSame( Registration::EVICT_AFTER - 1, $this->register_at( self::NOW )->get_error_data()['retry_after'], 'The pool, not the address, refuses.' );
 		}
-		$this->assertFalse( get_transient( $this->rate_key( '127.0.0.1' ) ) );
+		$this->assertFalse( $this->counter( '127.0.0.1' ) );
 	}
 
 	/**
@@ -630,7 +658,6 @@ final class OauthRegistrationIntegrationTest extends WP_UnitTestCase {
 	 * @return void
 	 */
 	public function test_a_malformed_or_future_counter_starts_over(): void {
-		$key = $this->rate_key( '127.0.0.1' );
 		$bad = array(
 			'junk',
 			array( 'count' => 99 ),
@@ -641,24 +668,25 @@ final class OauthRegistrationIntegrationTest extends WP_UnitTestCase {
 		);
 
 		foreach ( $bad as $value ) {
-			set_transient( $key, $value, 600 );
+			$this->set_counter( $value );
 			$this->assertIsArray( $this->register_at( self::NOW ), wp_json_encode( $value ) );
 			$this->assertSame(
 				array(
 					'count' => 1,
 					'start' => self::NOW,
 				),
-				get_transient( $key )
+				$this->counter( '127.0.0.1' )
 			);
 		}
 
-		set_transient(
-			$key,
+		update_option( Registration::RATE_OPTION, 'junk', false );
+		$this->assertIsArray( $this->register_at( self::NOW ), 'A malformed option' );
+
+		$this->set_counter(
 			array(
 				'count' => Registration::RATE_MAX,
 				'start' => self::NOW,
-			),
-			600
+			)
 		);
 		$this->assertWPError( $this->register_at( self::NOW ), 'A well-formed full counter does refuse.' );
 	}
@@ -674,13 +702,11 @@ final class OauthRegistrationIntegrationTest extends WP_UnitTestCase {
 		for ( $i = 1; $i < Registration::UNUSED_MAX; $i++ ) {
 			$this->fixture( 'client-' . $i, self::NOW - 1 );
 		}
-		set_transient(
-			$this->rate_key( '127.0.0.1' ),
+		$this->set_counter(
 			array(
 				'count' => Registration::RATE_MAX,
 				'start' => self::NOW,
-			),
-			600
+			)
 		);
 
 		$result = $this->register_at( self::NOW );
@@ -756,13 +782,11 @@ final class OauthRegistrationIntegrationTest extends WP_UnitTestCase {
 	 * @return void
 	 */
 	public function test_an_address_limit_is_noted(): void {
-		set_transient(
-			$this->rate_key( '127.0.0.1' ),
+		$this->set_counter(
 			array(
 				'count' => Registration::RATE_MAX,
 				'start' => self::NOW,
-			),
-			600
+			)
 		);
 
 		$this->assertWPError( $this->register_at( self::NOW ) );

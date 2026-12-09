@@ -204,15 +204,14 @@ final class OauthProtectedResourceIntegrationTest extends WP_UnitTestCase {
 	}
 
 	/**
-	 * The document follows the stored home URL, not the request: a forged Host or a plain-http request
-	 * changes nothing, and a port is kept in both URLs. (An http home turns OAuth off, review F1.)
+	 * The document follows the stored home URL, not the request: a forged Host or port changes nothing,
+	 * and a port is kept in both URLs. (An http home or a plain-http request turns OAuth off, review F1.)
 	 *
 	 * @return void
 	 */
 	public function test_the_document_ignores_the_request(): void {
 		$_SERVER['HTTP_HOST']   = 'evil.example';
 		$_SERVER['SERVER_NAME'] = 'evil.example';
-		unset( $_SERVER['HTTPS'] );
 		$_SERVER['SERVER_PORT'] = '80';
 		update_option( 'home', 'https://site.example:8443' );
 
