@@ -9,7 +9,7 @@ msgstr ""
 "MIME-Version: 1.0\n"
 "Content-Type: text/plain; charset=UTF-8\n"
 "Content-Transfer-Encoding: 8bit\n"
-"POT-Creation-Date: 2026-12-09T10:45:19+00:00\n"
+"POT-Creation-Date: 2026-12-09T11:39:09+00:00\n"
 "PO-Revision-Date: YEAR-MO-DA HO:MI+ZONE\n"
 "X-Generator: WP-CLI 2.12.0\n"
 "X-Domain: shaped-kit\n"
@@ -35,17 +35,18 @@ msgstr ""
 msgid "https://shapedplugin.com/"
 msgstr ""
 
-#: src/Admin/AuthorizePage.php:104
-#: src/Admin/AuthorizePage.php:203
-#: src/Admin/AuthorizePage.php:244
+#: src/Admin/AuthorizePage.php:113
+#: src/Admin/AuthorizePage.php:216
+#: src/Admin/AuthorizePage.php:280
+#: assets/admin/authorize/ConsentScreen.js:91
 msgid "Connect an app"
 msgstr ""
 
-#: src/Admin/AuthorizePage.php:133
+#: src/Admin/AuthorizePage.php:142
 msgid "Signing in AI apps is switched off on this site."
 msgstr ""
 
-#: src/Admin/AuthorizePage.php:137
+#: src/Admin/AuthorizePage.php:146
 #: src/Rest/OauthController.php:1528
 msgid "Your account cannot connect AI apps on this site."
 msgstr ""
@@ -793,70 +794,76 @@ msgstr ""
 msgid "Activity Log"
 msgstr ""
 
-#: assets/admin/authorize/ConsentScreen.js:49
+#: assets/admin/authorize/ConsentScreen.js:51
 msgid "You are no longer signed in. Reload this page to sign in again."
 msgstr ""
 
-#: assets/admin/authorize/ConsentScreen.js:57
+#: assets/admin/authorize/ConsentScreen.js:59
 msgid "The site could not record your answer. Try again."
 msgstr ""
 
-#: assets/admin/authorize/ConsentScreen.js:95
+#: assets/admin/authorize/ConsentScreen.js:117
 msgid "This connection request cannot be shown. Start the connection again from the app."
 msgstr ""
 
 #. translators: %s: name the app gave itself.
-#: assets/admin/authorize/ConsentScreen.js:145
+#: assets/admin/authorize/ConsentScreen.js:171
 #, js-format
 msgid "%s wants to connect to this site"
 msgstr ""
 
-#: assets/admin/authorize/ConsentScreen.js:150
+#: assets/admin/authorize/ConsentScreen.js:181
 msgid "The app chose this name itself. The address below is where you will be sent after you answer."
 msgstr ""
 
-#. translators: %s: host that published the client metadata.
-#: assets/admin/authorize/ConsentScreen.js:166
-#, js-format
-msgid "Published by %s"
+#: assets/admin/authorize/ConsentScreen.js:189
+msgid "Returns to"
 msgstr ""
 
-#: assets/admin/authorize/ConsentScreen.js:175
-msgid "This app runs on your own computer. Allow it only if you are setting it up yourself, right now."
+#: assets/admin/authorize/ConsentScreen.js:197
+msgid "Publisher"
+msgstr ""
+
+#: assets/admin/authorize/ConsentScreen.js:208
+msgid "Access"
 msgstr ""
 
 #. translators: %s: product name.
-#: assets/admin/authorize/ConsentScreen.js:187
+#: assets/admin/authorize/ConsentScreen.js:213
 #, js-format
 msgid "This app can use %s's AI tools with your permissions until you disconnect it."
 msgstr ""
 
-#: assets/admin/authorize/ConsentScreen.js:197
+#: assets/admin/authorize/ConsentScreen.js:222
 msgid "Choose the product this app may use. It can use that product’s AI tools with your permissions until you disconnect it."
 msgstr ""
 
+#: assets/admin/authorize/ConsentScreen.js:256
+msgid "This app runs on your own computer. Allow it only if you are setting it up yourself, right now."
+msgstr ""
+
 #. translators: %s: name the app gave itself.
-#: assets/admin/authorize/ConsentScreen.js:226
+#: assets/admin/authorize/ConsentScreen.js:267
 #, js-format
 msgid "Only allow this if you started the connection yourself in %s. If someone sent you this link, click Deny."
 msgstr ""
 
 #. translators: 1: user's display name, 2: user's roles.
-#: assets/admin/authorize/ConsentScreen.js:238
+#: assets/admin/authorize/ConsentScreen.js:293
 #, js-format
 msgid "Signed in as %1$s (%2$s)."
 msgstr ""
 
-#: assets/admin/authorize/ConsentScreen.js:243
+#: assets/admin/authorize/ConsentScreen.js:298
 msgid "Not you? Switch account"
 msgstr ""
 
-#: assets/admin/authorize/ConsentScreen.js:256
-msgid "Allow"
+#: assets/admin/authorize/ConsentScreen.js:308
+msgid "Deny"
 msgstr ""
 
-#: assets/admin/authorize/ConsentScreen.js:264
-msgid "Deny"
+#: assets/admin/authorize/ConsentScreen.js:316
+msgid "Allow"
 msgstr ""
 
 #: assets/admin/connectionTest.js:77

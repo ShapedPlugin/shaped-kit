@@ -408,6 +408,49 @@ final class OauthAuthorizePageIntegrationTest extends WP_UnitTestCase {
 	}
 
 	/**
+	 * The consent page loads the dashboard's stylesheet (its classes style the screen), with the right-to-left
+	 * copy; another admin page does not get it from here, and a missing build leaves the screen unstyled.
+	 *
+	 * @return void
+	 */
+	public function test_the_consent_page_loads_the_dashboard_style(): void {
+		require_once ABSPATH . 'wp-admin/includes/plugin.php';
+
+		$dir = trailingslashit( get_temp_dir() ) . 'shaped-kit-authorize-' . wp_generate_password( 8, false );
+		wp_mkdir_p( $dir );
+		$asset = $dir . '/index.asset.php';
+		$style = $dir . '/style-index.css';
+		file_put_contents( $asset, "<?php return array( 'dependencies' => array( 'wp-element' ), 'version' => 'abc' );" ); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents -- Test fixture.
+		file_put_contents( $style, '.x{}' ); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents -- Test fixture.
+
+		wp_set_current_user( self::factory()->user->create( array( 'role' => 'administrator' ) ) );
+		AuthorizePage::add_page();
+		$_GET = add_magic_quotes( $this->get() );
+		AuthorizePage::on_load();
+
+		AuthorizePage::enqueue( 'index.php', $asset, $style );
+		$this->assertFalse( wp_style_is( AuthorizePage::SCRIPT_HANDLE, 'enqueued' ), 'Another admin page' );
+
+		AuthorizePage::enqueue( 'admin_page_' . AuthorizePage::SLUG, $asset, $dir . '/missing.css' );
+		$this->assertFalse( wp_style_is( AuthorizePage::SCRIPT_HANDLE, 'enqueued' ), 'No build' );
+		$this->assertTrue( wp_script_is( AuthorizePage::SCRIPT_HANDLE, 'enqueued' ), 'The screen still loads' );
+
+		AuthorizePage::enqueue( 'admin_page_' . AuthorizePage::SLUG, $asset, $style );
+		$this->assertTrue( wp_style_is( AuthorizePage::SCRIPT_HANDLE, 'enqueued' ) );
+		$registered = wp_styles()->registered[ AuthorizePage::SCRIPT_HANDLE ];
+		$this->assertStringEndsWith( 'build/admin/style-index.css', $registered->src );
+		$this->assertSame( 'replace', $registered->extra['rtl'] );
+
+		wp_dequeue_style( AuthorizePage::SCRIPT_HANDLE );
+		wp_deregister_style( AuthorizePage::SCRIPT_HANDLE );
+		wp_dequeue_script( AuthorizePage::SCRIPT_HANDLE );
+		wp_deregister_script( AuthorizePage::SCRIPT_HANDLE );
+		unlink( $asset );
+		unlink( $style );
+		rmdir( $dir );
+	}
+
+	/**
 	 * The page is hidden, registered with the connect capability, and its load hook is the one admin.php fires.
 	 *
 	 * @return void

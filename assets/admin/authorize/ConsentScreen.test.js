@@ -93,7 +93,9 @@ test( 'app text is shown as text, and nothing remote is loaded', async () => {
 		'If someone sent you this link, click Deny.'
 	);
 	expect( container.textContent ).toContain( 'xn--pple-43d.example' );
-	expect( container.textContent ).not.toContain( 'Published by' );
+	expect(
+		container.querySelector( '.shaped-kit-authorize__publisher' )
+	).toBeNull();
 	expect( container.textContent ).toContain(
 		"Demo's AI tools with your permissions"
 	);
@@ -114,10 +116,13 @@ test( 'a CIMD client shows its publisher separately from the redirect host', asy
 		} )
 	);
 
-	expect( container.textContent ).toContain( 'redirect.example' );
-	expect( container.textContent ).toContain(
-		'Published by publisher.example'
-	);
+	expect(
+		container.querySelector( '.shaped-kit-authorize__host' ).textContent
+	).toBe( 'redirect.example' );
+	expect(
+		container.querySelector( '.shaped-kit-authorize__publisher' )
+			.textContent
+	).toBe( 'publisher.example' );
 } );
 
 test( 'a loopback redirect gets the warning', async () => {
@@ -262,7 +267,7 @@ test( 'an error view shows its message and no buttons', async () => {
 		message: 'Your account cannot connect AI apps on this site.',
 	} );
 
-	expect( container.textContent ).toBe(
+	expect( container.querySelector( '[role=alert]' ).textContent ).toBe(
 		'Your account cannot connect AI apps on this site.'
 	);
 	expect( container.querySelector( 'button' ) ).toBeNull();

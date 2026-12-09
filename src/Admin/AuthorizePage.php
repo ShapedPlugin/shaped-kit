@@ -70,6 +70,12 @@ final class AuthorizePage {
 	public const BUILD_ASSET = 'build/authorize/index.asset.php';
 
 	/**
+	 * The dashboard's stylesheet. The consent screen uses its classes, so both pages look the same; it styles
+	 * only what sits inside `.shaped-kit-app`.
+	 */
+	public const DASHBOARD_STYLE = 'build/admin/style-index.css';
+
+	/**
 	 * Route of the decision, under the Kit namespace (OauthController).
 	 */
 	public const DECISION_ROUTE = '/oauth/authorize/decision';
@@ -223,17 +229,28 @@ final class AuthorizePage {
 	}
 
 	/**
-	 * Load the consent screen's script and hand it the view, on this page only.
+	 * Load the consent screen's script and the dashboard's stylesheet, and hand the script the view, on this
+	 * page only. The file arguments are for tests: admin_enqueue_scripts passes only the hook.
 	 *
-	 * @param string $hook The admin page being loaded.
+	 * @param string      $hook       The admin page being loaded.
+	 * @param string|null $asset_file Script asset file; the build's when null.
+	 * @param string|null $style_file Stylesheet; the dashboard build's when null.
 	 * @return void
 	 */
-	public static function enqueue( $hook ): void {
+	public static function enqueue( $hook, $asset_file = null, $style_file = null ): void {
 		if ( '' === self::$hook_suffix || $hook !== self::$hook_suffix || array() === self::$view ) {
 			return;
 		}
 
-		$asset_file = SHAPED_KIT_DIR . self::BUILD_ASSET;
+		$asset_file = null === $asset_file ? SHAPED_KIT_DIR . self::BUILD_ASSET : $asset_file;
+		$style_file = null === $style_file ? SHAPED_KIT_DIR . self::DASHBOARD_STYLE : $style_file;
+
+		// Optional, as on the dashboard: without it the screen still works, unstyled. WordPress swaps in the
+		// -rtl copy on right-to-left sites (wp-includes/class-wp-styles.php).
+		if ( is_readable( $style_file ) ) {
+			wp_enqueue_style( self::SCRIPT_HANDLE, SHAPED_KIT_URL . self::DASHBOARD_STYLE, array(), (string) filemtime( $style_file ) );
+			wp_style_add_data( self::SCRIPT_HANDLE, 'rtl', 'replace' );
+		}
 
 		if ( ! is_readable( $asset_file ) ) {
 			return;

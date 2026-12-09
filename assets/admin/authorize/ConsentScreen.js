@@ -8,6 +8,8 @@
  *   domain is visible.
  * - The request goes through apiFetch: core gives it the REST root and the `wp_rest` nonce
  *   (wp-includes/script-loader.php:353-376), and apiFetch fetches a fresh nonce once if it has expired.
+ * - Layout uses the dashboard's own classes (`.shaped-kit-app`, card, details list, notices from
+ *   assets/admin/style.scss), so the page looks like the rest of the Kit without a second stylesheet.
  */
 import apiFetch from '@wordpress/api-fetch';
 import { useState } from '@wordpress/element';
@@ -61,15 +63,34 @@ const errorMessage = ( error ) => {
 };
 
 /**
- * An error the page shows instead of the screen.
+ * A failure message, in the dashboard's notice style.
  *
  * @param {Object} props
  * @param {string} props.message Message from the server.
  * @return {Element} Notice.
  */
 const ErrorNotice = ( { message } ) => (
-	<div className="notice notice-error inline">
-		<p>{ message }</p>
+	<div
+		className="shaped-kit-notice shaped-kit-notice-bad shaped-kit-oauth-inline-notice"
+		role="alert"
+	>
+		{ message }
+	</div>
+);
+
+/**
+ * The page frame: the dashboard's canvas and header, narrowed to one card.
+ *
+ * @param {Object}  props
+ * @param {Element} props.children Content.
+ * @return {Element} Frame.
+ */
+const Frame = ( { children } ) => (
+	<div className="shaped-kit-app" style={ { maxWidth: '760px' } }>
+		<div className="shaped-kit-header">
+			<h1>{ __( 'Connect an app', 'shaped-kit' ) }</h1>
+		</div>
+		{ children }
 	</div>
 );
 
@@ -88,16 +109,18 @@ const ConsentScreen = ( { view } ) => {
 
 	if ( ! view || view.type !== 'consent' ) {
 		return (
-			<ErrorNotice
-				message={
-					typeof view?.message === 'string' && view.message !== ''
-						? view.message
-						: __(
-								'This connection request cannot be shown. Start the connection again from the app.',
-								'shaped-kit'
-						  )
-				}
-			/>
+			<Frame>
+				<ErrorNotice
+					message={
+						typeof view?.message === 'string' && view.message !== ''
+							? view.message
+							: __(
+									'This connection request cannot be shown. Start the connection again from the app.',
+									'shaped-kit'
+							  )
+					}
+				/>
+			</Frame>
 		);
 	}
 
@@ -138,133 +161,164 @@ const ConsentScreen = ( { view } ) => {
 	const locked = busy || done;
 
 	return (
-		<div className="shaped-kit-authorize">
-			<h2>
-				{ sprintf(
-					/* translators: %s: name the app gave itself. */
-					__( '%s wants to connect to this site', 'shaped-kit' ),
-					appName
-				) }
-			</h2>
-			<p className="description">
-				{ __(
-					'The app chose this name itself. The address below is where you will be sent after you answer.',
-					'shaped-kit'
-				) }
-			</p>
-
-			<p className="shaped-kit-authorize__host">
-				<strong style={ { fontSize: '1.6em' } }>
-					{ view.redirectHost }
-				</strong>
-			</p>
-
-			{ view.clientType === 'cimd' && (
-				<p className="shaped-kit-authorize__publisher">
-					{ sprintf(
-						/* translators: %s: host that published the client metadata. */
-						__( 'Published by %s', 'shaped-kit' ),
-						view.publisherHost
+		<Frame>
+			<div className="shaped-kit-card shaped-kit-authorize">
+				<div className="shaped-kit-card-head">
+					<div className="shaped-kit-card-title">
+						<h2>
+							{ sprintf(
+								/* translators: %s: name the app gave itself. */
+								__(
+									'%s wants to connect to this site',
+									'shaped-kit'
+								),
+								appName
+							) }
+						</h2>
+					</div>
+				</div>
+				<p className="shaped-kit-card-note">
+					{ __(
+						'The app chose this name itself. The address below is where you will be sent after you answer.',
+						'shaped-kit'
 					) }
 				</p>
-			) }
 
-			{ view.loopback && (
-				<div className="notice notice-warning inline">
-					<p>
+				<dl className="shaped-kit-card-details">
+					<div className="shaped-kit-detail">
+						<dt>{ __( 'Returns to', 'shaped-kit' ) }</dt>
+						<dd className="shaped-kit-authorize__host">
+							<strong>{ view.redirectHost }</strong>
+						</dd>
+					</div>
+
+					{ view.clientType === 'cimd' && (
+						<div className="shaped-kit-detail">
+							<dt>{ __( 'Publisher', 'shaped-kit' ) }</dt>
+							<dd className="shaped-kit-authorize__publisher">
+								{ view.publisherHost }
+							</dd>
+						</div>
+					) }
+
+					<div
+						className="shaped-kit-detail"
+						style={ { alignItems: 'flex-start' } }
+					>
+						<dt>{ __( 'Access', 'shaped-kit' ) }</dt>
+						<dd>
+							{ fixed ? (
+								sprintf(
+									/* translators: %s: product name. */
+									__(
+										"This app can use %s's AI tools with your permissions until you disconnect it.",
+										'shaped-kit'
+									),
+									productName
+								)
+							) : (
+								<fieldset>
+									<legend>
+										{ __(
+											'Choose the product this app may use. It can use that product’s AI tools with your permissions until you disconnect it.',
+											'shaped-kit'
+										) }
+									</legend>
+									{ products.map( ( item ) => (
+										<p key={ item.resource }>
+											<label>
+												<input
+													type="radio"
+													name="shaped-kit-product"
+													value={ item.resource }
+													checked={
+														picked === item.resource
+													}
+													disabled={ locked }
+													onChange={ () =>
+														setPicked(
+															item.resource
+														)
+													}
+												/>{ ' ' }
+												{ item.name }
+											</label>
+										</p>
+									) ) }
+								</fieldset>
+							) }
+						</dd>
+					</div>
+				</dl>
+
+				{ view.loopback && (
+					<div className="shaped-kit-notice shaped-kit-notice-warn shaped-kit-oauth-inline-notice">
 						{ __(
 							'This app runs on your own computer. Allow it only if you are setting it up yourself, right now.',
 							'shaped-kit'
 						) }
-					</p>
-				</div>
-			) }
+					</div>
+				) }
 
-			{ fixed ? (
-				<p>
-					{ sprintf(
-						/* translators: %s: product name. */
-						__(
-							"This app can use %s's AI tools with your permissions until you disconnect it.",
-							'shaped-kit'
-						),
-						productName
-					) }
-				</p>
-			) : (
-				<fieldset>
-					<legend>
-						{ __(
-							'Choose the product this app may use. It can use that product’s AI tools with your permissions until you disconnect it.',
-							'shaped-kit'
+				<div className="shaped-kit-notice shaped-kit-notice-warn shaped-kit-oauth-inline-notice">
+					<strong>
+						{ sprintf(
+							/* translators: %s: name the app gave itself. */
+							__(
+								'Only allow this if you started the connection yourself in %s. If someone sent you this link, click Deny.',
+								'shaped-kit'
+							),
+							appName
 						) }
-					</legend>
-					{ products.map( ( item ) => (
-						<p key={ item.resource }>
-							<label>
-								<input
-									type="radio"
-									name="shaped-kit-product"
-									value={ item.resource }
-									checked={ picked === item.resource }
-									disabled={ locked }
-									onChange={ () =>
-										setPicked( item.resource )
-									}
-								/>{ ' ' }
-								{ item.name }
-							</label>
-						</p>
-					) ) }
-				</fieldset>
-			) }
+					</strong>
+				</div>
 
-			<p>
-				<strong>
-					{ sprintf(
-						/* translators: %s: name the app gave itself. */
-						__(
-							'Only allow this if you started the connection yourself in %s. If someone sent you this link, click Deny.',
-							'shaped-kit'
-						),
-						appName
-					) }
-				</strong>
-			</p>
+				{ error !== '' && <ErrorNotice message={ error } /> }
 
-			<p>
-				{ sprintf(
-					/* translators: 1: user's display name, 2: user's roles. */
-					__( 'Signed in as %1$s (%2$s).', 'shaped-kit' ),
-					view.userName,
-					( view.userRoles || [] ).join( ', ' )
-				) }{ ' ' }
-				<a href={ view.switchAccountUrl }>
-					{ __( 'Not you? Switch account', 'shaped-kit' ) }
-				</a>
-			</p>
-
-			{ error !== '' && <ErrorNotice message={ error } /> }
-
-			<p>
-				<button
-					type="button"
-					className="button button-primary"
-					disabled={ locked || picked === '' }
-					onClick={ () => decide( true ) }
+				<div
+					style={ {
+						display: 'flex',
+						flexWrap: 'wrap',
+						alignItems: 'center',
+						justifyContent: 'space-between',
+						gap: '12px',
+						marginTop: '20px',
+						paddingTop: '20px',
+						borderTop: '1px solid var(--sk-border)',
+					} }
 				>
-					{ __( 'Allow', 'shaped-kit' ) }
-				</button>{ ' ' }
-				<button
-					type="button"
-					className="button"
-					disabled={ locked }
-					onClick={ () => decide( false ) }
-				>
-					{ __( 'Deny', 'shaped-kit' ) }
-				</button>
-			</p>
-		</div>
+					<p className="shaped-kit-card-note" style={ { margin: 0 } }>
+						{ sprintf(
+							/* translators: 1: user's display name, 2: user's roles. */
+							__( 'Signed in as %1$s (%2$s).', 'shaped-kit' ),
+							view.userName,
+							( view.userRoles || [] ).join( ', ' )
+						) }{ ' ' }
+						<a href={ view.switchAccountUrl }>
+							{ __( 'Not you? Switch account', 'shaped-kit' ) }
+						</a>
+					</p>
+					<div style={ { display: 'flex', gap: '8px' } }>
+						<button
+							type="button"
+							className="button"
+							disabled={ locked }
+							onClick={ () => decide( false ) }
+						>
+							{ __( 'Deny', 'shaped-kit' ) }
+						</button>
+						<button
+							type="button"
+							className="button button-primary"
+							disabled={ locked || picked === '' }
+							onClick={ () => decide( true ) }
+						>
+							{ __( 'Allow', 'shaped-kit' ) }
+						</button>
+					</div>
+				</div>
+			</div>
+		</Frame>
 	);
 };
 
