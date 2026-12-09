@@ -39,6 +39,7 @@ use ShapedKit\Audit\LogListener;
 use ShapedKit\Admin\AuthorizePage;
 use ShapedKit\Admin\DashboardPage;
 use ShapedKit\Mcp\ProductRegistry;
+use ShapedKit\Oauth\AttemptTrace;
 use ShapedKit\Oauth\Authorization;
 use ShapedKit\Oauth\BrowserDiscovery;
 use ShapedKit\Oauth\Clients;
@@ -519,7 +520,8 @@ final class OauthController {
 	}
 
 	/**
-	 * Return OAuth switch state and the server-side checks required before enabling it.
+	 * Return OAuth switch state and the server-side checks required before enabling it, and how far the
+	 * hosted client's last sign-in got (`claude_trace`, PRD E354).
 	 *
 	 * @return WP_REST_Response|WP_Error
 	 */
@@ -545,6 +547,7 @@ final class OauthController {
 				'checks'             => array(),
 				'checks_skipped'     => '1' === (string) get_option( self::CHECKS_SKIPPED_OPTION, '0' ),
 				'products'           => $products,
+				'claude_trace'       => AttemptTrace::summary( time() ),
 			)
 		);
 	}

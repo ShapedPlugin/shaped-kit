@@ -7,7 +7,12 @@
  */
 import { createRoot } from '@wordpress/element';
 import { act } from 'react';
-import ConnectPanel, { isLocalSite, isPrivateHost } from './ConnectPanel';
+import ConnectPanel, {
+	hostMessage,
+	isLocalSite,
+	isPrivateHost,
+	utcText,
+} from './ConnectPanel';
 import {
 	createAppPassword,
 	fetchOauthSettings,
@@ -160,6 +165,256 @@ describe( 'hosted OAuth clients', () => {
 		await openTab( /ChatGPT/ );
 		expect( snippet() ).toContain( `URL: ${ CANONICAL }` );
 		expect( container.textContent ).not.toContain( '160.79.104.0/21' );
+	} );
+
+	// E354: a host firewall can drop Claude's sign-in agent before WordPress runs; the tab must name it
+	// and lead to a client that connects from the owner's own computer.
+	test( 'name both Claude user agents and offer Claude Desktop when a host blocks Claude', async () => {
+		fetchOauthSettings.mockResolvedValue( settings() );
+		await render( overview() );
+
+		await openTab( /Claude \(web and mobile\)/ );
+		expect( container.textContent ).toContain( 'python-httpx' );
+		expect( container.textContent ).toContain( 'Claude-User' );
+		expect( container.textContent ).toContain( 'Couldn’t register' );
+		expect( container.textContent ).not.toContain(
+			'If your CDN blocks AI bots'
+		);
+
+		await act( async () => button( /Set up Claude Desktop/ ).click() );
+		const selected = container.querySelector(
+			'[role="tab"][aria-selected="true"]'
+		);
+		expect( selected.textContent ).toBe( 'Claude Desktop' );
+		expect(
+			container.querySelector( '.shaped-kit-credentials' )
+		).not.toBeNull();
+		expect( button( /Set up Claude Desktop/ ) ).toBeUndefined();
+	} );
+
+	test( 'keep the Claude names and the Desktop fallback out of the ChatGPT tab', async () => {
+		fetchOauthSettings.mockResolvedValue( settings() );
+		await render( overview() );
+
+		await openTab( /ChatGPT/ );
+		expect( container.textContent ).not.toContain( 'python-httpx' );
+		expect( container.textContent ).not.toContain( 'Claude-User' );
+		expect( container.textContent ).toContain(
+			'If your CDN blocks AI bots'
+		);
+		expect( button( /Set up Claude Desktop/ ) ).toBeUndefined();
+	} );
+
+	test( 'still open the Claude Desktop tab when application passwords are unavailable', async () => {
+		fetchOauthSettings.mockResolvedValue( settings() );
+		await render(
+			overview( {
+				app_password: {
+					available: false,
+					reason: 'site_disabled',
+					user_login: 'admin',
+					manage_url: 'https://site.test/wp-admin/profile.php',
+				},
+			} )
+		);
+
+		await openTab( /Claude \(web and mobile\)/ );
+		await act( async () => button( /Set up Claude Desktop/ ).click() );
+		const selected = container.querySelector(
+			'[role="tab"][aria-selected="true"]'
+		);
+		expect( selected.textContent ).toBe( 'Claude Desktop' );
+		expect( button( /Create application password/ ).disabled ).toBe( true );
+	} );
+
+	// E354, plan O4.11e: the server's record of Claude's last sign-in, the stop it concludes, and the host message.
+	describe( 'last Claude sign-in attempt', () => {
+		const NOW = Math.floor( Date.now() / 1000 );
+		const traced = ( steps, stop = '', since = null, enabled = true ) => ( {
+			...settings( enabled ),
+			claude_trace: {
+				steps: {
+					challenge: null,
+					resource: null,
+					server: null,
+					token: null,
+					tool: null,
+					...steps,
+				},
+				stop,
+				since,
+			},
+		} );
+		const rows = () =>
+			[ ...container.querySelectorAll( '.shaped-kit-result' ) ].map(
+				( row ) =>
+					row.className.replace(
+						'shaped-kit-result shaped-kit-result-',
+						''
+					)
+			);
+		const hostText = () =>
+			[ ...container.querySelectorAll( '.shaped-kit-snippet' ) ]
+				.find( ( node ) =>
+					node.textContent.includes( 'Message for your host' )
+				)
+				?.querySelector( 'pre code' )?.textContent;
+
+		test( 'mark the missing sign-in step, warn, and copy the host message', async () => {
+			const writeText = jest.fn().mockResolvedValue();
+			Object.assign( navigator, { clipboard: { writeText } } );
+			fetchOauthSettings.mockResolvedValue(
+				traced(
+					{ challenge: NOW - 121, resource: NOW - 120 },
+					'server',
+					NOW - 120
+				)
+			);
+			await render( overview() );
+			await openTab( /Claude \(web and mobile\)/ );
+
+			expect( container.textContent ).toContain(
+				'Last Claude sign-in attempt'
+			);
+			expect( rows() ).toEqual( [ 'good', 'good', 'bad', 'off', 'off' ] );
+			const alert = [
+				...container.querySelectorAll( '[role="alert"]' ),
+			].find( ( node ) =>
+				node.textContent.includes(
+					'stopped before reading the sign-in settings'
+				)
+			);
+			expect( alert.textContent ).toContain( 'python-httpx' );
+
+			const text = hostText();
+			expect( text ).toBe(
+				hostMessage( 'home.example.com', 'server', NOW - 120 )
+			);
+			expect( text ).toContain( 'home.example.com' );
+			expect( text ).toContain( 'Blocked user agent: python-httpx' );
+			expect( text ).toContain( utcText( NOW - 120 ) );
+			expect( text ).toContain(
+				'/.well-known/*, /wp-json/* and /?rest_route='
+			);
+
+			await act( async () => button( /Copy message/ ).click() );
+			expect( writeText ).toHaveBeenCalledWith( text );
+			expect( button( /^Copied$/ ) ).toBeDefined();
+		} );
+
+		test( 'name the tool-call agent when tool calls never arrived', async () => {
+			fetchOauthSettings.mockResolvedValue(
+				traced(
+					{
+						challenge: NOW - 400,
+						resource: NOW - 399,
+						server: NOW - 398,
+						token: NOW - 300,
+					},
+					'tool',
+					NOW - 300
+				)
+			);
+			await render( overview() );
+			await openTab( /Claude \(web and mobile\)/ );
+
+			expect( rows() ).toEqual( [
+				'good',
+				'good',
+				'good',
+				'good',
+				'bad',
+			] );
+			expect( container.textContent ).toContain(
+				'tool calls never reached WordPress'
+			);
+			expect( hostText() ).toContain( 'Blocked user agent: Claude-User' );
+		} );
+
+		test( 'show a quiet timeline, no warning and no message, when nothing stopped', async () => {
+			fetchOauthSettings.mockResolvedValue(
+				traced( {
+					challenge: NOW - 50,
+					resource: NOW - 49,
+					server: NOW - 48,
+					token: NOW - 40,
+					tool: NOW - 39,
+				} )
+			);
+			await render( overview() );
+			await openTab( /Claude \(web and mobile\)/ );
+
+			expect( rows() ).toEqual( [
+				'good',
+				'good',
+				'good',
+				'good',
+				'good',
+			] );
+			expect( container.textContent ).not.toContain(
+				'probably blocking'
+			);
+			expect( hostText() ).toBeUndefined();
+			expect( button( /Copy message/ ) ).toBeUndefined();
+		} );
+
+		test( 'say that nothing arrived when no step was recorded', async () => {
+			fetchOauthSettings.mockResolvedValue( traced( {} ) );
+			await render( overview() );
+			await openTab( /Claude \(web and mobile\)/ );
+
+			expect( container.textContent ).toContain(
+				'No Claude sign-in reached this site'
+			);
+			expect( rows() ).toEqual( [] );
+			expect( hostText() ).toBeUndefined();
+		} );
+
+		test( 'never show the trace in the ChatGPT tab or while OAuth is off', async () => {
+			fetchOauthSettings.mockResolvedValue(
+				traced( { resource: NOW - 120 }, 'server', NOW - 120 )
+			);
+			await render( overview() );
+			await openTab( /ChatGPT/ );
+			expect( container.textContent ).not.toContain(
+				'Last Claude sign-in attempt'
+			);
+			expect( hostText() ).toBeUndefined();
+
+			act( () => root.unmount() );
+			container.remove();
+			fetchOauthSettings.mockResolvedValue(
+				traced( { resource: NOW - 120 }, 'server', NOW - 120, false )
+			);
+			await render( overview() );
+			await openTab( /Claude \(web and mobile\)/ );
+			expect( container.textContent ).not.toContain(
+				'Last Claude sign-in attempt'
+			);
+		} );
+
+		test( 'Check again reads the record from the server again', async () => {
+			fetchOauthSettings
+				.mockResolvedValueOnce( traced( {} ) )
+				.mockResolvedValueOnce(
+					traced( { resource: NOW - 120 }, 'server', NOW - 120 )
+				);
+			await render( overview() );
+			await openTab( /Claude \(web and mobile\)/ );
+			expect( container.textContent ).toContain(
+				'No Claude sign-in reached this site'
+			);
+
+			await act( async () => button( /Check again/ ).click() );
+			await settle();
+
+			expect( fetchOauthSettings ).toHaveBeenCalledTimes( 2 );
+			expect( rows() ).toEqual( [ 'off', 'good', 'bad', 'off', 'off' ] );
+		} );
+
+		test( 'write the time of the stop in UTC', () => {
+			expect( utcText( 1796787877 ) ).toBe( '2026-12-09 03:44:37 UTC' );
+		} );
 	} );
 
 	test( 'warn that a local or private site address can never be reached, and keep the test', async () => {

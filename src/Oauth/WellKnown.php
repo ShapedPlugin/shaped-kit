@@ -6,7 +6,8 @@
  * Answered from `do_parse_request`, which runs before core parses rewrite rules
  * (wp-includes/class-wp.php:148), so a site with pretty permalinks answers these paths instead of its 404
  * page. Every other request, and every request while OAuth is off, passes through untouched. Discovery
- * writes nothing and calls nothing remote: clients repeat it several times per connection (lesson L-15).
+ * calls nothing remote, and writes only the bounded sign-in attempt trace (AttemptTrace: one overwritten
+ * time per step, at most every 30 s): clients repeat it several times per connection (lesson L-15).
  *
  * Protocol sources:
  * - RFC 8414 §3.1: the metadata is at the issuer with `/.well-known/oauth-authorization-server` inserted,
@@ -75,8 +76,9 @@ final class WellKnown {
 		// phpcs:disable WordPress.Security.ValidatedSanitizedInput.InputNotSanitized -- Compared with fixed strings only and never printed; sanitising could change the path being matched.
 		$method = isset( $_SERVER['REQUEST_METHOD'] ) && is_string( $_SERVER['REQUEST_METHOD'] ) ? wp_unslash( $_SERVER['REQUEST_METHOD'] ) : '';
 		$uri    = isset( $_SERVER['REQUEST_URI'] ) && is_string( $_SERVER['REQUEST_URI'] ) ? wp_unslash( $_SERVER['REQUEST_URI'] ) : '';
+		$agent  = isset( $_SERVER['HTTP_USER_AGENT'] ) && is_string( $_SERVER['HTTP_USER_AGENT'] ) ? wp_unslash( $_SERVER['HTTP_USER_AGENT'] ) : '';
 		// phpcs:enable
-		$answer = self::answer( $method, $uri );
+		$answer = self::answer( $method, $uri, $agent );
 
 		if ( null === $answer ) {
 			return $do_parse;
@@ -104,11 +106,12 @@ final class WellKnown {
 	/**
 	 * The discovery document for a request, or null when the Kit does not answer it.
 	 *
-	 * @param string $method HTTP method.
-	 * @param string $uri    Request URI (path and query string).
+	 * @param string $method     HTTP method.
+	 * @param string $uri        Request URI (path and query string).
+	 * @param string $user_agent Request user agent, for the attempt trace only; '' records nothing.
 	 * @return array|null
 	 */
-	public static function answer( string $method, string $uri ): ?array {
+	public static function answer( string $method, string $uri, string $user_agent = '' ): ?array {
 		$browser_discovery = ! Endpoint::enabled() && BrowserDiscovery::allowed();
 		if ( ( ! Endpoint::enabled() && ! OauthController::self_check_allowed() && ! $browser_discovery ) || ( 'GET' !== $method && 'HEAD' !== $method ) ) {
 			return null;
@@ -126,6 +129,9 @@ final class WellKnown {
 			if ( null !== $answer && $browser_discovery ) {
 				BrowserDiscovery::record( 'as' );
 			}
+			if ( null !== $answer ) {
+				AttemptTrace::record( 'server', $user_agent, time() );
+			}
 
 			return $answer;
 		}
@@ -136,6 +142,9 @@ final class WellKnown {
 			$slug          = Endpoint::slug_from_request( $resource_path, array() );
 			if ( null !== $answer && $browser_discovery && '' !== $slug ) {
 				BrowserDiscovery::record( 'prm:' . $slug );
+			}
+			if ( null !== $answer ) {
+				AttemptTrace::record( 'resource', $user_agent, time() );
 			}
 
 			return $answer;

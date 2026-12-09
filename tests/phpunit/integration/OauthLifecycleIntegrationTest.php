@@ -7,6 +7,7 @@
  */
 
 use ShapedKit\Admin\AuthorizePage;
+use ShapedKit\Oauth\AttemptTrace;
 use ShapedKit\Oauth\BearerAuth;
 use ShapedKit\Oauth\BrowserDiscovery;
 use ShapedKit\Oauth\Cleanup;
@@ -103,6 +104,7 @@ final class OauthLifecycleIntegrationTest extends WP_UnitTestCase {
 		$this->assertSame( 90, has_filter( 'rest_authentication_errors', array( BearerAuth::class, 'check_errors' ) ) );
 		$this->assertSame( 10, has_action( 'plugins_loaded', array( Schema::class, 'maybe_upgrade' ) ) );
 		$this->assertSame( 10, has_filter( 'do_parse_request', array( WellKnown::class, 'on_parse_request' ) ) );
+		$this->assertSame( 20, has_filter( 'rest_post_dispatch', array( AttemptTrace::class, 'on_rest_post_dispatch' ) ) );
 		$this->assertSame( 10, has_action( 'admin_menu', array( AuthorizePage::class, 'add_page' ) ) );
 		$this->assertSame( 10, has_action( 'admin_enqueue_scripts', array( AuthorizePage::class, 'enqueue' ) ) );
 		$this->assertSame( 10, has_action( 'deleted_user', array( Lifecycle::class, 'revoke_user' ) ) );
@@ -172,6 +174,9 @@ final class OauthLifecycleIntegrationTest extends WP_UnitTestCase {
 			BrowserDiscovery::mint( 1 );
 			Cleanup::register();
 			ConnectEmail::schedule( 1, 'https://app.example/cb' );
+			foreach ( AttemptTrace::STEPS as $step ) {
+				update_option( AttemptTrace::PREFIX . $step, time(), false );
+			}
 			$this->assertTrue( $this->exists( Schema::tokens_table() ), "Site {$site} has the tables before uninstall." );
 			$this->assertNotFalse( wp_next_scheduled( Cleanup::CRON_HOOK ), "Site {$site} has the cleanup before uninstall." );
 			if ( is_multisite() ) {
@@ -203,6 +208,7 @@ final class OauthLifecycleIntegrationTest extends WP_UnitTestCase {
 				'browser' => (int) $GLOBALS['wpdb']->get_var( $GLOBALS['wpdb']->prepare( "SELECT COUNT(*) FROM {$GLOBALS['wpdb']->options} WHERE option_name LIKE %s", '%' . $GLOBALS['wpdb']->esc_like( BrowserDiscovery::PREFIX ) . '%' ) ), // phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching -- Test reads the rows the uninstall removes.
 				'cleanup' => wp_next_scheduled( Cleanup::CRON_HOOK ),
 				'email'   => wp_next_scheduled( ConnectEmail::CRON_HOOK, array( 1, 'app.example' ) ),
+				'trace'   => AttemptTrace::summary( time() )['steps'],
 			);
 			if ( is_multisite() ) {
 				restore_current_blog();
@@ -223,6 +229,7 @@ final class OauthLifecycleIntegrationTest extends WP_UnitTestCase {
 					'browser' => 0,
 					'cleanup' => false,
 					'email'   => false,
+					'trace'   => array_fill_keys( AttemptTrace::STEPS, null ),
 				),
 				$left,
 				"Site {$site}."
@@ -369,6 +376,38 @@ final class OauthLifecycleIntegrationTest extends WP_UnitTestCase {
 		$this->assertSame( 200, $response->get_status() );
 		$this->assertArrayHasKey( 'checks', $response->get_data() );
 		$this->assertSame( 'manage_options', $response->get_data()['connect_capability'] );
+	}
+
+	/**
+	 * The settings answer carries the sign-in attempt trace, with the stop it concludes (PRD E354).
+	 *
+	 * @return void
+	 */
+	public function test_settings_route_reports_the_sign_in_attempt_trace(): void {
+		wp_set_current_user( self::factory()->user->create( array( 'role' => 'administrator' ) ) );
+		$GLOBALS['wp_rest_auth_cookie'] = true;
+		$_SERVER['HTTP_X_WP_NONCE']     = wp_create_nonce( 'wp_rest' );
+		$request                        = new WP_REST_Request( 'GET', '/shaped-kit/v1' . OauthController::SETTINGS_ROUTE );
+
+		$empty = rest_do_request( $request )->get_data()['claude_trace'];
+		$this->assertSame(
+			array(
+				'steps' => array_fill_keys( AttemptTrace::STEPS, null ),
+				'stop'  => '',
+				'since' => null,
+			),
+			$empty
+		);
+
+		$resource = time() - 120;
+		update_option( AttemptTrace::PREFIX . 'challenge', $resource - 1, false );
+		update_option( AttemptTrace::PREFIX . 'resource', $resource, false );
+
+		$trace = rest_do_request( $request )->get_data()['claude_trace'];
+		$this->assertSame( 'server', $trace['stop'] );
+		$this->assertSame( $resource, $trace['since'] );
+		$this->assertSame( $resource - 1, $trace['steps']['challenge'] );
+		$this->assertNull( $trace['steps']['server'] );
 	}
 
 	/**

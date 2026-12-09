@@ -53,6 +53,8 @@ spl_autoload_register(
 \ShapedKit\Oauth\BearerAuth::register();
 \ShapedKit\Rest\OauthController::register();
 \ShapedKit\Oauth\WellKnown::register();
+// How far the last hosted-client sign-in got (PRD E354); records only while OAuth is on.
+\ShapedKit\Oauth\AttemptTrace::register();
 // Its hooks (admin_menu, admin_enqueue_scripts) fire only in wp-admin, so no is_admin() check is needed.
 \ShapedKit\Admin\AuthorizePage::register();
 // Not behind the switch: a user deleted or a password changed must end connections even while it is off.

@@ -6,7 +6,7 @@
  * - Drops {$wpdb->prefix}shaped_kit_mcp_log across all network sites on multisite installations.
  * - Drops the five OAuth tables ({$wpdb->prefix}shaped_kit_oauth_clients, _pending, _grants, _codes, _tokens),
  *   their schema version, the OAuth switch and the OAuth cleanup cron on every site, so no connection or
- *   token outlives the plugin.
+ *   token outlives the plugin, and the sign-in attempt trace (AttemptTrace, five options per site).
  * - Deletes Shaped Kit internal options and schema version records.
  * - Clears scheduled cron events.
  * - Revokes application passwords minted by the Kit (AppPasswords::APP_ID) so MCP Basic auth
@@ -22,6 +22,7 @@
  * - LogTable::drop() in src/Audit/LogTable.php:148
  * - LogPruner::unregister() in src/Audit/LogPruner.php:70
  * - Schema::drop() in src/Oauth/Schema.php:263; Endpoint::OPTION_ENABLED in src/Oauth/Endpoint.php:43
+ * - AttemptTrace::delete_all() in src/Oauth/AttemptTrace.php (delete_option(), wp-includes/option.php:1203)
  * - Cleanup::unregister() in src/Oauth/Cleanup.php:69 (wp_clear_scheduled_hook(), wp-includes/cron.php:576)
  * - WP_Application_Passwords::delete_application_password in wp-includes/class-wp-application-passwords.php:374
  *
@@ -71,6 +72,7 @@ if ( ! function_exists( 'shaped_kit_uninstall_site' ) ) {
 		delete_option( \ShapedKit\Oauth\Policy::OPTION );
 		delete_option( \ShapedKit\Rest\OauthController::CONNECT_CAPABILITY_OPTION );
 		delete_option( \ShapedKit\Rest\OauthController::CHECKS_SKIPPED_OPTION );
+		\ShapedKit\Oauth\AttemptTrace::delete_all();
 		// Browser discovery credentials and their recorded answers (each expires within two minutes anyway).
 		$bd_like         = $wpdb->esc_like( '_transient_' . \ShapedKit\Oauth\BrowserDiscovery::PREFIX ) . '%';
 		$bd_timeout_like = $wpdb->esc_like( '_transient_timeout_' . \ShapedKit\Oauth\BrowserDiscovery::PREFIX ) . '%';

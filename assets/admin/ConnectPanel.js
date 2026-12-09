@@ -124,6 +124,60 @@ const unavailableText = ( reason ) => {
 };
 
 /**
+ * The steps of a hosted sign-in, in order, as the server's attempt trace names them (PRD E354).
+ *
+ * @return {Array<{key: string, label: string}>} The steps.
+ */
+const traceSteps = () => [
+	{
+		key: 'challenge',
+		label: __( 'MCP endpoint asked Claude to sign in', 'shaped-kit' ),
+	},
+	{
+		key: 'resource',
+		label: __( 'Claude read the resource settings', 'shaped-kit' ),
+	},
+	{
+		key: 'server',
+		label: __( 'Claude read the sign-in settings', 'shaped-kit' ),
+	},
+	{ key: 'token', label: __( 'Claude signed in', 'shaped-kit' ) },
+	{ key: 'tool', label: __( 'Claude called a tool', 'shaped-kit' ) },
+];
+
+/**
+ * A stored Unix time as UTC text, for the host message.
+ *
+ * @param {number} seconds Unix time.
+ * @return {string} Such as "2026-12-09 04:05:46 UTC".
+ */
+export const utcText = ( seconds ) =>
+	new Date( seconds * 1000 )
+		.toISOString()
+		.slice( 0, 19 )
+		.replace( 'T', ' ' ) + ' UTC';
+
+/**
+ * The message an owner sends the host when its firewall stops a hosted sign-in.
+ *
+ * @param {string} host  Site host name.
+ * @param {string} stop  `server` or `tool`.
+ * @param {number} since Unix time of the last request that arrived.
+ * @return {string} Plain text, ready to paste.
+ */
+export const hostMessage = ( host, stop, since ) =>
+	sprintf(
+		/* translators: 1: site host name, 2: blocked user agent, 3: time in UTC. */
+		__(
+			'Hello,\n\nClaude (claude.ai) cannot connect to my site %1$s. Its requests are blocked before they reach WordPress.\n\nBlocked user agent: %2$s\nLast request that reached the site: %3$s\nPaths to allow: /.well-known/*, /wp-json/* and /?rest_route=\nClaude connects from the address range 160.79.104.0/21.\n\nPlease allow this user agent and address range for these paths, or tell me which firewall rule blocks them.\n\nThank you.',
+			'shaped-kit'
+		),
+		host,
+		'tool' === stop ? 'Claude-User' : 'python-httpx',
+		utcText( since )
+	);
+
+/**
  * Setup for a hosted client that signs in with OAuth (the web and mobile clients): the URL to
  * paste, the browser discovery test, and what the test cannot see.
  *
@@ -134,15 +188,23 @@ const unavailableText = ( reason ) => {
  * @param {string}   props.client         Client key.
  * @param {Object[]} props.products       Products in scope.
  * @param {Function} [props.onNavigateTab] Tab navigation callback.
+ * @param {Function} [props.onPickClient]  Selects another client tab by key: the fallback when a host blocks the hosted client's servers.
  * @return {Element} The hosted-client setup.
  */
-export const HostedSetup = ( { client, products, onNavigateTab } ) => {
+export const HostedSetup = ( {
+	client,
+	products,
+	onNavigateTab,
+	onPickClient,
+} ) => {
 	const [ oauth, setOauth ] = useState( null );
 	const [ loadError, setLoadError ] = useState( '' );
 	const [ copied, setCopied ] = useState( false );
 	const [ testing, setTesting ] = useState( false );
 	const [ outcome, setOutcome ] = useState( null );
 	const [ testError, setTestError ] = useState( '' );
+	const [ hostCopied, setHostCopied ] = useState( false );
+	const [ checking, setChecking ] = useState( false );
 
 	useEffect( () => {
 		let live = true;
@@ -179,6 +241,41 @@ export const HostedSetup = ( { client, products, onNavigateTab } ) => {
 			setTimeout( () => setCopied( false ), 2000 );
 		} catch ( failure ) {
 			setCopied( false );
+		}
+	};
+
+	const trace =
+		'claude-web' === client && oauth?.enabled ? oauth.claude_trace : null;
+	const seen = trace
+		? traceSteps().filter( ( step ) => trace.steps?.[ step.key ] )
+		: [];
+	// The server sets `since` whenever it sets `stop` (AttemptTrace::summary()).
+	const stop = trace?.stop || '';
+	let siteHost = '';
+	try {
+		siteHost = canonical[ 0 ]
+			? new URL( canonical[ 0 ].endpoint_url ).host
+			: '';
+	} catch ( failure ) {
+		siteHost = '';
+	}
+	const message = stop ? hostMessage( siteHost, stop, trace.since ) : '';
+
+	const checkAgain = () => {
+		setChecking( true );
+		fetchOauthSettings()
+			.then( setOauth )
+			.catch( ( failure ) => setLoadError( describeError( failure ) ) )
+			.finally( () => setChecking( false ) );
+	};
+
+	const copyMessage = async () => {
+		try {
+			await navigator.clipboard.writeText( message );
+			setHostCopied( true );
+			setTimeout( () => setHostCopied( false ), 2000 );
+		} catch ( failure ) {
+			setHostCopied( false );
 		}
 	};
 
@@ -316,6 +413,107 @@ export const HostedSetup = ( { client, products, onNavigateTab } ) => {
 					) }
 				</div>
 			) }
+			{ trace && (
+				<div className="shaped-kit-hosted-results">
+					<div className="shaped-kit-hosted-notice">
+						<strong>
+							{ __(
+								'Last Claude sign-in attempt',
+								'shaped-kit'
+							) }
+						</strong>
+						<button
+							type="button"
+							className="button"
+							onClick={ checkAgain }
+							disabled={ checking }
+						>
+							{ checking
+								? __( 'Checking…', 'shaped-kit' )
+								: __( 'Check again', 'shaped-kit' ) }
+						</button>
+					</div>
+					{ seen.length === 0 ? (
+						<p className="shaped-kit-card-note">
+							{ __(
+								'No Claude sign-in reached this site in the last 24 hours. Add the URL in Claude, then check again.',
+								'shaped-kit'
+							) }
+						</p>
+					) : (
+						<ul className="shaped-kit-results" role="status">
+							{ traceSteps().map( ( step ) => {
+								const time = trace.steps?.[ step.key ];
+								let tone = 'off';
+								if ( time ) {
+									tone = 'good';
+								} else if ( step.key === stop ) {
+									tone = 'bad';
+								}
+								return (
+									<li
+										key={ step.key }
+										className={ `shaped-kit-result shaped-kit-result-${ tone }` }
+									>
+										<div className="shaped-kit-result-header">
+											<span className="shaped-kit-result-message">
+												{ step.label }
+											</span>
+											<span className="shaped-kit-result-badge">
+												{ time
+													? new Date(
+															time * 1000
+													  ).toLocaleTimeString()
+													: __(
+															'Not seen',
+															'shaped-kit'
+													  ) }
+											</span>
+										</div>
+									</li>
+								);
+							} ) }
+						</ul>
+					) }
+					{ stop && (
+						<div
+							className="shaped-kit-notice shaped-kit-notice-warn"
+							role="alert"
+						>
+							{ 'server' === stop
+								? __(
+										'Claude stopped before reading the sign-in settings. Your host is probably blocking Claude’s sign-in requests (user agent “python-httpx”) before they reach WordPress. Send your host the message below.',
+										'shaped-kit'
+								  )
+								: __(
+										'Claude signed in, but its tool calls never reached WordPress. Your host is probably blocking Claude’s tool calls (user agent “Claude-User”). Send your host the message below.',
+										'shaped-kit'
+								  ) }
+						</div>
+					) }
+					{ message && (
+						<div className="shaped-kit-snippet">
+							<strong>
+								{ __( 'Message for your host', 'shaped-kit' ) }
+							</strong>
+							<pre>
+								<code>{ message }</code>
+							</pre>
+							<div className="shaped-kit-snippet-actions">
+								<button
+									type="button"
+									className="button"
+									onClick={ copyMessage }
+								>
+									{ hostCopied
+										? __( 'Copied', 'shaped-kit' )
+										: __( 'Copy message', 'shaped-kit' ) }
+								</button>
+							</div>
+						</div>
+					) }
+				</div>
+			) }
 			<div className="shaped-kit-discovery-guidance" role="note">
 				<span className="dashicons dashicons-info" aria-hidden="true" />
 				<div className="shaped-kit-discovery-guidance-body">
@@ -331,22 +529,55 @@ export const HostedSetup = ( { client, products, onNavigateTab } ) => {
 								) }
 							</li>
 						) }
+						{ client === 'claude-web' && (
+							<li>
+								{ __(
+									'Claude signs in from its servers with the user agent “python-httpx” and calls tools with “Claude-User”. If your host or CDN blocks either one, Claude shows “Couldn’t register with … sign-in service” or “Couldn’t connect”, even though ChatGPT connects. Only your host can lift this: ask them to allow both user agents for /wp-json/ and /.well-known/.',
+									'shaped-kit'
+								) }
+							</li>
+						) }
 						<li>
 							{ __(
 								'A reverse proxy must pass the Authorization header to WordPress, must not replace 401 responses or remove their WWW-Authenticate header, and must not cache /wp-json/ or /.well-known/ answers.',
 								'shaped-kit'
 							) }
 						</li>
-						<li>
-							{ __(
-								'If your CDN blocks AI bots, allow the client’s user agent (Claude uses “Claude-User”) or turn the blocking off for /wp-json/ and /.well-known/. Sign-in can then succeed while every later call fails before WordPress runs.',
-								'shaped-kit'
-							) }
-						</li>
+						{ client !== 'claude-web' && (
+							<li>
+								{ __(
+									'If your CDN blocks AI bots, allow the client’s user agent or turn the blocking off for /wp-json/ and /.well-known/. Sign-in can then succeed while every later call fails before WordPress runs.',
+									'shaped-kit'
+								) }
+							</li>
+						) }
 						<li>{ guidance.ai_bot_limitation }</li>
 					</ul>
 				</div>
 			</div>
+			{ client === 'claude-web' && onPickClient && (
+				<div
+					className="shaped-kit-notice shaped-kit-hosted-notice"
+					role="note"
+				>
+					<span>
+						<strong>
+							{ __( 'Claude can’t connect?', 'shaped-kit' ) }
+						</strong>{ ' ' }
+						{ __(
+							'Claude Desktop connects from your own computer with an Application Password, so a host that blocks Claude’s servers does not stop it.',
+							'shaped-kit'
+						) }
+					</span>
+					<button
+						type="button"
+						className="button"
+						onClick={ () => onPickClient( 'claude-desktop' ) }
+					>
+						{ __( 'Set up Claude Desktop', 'shaped-kit' ) }
+					</button>
+				</div>
+			) }
 		</div>
 	);
 };
@@ -833,6 +1064,10 @@ const ConnectPanel = ( { overview, selectedProductSlug, onNavigateTab } ) => {
 						client={ client }
 						products={ products }
 						onNavigateTab={ onNavigateTab }
+						onPickClient={ ( key ) => {
+							setClient( key );
+							setCopied( false );
+						} }
 					/>
 				) : snippet ? (
 					<div className="shaped-kit-snippet">
