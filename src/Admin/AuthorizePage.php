@@ -27,6 +27,9 @@
  * - wp_redirect(), not wp_safe_redirect(): the target is the client's verified redirect URI on another
  *   host (wp-includes/pluggable.php:1489).
  * - translate_user_role(): wp-includes/l10n.php:1532. wp_logout_url(): general-template.php:646.
+ * - Notices: admin-header.php fires `in_admin_header` (:322), then `network_admin_notices`,
+ *   `user_admin_notices` or `admin_notices` (:344-358), then `all_admin_notices` (:366).
+ *   remove_all_actions(): wp-includes/plugin.php:651.
  *
  * @package ShapedKit
  */
@@ -197,10 +200,26 @@ final class AuthorizePage {
 
 		self::$view = $view;
 
+		// The page asks for a security decision: other plugins' notices (offers, review requests) must not sit
+		// next to Allow. Cleared at the last hook before core prints them, on this page only (plan O4.13).
+		add_action( 'in_admin_header', array( __CLASS__, 'hide_notices' ), PHP_INT_MAX );
+
 		// A hidden page has no menu entry to take its title from, so admin-header.php would pass null to
 		// strip_tags() (wp-admin/admin-header.php:40-41). get_admin_page_title() keeps a title already set
 		// (wp-admin/includes/plugin.php:2043-2048).
 		$GLOBALS['title'] = __( 'Connect an app', 'shaped-kit' ); // phpcs:ignore WordPress.WP.GlobalVariablesOverride.Prohibited -- Core's own page title global, unset for hidden pages.
+	}
+
+	/**
+	 * Remove every notice callback, so nothing but the decision is shown. No argument: do_action() would
+	 * pass '' (PRD E143).
+	 *
+	 * @return void
+	 */
+	public static function hide_notices(): void {
+		foreach ( array( 'network_admin_notices', 'user_admin_notices', 'admin_notices', 'all_admin_notices' ) as $hook ) {
+			remove_all_actions( $hook );
+		}
 	}
 
 	/**

@@ -368,6 +368,46 @@ final class OauthAuthorizePageIntegrationTest extends WP_UnitTestCase {
 	}
 
 	/**
+	 * Other plugins' notices are cleared on the consent page, at the last hook before core prints them, and
+	 * left alone on every other admin page (plan O4.13).
+	 *
+	 * @return void
+	 */
+	public function test_notices_are_hidden_on_the_consent_page_only(): void {
+		$hooks  = array( 'network_admin_notices', 'user_admin_notices', 'admin_notices', 'all_admin_notices' );
+		$notice = static function () {
+			echo '<div class="notice">Rate us</div>';
+		};
+		foreach ( $hooks as $hook ) {
+			add_action( $hook, $notice );
+		}
+
+		do_action( 'in_admin_header' );
+		foreach ( $hooks as $hook ) {
+			$this->assertSame( 10, has_action( $hook, $notice ), 'Another page keeps its notices: ' . $hook );
+		}
+
+		wp_set_current_user( self::factory()->user->create( array( 'role' => 'administrator' ) ) );
+		$_GET = add_magic_quotes( $this->get( array() ) );
+		AuthorizePage::on_load();
+		$this->assertSame( PHP_INT_MAX, has_action( 'in_admin_header', array( AuthorizePage::class, 'hide_notices' ) ) );
+
+		// A notice added after the load hook is still removed.
+		$late = static function () {
+			echo 'late';
+		};
+		add_action( 'admin_notices', $late );
+		do_action( 'in_admin_header' );
+
+		ob_start();
+		foreach ( $hooks as $hook ) {
+			$this->assertFalse( has_action( $hook ), $hook );
+			do_action( $hook );
+		}
+		$this->assertSame( '', ob_get_clean() );
+	}
+
+	/**
 	 * The page is hidden, registered with the connect capability, and its load hook is the one admin.php fires.
 	 *
 	 * @return void
