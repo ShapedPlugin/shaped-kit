@@ -103,6 +103,37 @@ final class OauthSchemaIntegrationTest extends WP_UnitTestCase {
 	}
 
 	/**
+	 * A table's engine as SHOW CREATE TABLE reports it, lower case, or '' when missing.
+	 *
+	 * @param string $table Table name.
+	 * @return string
+	 */
+	private function engine( $table ): string {
+		global $wpdb;
+
+		$suppress = $wpdb->suppress_errors();
+		// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching, WordPress.DB.DirectDatabaseQuery.SchemaChange, WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- Test reads the schema; the sniff matches CREATE TABLE.
+		$row = $wpdb->get_row( "SHOW CREATE TABLE {$table}", ARRAY_N );
+		$wpdb->suppress_errors( $suppress );
+
+		return is_array( $row ) && 1 === preg_match( '/\)\s*ENGINE=(\w+)/i', (string) $row[1], $match ) ? strtolower( $match[1] ) : '';
+	}
+
+	/**
+	 * Move a table to MyISAM, as a server whose default engine is MyISAM would have created it.
+	 *
+	 * @param string $table Table name.
+	 * @return void
+	 */
+	private function make_myisam( $table ): void {
+		global $wpdb;
+
+		// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching, WordPress.DB.DirectDatabaseQuery.SchemaChange, WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- Test rebuilds an old server's state.
+		$wpdb->query( "ALTER TABLE {$table} ENGINE=MyISAM" );
+		$this->assertSame( 'myisam', $this->engine( $table ), "Precondition: {$table} is MyISAM." );
+	}
+
+	/**
 	 * A client row with only the required values.
 	 *
 	 * @param string $client_id Client id.
@@ -190,6 +221,122 @@ final class OauthSchemaIntegrationTest extends WP_UnitTestCase {
 		}
 
 		$this->assertSame( Schema::VERSION, get_option( Schema::OPTION_VERSION ) );
+	}
+
+	/**
+	 * Every table is created InnoDB, whatever the server default, and the site is marked transactional. The
+	 * statement itself names the engine, so a fresh install needs no ALTER.
+	 *
+	 * @return void
+	 */
+	public function test_install_creates_every_table_innodb(): void {
+		foreach ( Schema::get_schema() as $statement ) {
+			$this->assertMatchesRegularExpression( '/\)\s*ENGINE=InnoDB\s/', $statement );
+		}
+
+		$altered = 0;
+		$count   = static function ( $query ) use ( &$altered ) {
+			$altered += 0 === strpos( $query, 'ALTER TABLE' ) ? 1 : 0;
+			return $query;
+		};
+		add_filter( 'query', $count );
+
+		Schema::install();
+
+		remove_filter( 'query', $count );
+		$this->assertSame( 0, $altered, 'A fresh install converts nothing.' );
+		foreach ( $this->all_tables() as $table ) {
+			$this->assertSame( 'innodb', $this->engine( $table ), $table );
+		}
+		$this->assertTrue( Schema::transactional() );
+		$this->assertSame( '1', get_option( Schema::OPTION_TRANSACTIONAL ) );
+	}
+
+	/**
+	 * A site upgraded from 1.1.0 whose tables were made MyISAM by the server default gets them converted,
+	 * keeps its rows and is marked transactional.
+	 *
+	 * @return void
+	 */
+	public function test_upgrade_converts_myisam_tables_and_keeps_rows(): void {
+		global $wpdb;
+
+		Schema::install();
+		$this->make_myisam( Schema::grants_table() );
+		$this->make_myisam( Schema::tokens_table() );
+		$this->insert( Schema::grants_table(), $this->grant_row( 'pending-myisam' ) );
+		update_option( Schema::OPTION_VERSION, '1.1.0' );
+		delete_option( Schema::OPTION_TRANSACTIONAL );
+
+		Schema::maybe_upgrade();
+
+		foreach ( $this->all_tables() as $table ) {
+			$this->assertSame( 'innodb', $this->engine( $table ), $table );
+		}
+		$grants = Schema::grants_table();
+		// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching, WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- Test counts its fixture rows.
+		$this->assertSame( '1', $wpdb->get_var( "SELECT COUNT(*) FROM {$grants}" ) );
+		$this->assertTrue( Schema::transactional() );
+		$this->assertSame( Schema::VERSION, get_option( Schema::OPTION_VERSION ) );
+	}
+
+	/**
+	 * A server that substitutes another engine for InnoDB is not trusted: the engine is read back after the
+	 * ALTER. The other tables are still converted.
+	 *
+	 * @return void
+	 */
+	public function test_a_substituted_engine_is_not_trusted(): void {
+		Schema::install();
+		// Grants is checked before tokens, so the tokens table proves the loop goes on after a failure.
+		$this->make_myisam( Schema::grants_table() );
+		$this->make_myisam( Schema::tokens_table() );
+		$grants     = Schema::grants_table();
+		$substitute = static function ( $query ) use ( $grants ) {
+			return "ALTER TABLE {$grants} ENGINE=InnoDB" === $query ? "ALTER TABLE {$grants} ENGINE=MyISAM" : $query;
+		};
+		add_filter( 'query', $substitute );
+
+		Schema::install();
+
+		remove_filter( 'query', $substitute );
+		$this->assertSame( 'myisam', $this->engine( $grants ) );
+		$this->assertSame( 'innodb', $this->engine( Schema::tokens_table() ), 'A later table is still converted.' );
+		$this->assertFalse( Schema::transactional() );
+		$this->assertSame( '0', get_option( Schema::OPTION_TRANSACTIONAL ) );
+		$this->assertSame( Schema::VERSION, get_option( Schema::OPTION_VERSION ), 'Recorded, so the ALTER is not retried on every request.' );
+	}
+
+	/**
+	 * A table that could not be created is not transactional storage.
+	 *
+	 * @return void
+	 */
+	public function test_a_missing_table_is_not_trusted(): void {
+		$tokens = Schema::tokens_table();
+		$skip   = static function ( $queries ) use ( $tokens ) {
+			unset( $queries[ $tokens ] );
+			return $queries;
+		};
+		add_filter( 'dbdelta_create_queries', $skip );
+
+		Schema::install();
+
+		remove_filter( 'dbdelta_create_queries', $skip );
+		$this->assertSame( '', $this->engine( $tokens ), 'Precondition: the tokens table is missing.' );
+		$this->assertFalse( Schema::transactional() );
+	}
+
+	/**
+	 * A site that has never run the new install, or whose flag was lost, is not trusted.
+	 *
+	 * @return void
+	 */
+	public function test_no_flag_is_not_trusted(): void {
+		Schema::install();
+		delete_option( Schema::OPTION_TRANSACTIONAL );
+
+		$this->assertFalse( Schema::transactional() );
 	}
 
 	/**
@@ -368,7 +515,7 @@ final class OauthSchemaIntegrationTest extends WP_UnitTestCase {
 		$this->assertSame( '1', $wpdb->get_var( "SELECT COUNT(*) FROM {$grants}" ) );
 		// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching, WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- Test counts its fixture rows.
 		$this->assertSame( '1', $wpdb->get_var( "SELECT COUNT(*) FROM {$tokens}" ) );
-		$this->assertSame( '1.1.0', get_option( Schema::OPTION_VERSION ) );
+		$this->assertSame( Schema::VERSION, get_option( Schema::OPTION_VERSION ) );
 	}
 
 	/**
@@ -440,6 +587,7 @@ final class OauthSchemaIntegrationTest extends WP_UnitTestCase {
 			$this->assertSame( array(), $this->columns( $table ), $table );
 		}
 		$this->assertFalse( get_option( Schema::OPTION_VERSION ) );
+		$this->assertFalse( get_option( Schema::OPTION_TRANSACTIONAL ) );
 	}
 
 	/**

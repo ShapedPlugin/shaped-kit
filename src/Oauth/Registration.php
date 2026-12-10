@@ -20,6 +20,14 @@
  *   early (review F5). Every read and write happens under the registration mutex, and finished windows are
  *   dropped on each write, so the option holds at most one entry per address that registered in the last
  *   RATE_WINDOW (each needs a stored client, and the unused pool is capped).
+ * - The counter is written before the client is stored, and a failed write refuses the registration (review
+ *   3, finding A): a registration answered without its count would let the next request read the old one.
+ *   update_option() returns false both on a failed write and on an unchanged value (wp-includes/option.php:
+ *   923-925, 963-966); the new counter always differs from the stored one, so false means not written. A
+ *   client insert that fails after the write leaves the address one count high, which refuses early, never late.
+ * - The mutex expires after LOCK_TIMEOUT: create_lock() takes over an older lock (class-wp-upgrader.php:1107).
+ *   The locked section is database work only, with no outbound request, so it can outlive the lock only
+ *   when the database stalls; a shorter timeout would only shorten a lock left by a fatal error.
  * - wp_salt(): wp-includes/pluggable.php:2585.
  * - update_option( $option, $value, $autoload ): wp-includes/option.php:846; false keeps the refusal note
  *   out of autoload.
@@ -130,19 +138,21 @@ final class Registration {
 				return $capacity;
 			}
 
+			$counters[ $rate_key ] = array(
+				'count' => $rate['count'] + 1,
+				'start' => $rate['start'],
+			);
+
+			if ( ! update_option( self::RATE_OPTION, $counters, false ) ) {
+				return self::server_error();
+			}
+
 			$client_id = self::client_id();
 			$result    = self::insert( $client_id, $validated, $now );
 
 			if ( is_wp_error( $result ) ) {
 				return $result;
 			}
-
-			// A failed counter write is not reported: the client is already stored, and the cap still holds.
-			$counters[ $rate_key ] = array(
-				'count' => $rate['count'] + 1,
-				'start' => $rate['start'],
-			);
-			update_option( self::RATE_OPTION, $counters, false );
 
 			return array(
 				'client_id'                  => $client_id,

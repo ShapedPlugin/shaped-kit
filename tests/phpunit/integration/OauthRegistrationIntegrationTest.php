@@ -652,6 +652,73 @@ final class OauthRegistrationIntegrationTest extends WP_UnitTestCase {
 	}
 
 	/**
+	 * The counter is written before the client is stored, and a registration whose counter could not be
+	 * written is refused with nothing stored, whether the counter was new or existed (review 3, finding A).
+	 * A client insert that fails after the write leaves the count one high: early, never late.
+	 *
+	 * @return void
+	 */
+	public function test_a_failed_counter_write_stores_no_client(): void {
+		global $wpdb;
+
+		$option = Registration::RATE_OPTION;
+		$break  = static function ( $query ) use ( $option, $wpdb ) {
+			$write = 0 === strpos( $query, 'INSERT INTO' ) || 0 === strpos( $query, 'UPDATE' );
+			return $write && false !== strpos( $query, "'{$option}'" ) ? str_replace( $wpdb->options, 'shaped_kit_missing_table', $query ) : $query;
+		};
+
+		foreach ( array( 'new counter', 'existing counter' ) as $case ) {
+			if ( 'existing counter' === $case ) {
+				$this->set_counter(
+					array(
+						'count' => 3,
+						'start' => self::NOW,
+					)
+				);
+			}
+			$before = $this->counter( '127.0.0.1' );
+			add_filter( 'query', $break );
+			$suppress = $wpdb->suppress_errors();
+
+			$result = $this->register_at( self::NOW );
+
+			$wpdb->suppress_errors( $suppress );
+			remove_filter( 'query', $break );
+			wp_cache_delete( 'alloptions', 'options' );
+			wp_cache_delete( $option, 'options' );
+			wp_cache_delete( 'notoptions', 'options' );
+
+			$this->assertWPError( $result, $case );
+			$this->assertSame( 'oauth_server_error', $result->get_error_code(), $case );
+			$this->assertSame( 500, $result->get_error_data()['status'], $case );
+			$this->assertSame( 0, $this->client_count(), "{$case}: no client stored" );
+			$this->assertSame( $before, $this->counter( '127.0.0.1' ), "{$case}: counter unchanged" );
+		}
+
+		// The insert fails after the counter was written: the count stays, so the limit can only come early.
+		$clients = Schema::clients_table();
+		$insert  = static function ( $query ) use ( $clients ) {
+			return 0 === strpos( $query, "INSERT INTO `{$clients}`" ) ? str_replace( $clients, 'shaped_kit_missing_table', $query ) : $query;
+		};
+		add_filter( 'query', $insert );
+		$suppress = $wpdb->suppress_errors();
+
+		$result = $this->register_at( self::NOW );
+
+		$wpdb->suppress_errors( $suppress );
+		remove_filter( 'query', $insert );
+		$this->assertWPError( $result );
+		$this->assertSame( 0, $this->client_count() );
+		$this->assertSame(
+			array(
+				'count' => 4,
+				'start' => self::NOW,
+			),
+			$this->counter( '127.0.0.1' )
+		);
+	}
+
+	/**
 	 * A malformed counter, one with no start, and one whose window lies in the future all start a new
 	 * window instead of refusing.
 	 *

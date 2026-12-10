@@ -36,6 +36,13 @@
  *   is_super_admin( 0 ) (wp-includes/class-wp-user.php:796), which falls back to the current user
  *   (capabilities.php:1178-1179); hence get_userdata() first (wp-includes/pluggable.php:83). A user
  *   removed from a site has no role there, so user_can() is false without a membership check.
+ * - Every pair is issued inside one transaction, and only on InnoDB tables (Schema::transactional()).
+ * - The trust policy is read again inside that transaction, straight from the options table with a shared
+ *   lock (review 3, finding C). get_option() answers from the autoloaded cache filled when the request
+ *   started (wp-includes/option.php:163-172), so it would never see a save made by another request. The
+ *   lock makes a concurrent save wait for the commit; that save's scan then finds and revokes the grant.
+ *   The value is stored serialized, read back with maybe_unserialize() (wp-includes/functions.php:676).
+ *   A resource request is not locked: one that has passed its check finishes, and the next is refused.
  *
  * @package ShapedKit
  */
@@ -190,7 +197,7 @@ final class Tokens {
 			return self::invalid();
 		}
 
-		$trusted = self::client_trusted( (string) $row->client_id );
+		$trusted = self::client_trusted( (string) $row->client_id, Policy::current() );
 		if ( is_wp_error( $trusted ) ) {
 			return $trusted;
 		}
@@ -297,6 +304,12 @@ final class Tokens {
 			return self::server_error();
 		}
 
+		// Again under the lock: a save since the check above would miss this grant, which is not yet active.
+		$refused = self::policy_refusal( $mode, $client_id, $client, (int) $row->grant_id, $now );
+		if ( null !== $refused ) {
+			return $refused;
+		}
+
 		// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching, WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- Table name is the site prefix plus a constant.
 		$used = $wpdb->query( $wpdb->prepare( "UPDATE {$codes} SET used_at = %d WHERE id = %d AND used_at IS NULL AND expires_at > %d", $now, $row->id, $now ) );
 
@@ -398,7 +411,7 @@ final class Tokens {
 		}
 
 		// The trust policy: refused without using the token, and the grant revoked (review R2-01).
-		$trusted = self::client_trusted( (string) $row->client_id );
+		$trusted = self::client_trusted( (string) $row->client_id, Policy::current() );
 		if ( is_wp_error( $trusted ) ) {
 			return $trusted;
 		}
@@ -420,6 +433,11 @@ final class Tokens {
 		$mode = self::begin();
 		if ( '' === $mode ) {
 			return self::server_error();
+		}
+
+		$refused = self::policy_refusal( $mode, (string) $row->client_id, null, (int) $row->grant_id, $now );
+		if ( null !== $refused ) {
+			return $refused;
 		}
 
 		// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching, WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- Table name is the site prefix plus a constant.
@@ -543,6 +561,11 @@ final class Tokens {
 		$mode = self::begin();
 		if ( '' === $mode ) {
 			return self::server_error();
+		}
+
+		$refused = self::policy_refusal( $mode, (string) $row->client_id, null, (int) $row->grant_id, $now );
+		if ( null !== $refused ) {
+			return $refused;
 		}
 
 		// phpcs:disable WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching, WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- Table name is the site prefix plus a constant.
@@ -779,13 +802,18 @@ final class Tokens {
 
 	/**
 	 * Start the transaction of one use and the pair it issues. When a transaction is already open (autocommit
-	 * off, as the WordPress test suite runs), a savepoint keeps it: START TRANSACTION would commit it. On a
-	 * table engine without transactions the statements are accepted and change nothing.
+	 * off, as the WordPress test suite runs), a savepoint keeps it: START TRANSACTION would commit it. A table
+	 * engine without transactions keeps every write through a ROLLBACK, so no pair is issued unless every
+	 * table was read back as InnoDB.
 	 *
-	 * @return string `transaction`, `savepoint`, or '' when the database failed.
+	 * @return string `transaction`, `savepoint`, or '' when the storage is not transactional or the database failed.
 	 */
 	private static function begin(): string {
 		global $wpdb;
+
+		if ( ! Schema::transactional() ) {
+			return '';
+		}
 
 		// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching -- Session setting, not data.
 		$autocommit = $wpdb->get_var( 'SELECT @@autocommit' );
@@ -867,10 +895,12 @@ final class Tokens {
 	 * fetches. A missing row has no redirect list, so a restrictive policy refuses it, as the scan does.
 	 *
 	 * @param string $client_id Grant's client id.
+	 * @param array  $policy    Normalized policy to judge by: Policy::current(), or locked_policy() inside a
+	 *                          token transaction.
 	 * @return bool|WP_Error
 	 */
-	private static function client_trusted( string $client_id ) {
-		if ( Policy::MODE_ANY === Policy::current()['mode'] ) {
+	private static function client_trusted( string $client_id, array $policy ) {
+		if ( Policy::MODE_ANY === $policy['mode'] ) {
 			return true;
 		}
 
@@ -894,7 +924,66 @@ final class Tokens {
 			$client['redirect_uris'] = json_decode( (string) $row->redirect_uris, true );
 		}
 
-		return Policy::client_passes( $client );
+		return Policy::client_passes_under( $client, $policy );
+	}
+
+	/**
+	 * Re-check the trust policy inside a token transaction, before anything is written (review 3, finding C).
+	 * A refused exchange leaves its code unused and its grant inactive; a refused refresh revokes the grant,
+	 * as the check before the transaction does.
+	 *
+	 * @param string     $mode      From begin().
+	 * @param string     $client_id Client id of the grant.
+	 * @param array|null $client    The resolved client of an exchange, or null to read the registration row.
+	 * @param int        $grant_id  Grant to revoke on a refused refresh; an exchange's grant is not active yet and is
+	 *                              left alone, as the check before the transaction leaves it.
+	 * @param int        $now       Current UTC Unix time.
+	 * @return WP_Error|null Null when trusted; otherwise the answer, the transaction already rolled back.
+	 */
+	private static function policy_refusal( string $mode, string $client_id, ?array $client, int $grant_id, int $now ): ?WP_Error {
+		$policy = self::locked_policy();
+		if ( is_wp_error( $policy ) ) {
+			return self::abort( $mode, $policy );
+		}
+
+		$trusted = null === $client ? self::client_trusted( $client_id, $policy ) : Policy::client_passes_under( $client, $policy );
+		if ( is_wp_error( $trusted ) ) {
+			return self::abort( $mode, $trusted );
+		}
+
+		if ( $trusted ) {
+			return null;
+		}
+
+		self::abort( $mode, null );
+
+		if ( null !== $client ) {
+			return self::invalid_grant();
+		}
+
+		$revoked = self::revoke_untrusted( $grant_id, $now );
+		return is_wp_error( $revoked ) ? $revoked : self::invalid_grant();
+	}
+
+	/**
+	 * The stored trust policy, read from the options table with a shared lock held to the end of the
+	 * transaction. A missing row is the open default, as Policy::current() reads it.
+	 *
+	 * @return array|WP_Error Normalized policy.
+	 */
+	private static function locked_policy() {
+		global $wpdb;
+
+		// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching -- A locking read; a cached value is exactly what must not be used.
+		$found = $wpdb->query( $wpdb->prepare( "SELECT option_value FROM {$wpdb->options} WHERE option_name = %s LIMIT 1 LOCK IN SHARE MODE", Policy::OPTION ) );
+
+		if ( false === $found ) {
+			return self::server_error();
+		}
+
+		$row = 1 === $found && isset( $wpdb->last_result[0] ) ? $wpdb->last_result[0] : null;
+
+		return Policy::candidate( null === $row ? array( 'mode' => Policy::MODE_ANY ) : maybe_unserialize( $row->option_value ) );
 	}
 
 	/**

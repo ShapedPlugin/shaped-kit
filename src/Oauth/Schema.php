@@ -22,6 +22,12 @@
  *   (wp-admin/includes/schema.php:53). A client_id can be a 512-character URL, so it is found through
  *   its SHA-256 hash.
  * - update_option() autoload argument: wp-includes/option.php:846.
+ * - Every table is InnoDB: the token code relies on transactions (Tokens::begin()), and a MyISAM table keeps
+ *   its writes through a ROLLBACK. dbDelta() runs the CREATE statement as written only for a missing table
+ *   (wp-admin/includes/upgrade.php:3393-3399); an existing one only gets its fields and indexes compared
+ *   (:3050-3071), so an existing table's engine is changed here with ALTER TABLE. WordPress does not strip
+ *   NO_ENGINE_SUBSTITUTION (wp-includes/class-wpdb.php:660-668), but a server without it substitutes the
+ *   engine silently, so the engine is read back, never assumed.
  *
  * @package ShapedKit
  */
@@ -63,12 +69,17 @@ final class Schema {
 	/**
 	 * Schema version. Change it whenever a table definition changes.
 	 */
-	public const VERSION = '1.1.0';
+	public const VERSION = '1.2.0';
 
 	/**
 	 * Option holding the installed schema version.
 	 */
 	public const OPTION_VERSION = 'shaped_kit_oauth_db_version';
+
+	/**
+	 * Option set to '1' when every table was read back as InnoDB at the last install, '0' otherwise.
+	 */
+	public const OPTION_TRANSACTIONAL = 'shaped_kit_oauth_db_transactional';
 
 	/**
 	 * Grants table with the current site's prefix.
@@ -157,7 +168,7 @@ final class Schema {
 				PRIMARY KEY  (id),
 				UNIQUE KEY client_id_hash (client_id_hash),
 				KEY type_created (type,created_at)
-			) {$collate};",
+			) ENGINE=InnoDB {$collate};",
 			"CREATE TABLE {$pending} (
 				id varchar(64) NOT NULL,
 				client_id varchar(512) NOT NULL,
@@ -173,7 +184,7 @@ final class Schema {
 				expires_at bigint(20) unsigned NOT NULL,
 				PRIMARY KEY  (id),
 				KEY expires_at (expires_at)
-			) {$collate};",
+			) ENGINE=InnoDB {$collate};",
 			"CREATE TABLE {$grants} (
 				id bigint(20) unsigned NOT NULL AUTO_INCREMENT,
 				client_id varchar(512) NOT NULL DEFAULT '',
@@ -191,7 +202,7 @@ final class Schema {
 				UNIQUE KEY pending_id (pending_id),
 				KEY user_revoked (user_id,revoked_at),
 				KEY created_at (created_at)
-			) {$collate};",
+			) ENGINE=InnoDB {$collate};",
 			"CREATE TABLE {$codes} (
 				id bigint(20) unsigned NOT NULL AUTO_INCREMENT,
 				code_hash char(64) NOT NULL,
@@ -207,7 +218,7 @@ final class Schema {
 				PRIMARY KEY  (id),
 				UNIQUE KEY code_hash (code_hash),
 				KEY expires_at (expires_at)
-			) {$collate};",
+			) ENGINE=InnoDB {$collate};",
 			"CREATE TABLE {$tokens} (
 				id bigint(20) unsigned NOT NULL AUTO_INCREMENT,
 				token_hash char(64) NOT NULL,
@@ -224,7 +235,7 @@ final class Schema {
 				UNIQUE KEY token_hash (token_hash),
 				KEY grant_kind (grant_id,kind),
 				KEY expires_at (expires_at)
-			) {$collate};",
+			) ENGINE=InnoDB {$collate};",
 		);
 	}
 
@@ -237,6 +248,9 @@ final class Schema {
 		require_once ABSPATH . 'wp-admin/includes/upgrade.php';
 
 		\dbDelta( self::get_schema() );
+
+		// Recorded before the version, so a site whose check failed is never marked current without it.
+		update_option( self::OPTION_TRANSACTIONAL, self::make_transactional() ? '1' : '0', true );
 
 		// Autoloaded: maybe_upgrade() reads it on every request, and a non-autoloaded option would cost a
 		// query each time.
@@ -256,6 +270,63 @@ final class Schema {
 	}
 
 	/**
+	 * Whether every table was InnoDB at the last install. Token issuance refuses without it, so a pair is
+	 * never written where a rollback cannot undo it.
+	 *
+	 * @return bool
+	 */
+	public static function transactional(): bool {
+		return '1' === get_option( self::OPTION_TRANSACTIONAL, '' );
+	}
+
+	/**
+	 * Convert every table that is not InnoDB, then read each engine back. A missing table, a failed ALTER
+	 * or a substituted engine is a false answer. Every table is tried even after one fails.
+	 *
+	 * @return bool
+	 */
+	private static function make_transactional(): bool {
+		global $wpdb;
+
+		$all = true;
+		foreach ( array( self::clients_table(), self::pending_table(), self::grants_table(), self::codes_table(), self::tokens_table() ) as $table ) {
+			$engine = self::engine( $table );
+
+			if ( 'innodb' !== $engine && '' !== $engine ) {
+				// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching, WordPress.DB.DirectDatabaseQuery.SchemaChange, WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- Table name is the site prefix plus a constant.
+				$wpdb->query( "ALTER TABLE {$table} ENGINE=InnoDB" );
+				$engine = self::engine( $table );
+			}
+
+			$all = $all && 'innodb' === $engine;
+		}
+
+		return $all;
+	}
+
+	/**
+	 * A table's engine in lower case, or '' when the table is missing or unreadable. Read from SHOW CREATE
+	 * TABLE, which also answers for a temporary table; information_schema.TABLES does not list those.
+	 *
+	 * @param string $table Table name.
+	 * @return string
+	 */
+	private static function engine( string $table ): string {
+		global $wpdb;
+
+		$suppress = $wpdb->suppress_errors();
+		// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching, WordPress.DB.DirectDatabaseQuery.SchemaChange, WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- A read, though the sniff matches CREATE TABLE. Table name is the site prefix plus a constant.
+		$row = $wpdb->get_row( "SHOW CREATE TABLE {$table}", ARRAY_N );
+		$wpdb->suppress_errors( $suppress );
+
+		if ( ! is_array( $row ) || ! isset( $row[1] ) || 1 !== preg_match( '/\)\s*ENGINE=(\w+)/i', (string) $row[1], $match ) ) {
+			return '';
+		}
+
+		return strtolower( $match[1] );
+	}
+
+	/**
 	 * Drop every table and the version option on the current site. Used by uninstall.
 	 *
 	 * @return void
@@ -270,5 +341,6 @@ final class Schema {
 		}
 
 		delete_option( self::OPTION_VERSION );
+		delete_option( self::OPTION_TRANSACTIONAL );
 	}
 }

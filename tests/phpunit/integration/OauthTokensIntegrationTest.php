@@ -37,6 +37,13 @@ final class OauthTokensIntegrationTest extends WP_UnitTestCase {
 	private $user = 0;
 
 	/**
+	 * Rollbacks seen by tighten_in_transaction().
+	 *
+	 * @var int
+	 */
+	private $rollbacks = 0;
+
+	/**
 	 * Fresh tables for each test.
 	 *
 	 * @return void
@@ -1072,9 +1079,10 @@ final class OauthTokensIntegrationTest extends WP_UnitTestCase {
 	}
 
 	/**
-	 * The race the policy scan cannot see (review R2-01): the exchange passes the policy check, the owner
-	 * tightens the policy and scans before the grant activates, and the grant activates anyway. Its tokens
-	 * are still refused.
+	 * The race the policy scan cannot see (review R2-01): a change that lands after the exchange's locked
+	 * policy read activates the grant anyway. Across processes the shared lock makes such a save wait for the
+	 * commit (review 3, finding C); in one process nothing waits, so this is the fallback: the tokens are
+	 * still refused on first use.
 	 *
 	 * @return void
 	 */
@@ -1098,6 +1106,206 @@ final class OauthTokensIntegrationTest extends WP_UnitTestCase {
 		$this->assertSame( Policy::MODE_ONLY, Policy::current()['mode'], 'The change happened mid-exchange' );
 		$this->assertInvalid( Tokens::validate( $pair['access_token'], self::RESOURCE, self::NOW + 1 ) );
 		$this->assertOauthError( $this->refresh( $pair['refresh_token'], self::NOW + 1 ), 'invalid_grant' );
+	}
+
+	/**
+	 * Save a policy as another request would: straight to the options table. This request's option cache
+	 * still holds the old value, as it would in a real race.
+	 *
+	 * @param array $policy Policy value.
+	 * @return void
+	 */
+	private function save_elsewhere( array $policy ): void {
+		global $wpdb;
+
+		// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching -- Test simulates another request's save.
+		$wpdb->query( $wpdb->prepare( "INSERT INTO {$wpdb->options} (option_name, option_value, autoload) VALUES (%s, %s, 'on') ON DUPLICATE KEY UPDATE option_value = VALUES(option_value)", Policy::OPTION, maybe_serialize( $policy ) ) );
+	}
+
+	/**
+	 * Save a tighter policy elsewhere once the token transaction has started, after every check before it,
+	 * and count the rollbacks that follow in $this->rollbacks.
+	 *
+	 * @return callable The `query` filter, already added; the caller removes it.
+	 */
+	private function tighten_in_transaction(): callable {
+		$this->rollbacks = 0;
+		$save            = function ( $query ) use ( &$save ) {
+			$this->rollbacks += 'ROLLBACK TO SAVEPOINT shaped_kit_oauth' === $query ? 1 : 0;
+
+			if ( 0 === strpos( $query, 'SAVEPOINT shaped_kit_oauth' ) && 0 === $this->rollbacks ) {
+				$this->save_elsewhere(
+					array(
+						'mode'    => Policy::MODE_ONLY,
+						'origins' => array( 'https://trusted.example' ),
+					)
+				);
+			}
+
+			return $query;
+		};
+		add_filter( 'query', $save );
+
+		return $save;
+	}
+
+	/**
+	 * A policy saved by another request after the checks before the transaction is caught inside it, from the
+	 * database, not from this request's stale option cache (review 3, finding C). An exchange leaves the code
+	 * unused and the grant inactive; a refresh and a retry leave the token unused and revoke the grant.
+	 *
+	 * @return void
+	 */
+	public function test_a_policy_saved_during_issuance_is_seen_inside_the_transaction(): void {
+		$code = $this->code();
+		$save = $this->tighten_in_transaction();
+
+		$result = Tokens::exchange_code( $this->exchange( $code ), self::NOW );
+
+		remove_filter( 'query', $save );
+		$this->assertSame( Policy::MODE_ANY, Policy::current()['mode'], 'Precondition: the cache still reads the open policy.' );
+		$this->assertOauthError( $result, 'invalid_grant', 400, 'Exchange' );
+		$this->assertNull( $this->rows( Schema::codes_table() )[0]['used_at'], 'The code is left unused.' );
+		$this->assertNull( $this->rows( Schema::grants_table() )[0]['activated_at'], 'The grant stays inactive.' );
+		$this->assertNull( $this->rows( Schema::grants_table() )[0]['revoked_at'], 'An exchange revokes nothing.' );
+		$this->assertSame( array(), $this->rows( Schema::tokens_table() ) );
+		$this->assertSame( 1, $this->rollbacks, 'Exchange: the transaction is closed.' );
+
+		foreach ( array( 'refresh', 'retry' ) as $path ) {
+			$this->sql( 'DELETE FROM {grants}' );
+			$this->sql( 'DELETE FROM {tokens}' );
+			$this->save_elsewhere( array( 'mode' => Policy::MODE_ANY ) );
+			$pair    = $this->pair();
+			$grant   = (int) $this->token_row( $pair['refresh_token'] )['grant_id'];
+			$present = $pair['refresh_token'];
+			$at      = self::NOW + 10;
+
+			if ( 'retry' === $path ) {
+				$this->assertIsArray( $this->refresh( $pair['refresh_token'], self::NOW + 5 ), 'The answer that was lost' );
+			}
+
+			$save   = $this->tighten_in_transaction();
+			$result = $this->refresh( $present, $at );
+			remove_filter( 'query', $save );
+
+			$this->assertOauthError( $result, 'invalid_grant', 400, $path );
+			$this->assertSame( 1, $this->rollbacks, "{$path}: the transaction is closed before the revoke" );
+			$this->assertSame( (string) $at, (string) $this->rows( Schema::grants_table() )[0]['revoked_at'], "{$path}: grant revoked" );
+			$this->assertCount( 'retry' === $path ? 4 : 2, $this->rows( Schema::tokens_table() ), "{$path}: no pair issued" );
+			if ( 'refresh' === $path ) {
+				$this->assertNull( $this->token_row( $present )['used_at'], 'refresh: the token is left unused' );
+			}
+			$this->assertSame( $grant, (int) $this->token_row( $present )['grant_id'] );
+		}
+	}
+
+	/**
+	 * The policy is read with a shared lock, inside the transaction and before its first write, so a
+	 * concurrent save waits for the commit. One process cannot show the wait (a live probe does); this pins
+	 * the statement and its place.
+	 *
+	 * @return void
+	 */
+	public function test_the_policy_is_read_with_a_shared_lock_before_any_write(): void {
+		global $wpdb;
+
+		$code   = $this->code();
+		$events = array();
+		$log    = static function ( $query ) use ( &$events, $wpdb ) {
+			if ( 0 === strpos( $query, 'SAVEPOINT shaped_kit_oauth' ) ) {
+				$events[] = 'begin';
+			} elseif ( false !== strpos( $query, "FROM {$wpdb->options}" ) && false !== strpos( $query, Policy::OPTION ) ) {
+				$events[] = 1 === preg_match( '/\sLOCK IN SHARE MODE$/', $query ) ? 'locked read' : 'plain read';
+			} elseif ( 0 === strpos( $query, 'UPDATE ' ) || 0 === strpos( $query, 'INSERT ' ) ) {
+				$events[] = 'write';
+			}
+
+			return $query;
+		};
+		add_filter( 'query', $log );
+
+		$this->assertIsArray( Tokens::exchange_code( $this->exchange( $code ), self::NOW ) );
+
+		remove_filter( 'query', $log );
+		$this->assertSame( array( 'begin', 'locked read', 'write' ), array_slice( $events, 0, 3 ) );
+	}
+
+	/**
+	 * A failed locked read is a server error, and the code or refresh token stays usable.
+	 *
+	 * @return void
+	 */
+	public function test_a_failed_policy_read_issues_nothing(): void {
+		global $wpdb;
+
+		$pair  = $this->pair();
+		$code  = $this->code();
+		$break = static function ( $query ) {
+			return false !== strpos( $query, 'LOCK IN SHARE MODE' ) ? str_replace( 'SELECT option_value', 'SELECT no_such_column', $query ) : $query;
+		};
+		add_filter( 'query', $break );
+		$suppress = $wpdb->suppress_errors();
+
+		$exchanged = Tokens::exchange_code( $this->exchange( $code ), self::NOW );
+		$refreshed = $this->refresh( $pair['refresh_token'], self::NOW + 1 );
+
+		$wpdb->suppress_errors( $suppress );
+		remove_filter( 'query', $break );
+
+		$this->assertOauthError( $exchanged, Tokens::ERROR_SERVER, 500, 'Exchange' );
+		$this->assertOauthError( $refreshed, Tokens::ERROR_SERVER, 500, 'Refresh' );
+		$this->assertNull( $this->token_row( $pair['refresh_token'] )['used_at'] );
+		$this->assertIsArray( Tokens::exchange_code( $this->exchange( $code ), self::NOW ), 'The code is still good.' );
+		$this->assertIsArray( $this->refresh( $pair['refresh_token'], self::NOW + 2 ), 'The refresh token is still good.' );
+
+		// The registration read inside the transaction fails, after the one before it passed.
+		$this->save_elsewhere(
+			array(
+				'mode'    => Policy::MODE_ONLY,
+				'origins' => array( 'https://app.example' ),
+			)
+		);
+		$this->only( array( 'https://app.example' ) );
+		$next    = $this->refresh( $pair['refresh_token'], self::NOW + 2 );
+		$clients = Schema::clients_table();
+		$started = false;
+		$late    = static function ( $query ) use ( $clients, &$started ) {
+			$started = $started || 0 === strpos( $query, 'SAVEPOINT shaped_kit_oauth' );
+			return $started ? str_replace( "FROM {$clients}", 'FROM shaped_kit_missing_table', $query ) : $query;
+		};
+		add_filter( 'query', $late );
+		$suppress = $wpdb->suppress_errors();
+
+		$failed = $this->refresh( $next['refresh_token'], self::NOW + 3 );
+
+		$wpdb->suppress_errors( $suppress );
+		remove_filter( 'query', $late );
+		$this->assertTrue( $started, 'Precondition: the transaction started.' );
+		$this->assertOauthError( $failed, Tokens::ERROR_SERVER, 500, 'Registration read inside the transaction' );
+		$this->assertNull( $this->token_row( $next['refresh_token'] )['used_at'] );
+		$this->assertNull( $this->rows( Schema::grants_table() )[0]['revoked_at'], 'A database error revokes nothing.' );
+	}
+
+	/**
+	 * No pair is issued unless every table was read back as InnoDB: a rollback on another engine keeps its
+	 * writes (review 3, finding B). The code and the refresh token stay unused.
+	 *
+	 * @return void
+	 */
+	public function test_no_pair_without_transactional_storage(): void {
+		$pair = $this->pair();
+		$code = $this->code();
+		update_option( Schema::OPTION_TRANSACTIONAL, '0' );
+		$tokens = count( $this->rows( Schema::tokens_table() ) );
+
+		$this->assertOauthError( Tokens::exchange_code( $this->exchange( $code ), self::NOW ), Tokens::ERROR_SERVER, 500, 'Exchange' );
+		$this->assertOauthError( $this->refresh( $pair['refresh_token'], self::NOW + 1 ), Tokens::ERROR_SERVER, 500, 'Refresh' );
+		$this->assertSame( $tokens, count( $this->rows( Schema::tokens_table() ) ) );
+		$this->assertNull( $this->token_row( $pair['refresh_token'] )['used_at'] );
+		$this->assertNull( $this->rows( Schema::codes_table() )[1]['used_at'] );
+
+		update_option( Schema::OPTION_TRANSACTIONAL, '1' );
+		$this->assertIsArray( Tokens::exchange_code( $this->exchange( $code ), self::NOW ), 'Usable once the storage is confirmed.' );
 	}
 
 	/**
