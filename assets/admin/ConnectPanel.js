@@ -8,6 +8,7 @@ import {
 } from './api';
 import { resultTone, summariseHeader, testConnection } from './connectionTest';
 import { guidance, runDiscovery } from './discoveryTest';
+import { testPrompt, watchFirstCall } from './firstCall';
 import {
 	PASSWORD_TTL_MS,
 	clearPassword,
@@ -15,7 +16,12 @@ import {
 	savePassword,
 	storageKeyFor,
 } from './passwordStore';
-import { buildSnippet, clientConfigFile, clients } from './snippets';
+import {
+	buildSignIn,
+	buildSnippet,
+	clientConfigFile,
+	clients,
+} from './snippets';
 import ToolTester from './ToolTester';
 
 /**
@@ -178,8 +184,114 @@ export const hostMessage = ( host, stop, since ) =>
 	);
 
 /**
- * Setup for a hosted client that signs in with OAuth (the web and mobile clients): the URL to
- * paste, the browser discovery test, and what the test cannot see.
+ * "Did it work?" after a sign-in setup: on request, waits for the product's first tool call in the activity
+ * log and offers a read-only prompt that makes one. Nothing is polled until the owner asks, and the watch
+ * stops when this unmounts or the product changes.
+ *
+ * @param {Object} props         Props.
+ * @param {Object} props.product The product to watch (`slug`, `name`).
+ * @return {Element} The check.
+ */
+export const FirstCallCheck = ( { product } ) => {
+	const [ state, setState ] = useState( 'idle' );
+	const [ error, setError ] = useState( '' );
+	const stop = useRef( null );
+
+	useEffect( () => {
+		setState( 'idle' );
+		setError( '' );
+
+		return () => {
+			stop.current?.();
+			stop.current = null;
+		};
+	}, [ product.slug ] );
+
+	const start = () => {
+		stop.current?.();
+		setError( '' );
+		setState( 'waiting' );
+		stop.current = watchFirstCall( product.slug, ( change ) => {
+			if ( 'error' === change.state ) {
+				setError( change.message );
+				return;
+			}
+			setState( change.state );
+		} );
+	};
+
+	const prompt = testPrompt( product );
+
+	return (
+		<div className="shaped-kit-first-call">
+			{ 'connected' === state ? (
+				<div
+					className="shaped-kit-notice shaped-kit-notice-good"
+					role="status"
+				>
+					{ sprintf(
+						/* translators: %s: product name. */
+						__(
+							'Connected: %s received its first call from the app.',
+							'shaped-kit'
+						),
+						product.name || product.slug
+					) }
+				</div>
+			) : (
+				<button
+					type="button"
+					className="button"
+					onClick={ start }
+					disabled={ 'waiting' === state }
+				>
+					{ 'waiting' === state
+						? __( 'Waiting for the first call…', 'shaped-kit' )
+						: __(
+								'I’ve added it: wait for the first call',
+								'shaped-kit'
+						  ) }
+				</button>
+			) }
+			{ 'waiting' === state && prompt && (
+				<div className="shaped-kit-snippet">
+					<strong>
+						{ __(
+							'Ask the app this to make its first call:',
+							'shaped-kit'
+						) }
+					</strong>
+					<pre>
+						<code>{ prompt }</code>
+					</pre>
+				</div>
+			) }
+			{ 'timeout' === state && (
+				<div
+					className="shaped-kit-notice shaped-kit-notice-warn"
+					role="status"
+				>
+					{ __(
+						'No call arrived in 10 minutes. Check that the app shows the server as connected, then wait again.',
+						'shaped-kit'
+					) }
+				</div>
+			) }
+			{ error && (
+				<div
+					className="shaped-kit-notice shaped-kit-notice-bad"
+					role="alert"
+				>
+					{ error }
+				</div>
+			) }
+		</div>
+	);
+};
+
+/**
+ * Setup for a client that signs in with OAuth: the text to paste, the browser discovery test, the first-call
+ * check, and what the test cannot see.
  *
  * The URL is only the server's canonical one (OAuth settings route): a token is bound to that exact address,
  * so the product's own URL, which can differ (site vs home address, plain permalinks), is never offered.
@@ -187,36 +299,30 @@ export const hostMessage = ( host, stop, since ) =>
  * @param {Object}   props                Props.
  * @param {string}   props.client         Client key.
  * @param {Object[]} props.products       Products in scope.
+ * @param {Object}   [props.oauth]        OAuth settings from the server, null while loading.
+ * @param {string}   [props.loadError]    Why the settings could not be read.
+ * @param {Function} props.onCheckAgain   Reads the settings again; returns a promise.
  * @param {Function} [props.onNavigateTab] Tab navigation callback.
  * @param {Function} [props.onPickClient]  Selects another client tab by key: the fallback when a host blocks the hosted client's servers.
- * @return {Element} The hosted-client setup.
+ * @return {Element} The sign-in setup.
  */
 export const HostedSetup = ( {
 	client,
 	products,
+	oauth,
+	loadError,
+	onCheckAgain,
 	onNavigateTab,
 	onPickClient,
 } ) => {
-	const [ oauth, setOauth ] = useState( null );
-	const [ loadError, setLoadError ] = useState( '' );
 	const [ copied, setCopied ] = useState( false );
 	const [ testing, setTesting ] = useState( false );
 	const [ outcome, setOutcome ] = useState( null );
 	const [ testError, setTestError ] = useState( '' );
 	const [ hostCopied, setHostCopied ] = useState( false );
 	const [ checking, setChecking ] = useState( false );
-
-	useEffect( () => {
-		let live = true;
-		fetchOauthSettings()
-			.then( ( settings ) => live && setOauth( settings ) )
-			.catch(
-				( failure ) => live && setLoadError( describeError( failure ) )
-			);
-		return () => {
-			live = false;
-		};
-	}, [] );
+	const hosted =
+		'signin' === clients().find( ( item ) => item.key === client )?.kind;
 
 	const canonical = products
 		.map( ( product ) => ( {
@@ -225,13 +331,13 @@ export const HostedSetup = ( {
 				oauth?.products?.[ product.slug ]?.canonical_url || '',
 		} ) )
 		.filter( ( product ) => product.endpoint_url );
-	const unreachable = canonical.some( ( product ) =>
-		isPrivateHost( product.endpoint_url )
-	);
-	const snippet = buildSnippet( client, {
+	// Only an app whose own servers sign in needs a public address; the others run on this computer.
+	const unreachable =
+		hosted &&
+		canonical.some( ( product ) => isPrivateHost( product.endpoint_url ) );
+	const snippet = buildSignIn( client, {
 		products: canonical,
-		username: '',
-		password: '',
+		openRegistration: true === oauth?.open_registration,
 	} );
 
 	const copy = async () => {
@@ -263,10 +369,7 @@ export const HostedSetup = ( {
 
 	const checkAgain = () => {
 		setChecking( true );
-		fetchOauthSettings()
-			.then( setOauth )
-			.catch( ( failure ) => setLoadError( describeError( failure ) ) )
-			.finally( () => setChecking( false ) );
+		onCheckAgain().finally( () => setChecking( false ) );
 	};
 
 	const copyMessage = async () => {
@@ -353,12 +456,17 @@ export const HostedSetup = ( {
 							className="button"
 							onClick={ copy }
 						>
-							{ copied
-								? __( 'Copied', 'shaped-kit' )
-								: __( 'Copy URL', 'shaped-kit' ) }
+							{ copied && __( 'Copied', 'shaped-kit' ) }
+							{ ! copied &&
+								( hosted
+									? __( 'Copy URL', 'shaped-kit' )
+									: __( 'Copy', 'shaped-kit' ) ) }
 						</button>
 						{ discoveryButton }
 					</div>
+					{ oauth?.enabled && canonical[ 0 ] && (
+						<FirstCallCheck product={ canonical[ 0 ] } />
+					) }
 				</div>
 			) : (
 				<div className="shaped-kit-snippet-actions">
@@ -630,6 +738,22 @@ const ConnectPanel = ( { overview, selectedProductSlug, onNavigateTab } ) => {
 	const latestTest = useRef( 0 );
 	const isTesting = pendingTests > 0;
 	const isHostedClient = client === 'claude-web' || client === 'chatgpt';
+	const [ oauth, setOauth ] = useState( null );
+	const [ oauthError, setOauthError ] = useState( '' );
+	const [ usePassword, setUsePassword ] = useState( false );
+
+	// One read for the panel; the sign-in view gets it as props. If it fails, password setups still work.
+	const loadOauth = () =>
+		fetchOauthSettings()
+			.then( ( settings ) => {
+				setOauth( settings );
+				setOauthError( '' );
+			} )
+			.catch( ( failure ) => setOauthError( describeError( failure ) ) );
+
+	useEffect( () => {
+		loadOauth();
+	}, [] );
 
 	const env = overview?.environment || {};
 	const envType = env.type || 'production';
@@ -692,6 +816,17 @@ const ConnectPanel = ( { overview, selectedProductSlug, onNavigateTab } ) => {
 		localDev,
 	} );
 	const current = list.find( ( item ) => item.key === client );
+	const signInReady =
+		true === oauth?.enabled &&
+		( 'yes' === current.signIn ||
+			( 'open-registration' === current.signIn &&
+				true === oauth.open_registration ) );
+	const showSignIn = isHostedClient || ( signInReady && ! usePassword );
+	const pickClient = ( key, password = false ) => {
+		setClient( key );
+		setUsePassword( password );
+		setCopied( false );
+	};
 
 	const create = () => {
 		setIsCreating( true );
@@ -812,14 +947,19 @@ const ConnectPanel = ( { overview, selectedProductSlug, onNavigateTab } ) => {
 					<div className="shaped-kit-connect-intro">
 						<h2>{ __( 'Connect a client', 'shaped-kit' ) }</h2>
 						<p className="shaped-kit-card-note">
-							{ __(
-								'Each product runs its own MCP server, so an AI client needs one entry per product. One application password works for all of them. Create one here, or paste one you made on your profile page, and the text below fills itself in. Each password you create stays valid until you revoke it, so clients you already set up keep working. Make one per client.',
-								'shaped-kit'
-							) }
+							{ showSignIn
+								? __(
+										'Each product runs its own MCP server, so an AI client needs one entry per product. This app signs in: paste the text below, then approve the connection on this site. No password is needed, and you can disconnect it any time in the OAuth tab.',
+										'shaped-kit'
+								  )
+								: __(
+										'Each product runs its own MCP server, so an AI client needs one entry per product. One application password works for all of them. Create one here, or paste one you made on your profile page, and the text below fills itself in. Each password you create stays valid until you revoke it, so clients you already set up keep working. Make one per client.',
+										'shaped-kit'
+								  ) }
 						</p>
 					</div>
 
-					{ ! isHostedClient && (
+					{ ! showSignIn && (
 						<div className="shaped-kit-create">
 							<button
 								type="button"
@@ -865,13 +1005,13 @@ const ConnectPanel = ( { overview, selectedProductSlug, onNavigateTab } ) => {
 					) }
 				</header>
 
-				{ ! isHostedClient && ! support.available && (
+				{ ! showSignIn && ! support.available && (
 					<p className="shaped-kit-card-note">
 						{ unavailableText( support.reason ) }
 					</p>
 				) }
 
-				{ ! isHostedClient && created && (
+				{ ! showSignIn && created && (
 					<p className="shaped-kit-created" role="status">
 						{ sprintf(
 							/* translators: %s: the name the password was given. */
@@ -884,7 +1024,7 @@ const ConnectPanel = ( { overview, selectedProductSlug, onNavigateTab } ) => {
 					</p>
 				) }
 
-				{ ! isHostedClient && revokedNotice && (
+				{ ! showSignIn && revokedNotice && (
 					<p className="shaped-kit-created" role="status">
 						{ revokedNotice }
 					</p>
@@ -896,7 +1036,7 @@ const ConnectPanel = ( { overview, selectedProductSlug, onNavigateTab } ) => {
 					</p>
 				) }
 
-				{ ! isHostedClient && (
+				{ ! showSignIn && (
 					<div className="shaped-kit-credentials">
 						<label>
 							<span>{ __( 'Username', 'shaped-kit' ) }</span>
@@ -955,7 +1095,7 @@ const ConnectPanel = ( { overview, selectedProductSlug, onNavigateTab } ) => {
 					</div>
 				) }
 
-				{ ! isHostedClient && expiresAt > 0 && (
+				{ ! showSignIn && expiresAt > 0 && (
 					<p className="shaped-kit-card-note shaped-kit-password-note">
 						{ sprintf(
 							/* translators: %d: hours the password stays in this browser. */
@@ -979,10 +1119,7 @@ const ConnectPanel = ( { overview, selectedProductSlug, onNavigateTab } ) => {
 								role="tab"
 								aria-selected={ client === item.key }
 								className="shaped-kit-tab"
-								onClick={ () => {
-									setClient( item.key );
-									setCopied( false );
-								} }
+								onClick={ () => pickClient( item.key ) }
 							>
 								{ item.label }
 							</button>
@@ -1028,28 +1165,89 @@ const ConnectPanel = ( { overview, selectedProductSlug, onNavigateTab } ) => {
 					) }
 				</div>
 
-				{ ( client === 'claude-desktop' ||
-					client === 'gemini-cli' ) && (
-					<label className="shaped-kit-check">
-						<input
-							type="checkbox"
-							checked={ localDev }
-							onChange={ ( event ) =>
-								setLocalDev( event.target.checked )
-							}
-						/>
-						<span>
-							{ __(
-								'Local site with a self-signed certificate (turns off TLS checks for this client)',
-								'shaped-kit'
-							) }
-						</span>
-					</label>
+				{ ! showSignIn &&
+					( client === 'claude-desktop' ||
+						client === 'gemini-cli' ) && (
+						<label className="shaped-kit-check">
+							<input
+								type="checkbox"
+								checked={ localDev }
+								onChange={ ( event ) =>
+									setLocalDev( event.target.checked )
+								}
+							/>
+							<span>
+								{ __(
+									'Local site with a self-signed certificate (turns off TLS checks for this client)',
+									'shaped-kit'
+								) }
+							</span>
+						</label>
+					) }
+
+				<p className="shaped-kit-card-note">
+					{ showSignIn && current.signInNote
+						? current.signInNote
+						: current.note }
+				</p>
+
+				{ signInReady && ! isHostedClient && (
+					<button
+						type="button"
+						className="button-link shaped-kit-mode-switch"
+						onClick={ () => pickClient( client, ! usePassword ) }
+					>
+						{ usePassword
+							? __( 'Use sign-in instead', 'shaped-kit' )
+							: __(
+									'Use an application password instead',
+									'shaped-kit'
+							  ) }
+					</button>
 				) }
 
-				<p className="shaped-kit-card-note">{ current.note }</p>
+				{ true === oauth?.enabled &&
+					'open-registration' === current.signIn &&
+					true !== oauth.open_registration && (
+						<div
+							className="shaped-kit-notice shaped-kit-notice-warn shaped-kit-hosted-notice"
+							role="status"
+						>
+							<span>
+								{ sprintf(
+									/* translators: %s: AI client name. */
+									__(
+										'Sign-in for %s needs open registration. Turn it on in the OAuth tab, or use the application password below.',
+										'shaped-kit'
+									),
+									current.label
+								) }
+							</span>
+							{ onNavigateTab && (
+								<button
+									type="button"
+									className="button"
+									onClick={ () => onNavigateTab( 'oauth' ) }
+								>
+									{ __(
+										'Open OAuth settings',
+										'shaped-kit'
+									) }
+								</button>
+							) }
+						</div>
+					) }
 
-				{ current.tip && (
+				{ true === oauth?.enabled && ! current.signIn && (
+					<p className="shaped-kit-card-note">
+						{ __(
+							'Sign-in for this app is not supported yet, so it connects with an application password.',
+							'shaped-kit'
+						) }
+					</p>
+				) }
+
+				{ ! showSignIn && current.tip && (
 					<div className="shaped-kit-client-tip" role="note">
 						<span
 							className="dashicons dashicons-info"
@@ -1059,15 +1257,17 @@ const ConnectPanel = ( { overview, selectedProductSlug, onNavigateTab } ) => {
 					</div>
 				) }
 
-				{ isHostedClient ? (
+				{ showSignIn ? (
 					<HostedSetup
 						client={ client }
 						products={ products }
+						oauth={ oauth }
+						loadError={ oauthError }
+						onCheckAgain={ loadOauth }
 						onNavigateTab={ onNavigateTab }
-						onPickClient={ ( key ) => {
-							setClient( key );
-							setCopied( false );
-						} }
+						// A host that blocks the hosted app's servers blocks its desktop sign-in too (same
+						// servers), so the fallback is the desktop app's password setup.
+						onPickClient={ ( key ) => pickClient( key, true ) }
 					/>
 				) : snippet ? (
 					<div className="shaped-kit-snippet">

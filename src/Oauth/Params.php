@@ -17,6 +17,8 @@
  *   §4.2: an S256 challenge is base64url of a SHA-256 digest without padding, so exactly 43 characters.
  *   §4.3: a missing method means "plain", which is refused.
  * - RFC 8252 §7.3: loopback redirects use http with any port.
+ * - RFC 8252 §8.4: a private-use scheme without a "." SHOULD be rejected. One exact URI is accepted as a
+ *   recorded exception (PRD E388), see PRIVATE_USE_REDIRECTS.
  *
  * Every pattern ends in `$/D`: without D, `$` also matches before a final newline, so "value\n" passed.
  *
@@ -66,6 +68,16 @@ final class Params {
 	 * Hosts accepted with plain http.
 	 */
 	public const LOOPBACK_HOSTS = array( 'localhost', '127.0.0.1', '[::1]' );
+
+	/**
+	 * Private-use scheme redirects accepted, each only as this exact, complete string.
+	 *
+	 * A desktop editor client registers only this callback, and its scheme has no "." (RFC 8252 §8.4 says
+	 * SHOULD reject; exception recorded in PRD E388). Exact match, not the scheme, keeps every other
+	 * private-use URI refused. Another local app that claims the scheme cannot use an intercepted code
+	 * without the PKCE verifier (§8.1), and consent is shown on every request (§8.6).
+	 */
+	public const PRIVATE_USE_REDIRECTS = array( 'cursor://anysphere.cursor-mcp/oauth/callback' );
 
 	/**
 	 * Read one parameter.
@@ -144,7 +156,8 @@ final class Params {
 	 * Is this redirect URI acceptable at all? Matching it against a client's registered list is a separate
 	 * step (Clients).
 	 *
-	 * Accepted: https with a host, or http with a loopback host. Refused: any other scheme, user
+	 * Accepted: https with a host, http with a loopback host, or an exact PRIVATE_USE_REDIRECTS entry
+	 * (compared byte for byte, so a changed case, path or query is refused). Refused: any other scheme, user
 	 * information, a fragment (even empty), a wildcard, and any character outside RFC 3986. A backslash is
 	 * the reason for the last rule: `https://a.example\.b.example/` parses with the host
 	 * `a.example\.b.example`, but a browser treats the backslash as a slash and goes to `a.example`.
@@ -153,6 +166,10 @@ final class Params {
 	 * @return bool
 	 */
 	public static function redirect_uri_ok( string $uri ): bool {
+		if ( in_array( $uri, self::PRIVATE_USE_REDIRECTS, true ) ) {
+			return true;
+		}
+
 		if ( 1 !== preg_match( '#^[A-Za-z0-9\-._~:/?\[\]@!$&\'()+,;=%]+$#D', $uri ) ) {
 			return false;
 		}

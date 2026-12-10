@@ -8,7 +8,12 @@
 import { createRoot } from '@wordpress/element';
 import { act } from 'react';
 import apiFetch from '@wordpress/api-fetch';
-import ConsentScreen, { isNavigable } from './ConsentScreen';
+import { readFileSync } from 'fs';
+import path from 'path';
+import ConsentScreen, {
+	isNavigable,
+	PRIVATE_USE_REDIRECTS,
+} from './ConsentScreen';
 
 jest.mock( '@wordpress/api-fetch', () => ( {
 	__esModule: true,
@@ -281,4 +286,39 @@ test( 'isNavigable accepts only http and https', () => {
 	expect( isNavigable( null ) ).toBe( false );
 	// new URL() would turn an array into its string and accept it.
 	expect( isNavigable( [ 'https://a.example/cb' ] ) ).toBe( false );
+} );
+
+test( 'isNavigable follows a listed private-use callback with its answer, and nothing else of that scheme', () => {
+	const callback = 'cursor://anysphere.cursor-mcp/oauth/callback';
+
+	expect( isNavigable( callback ) ).toBe( true );
+	expect(
+		isNavigable( `${ callback }?code=abc&state=s&iss=https%3A%2F%2Fa.test` )
+	).toBe( true );
+
+	[
+		'cursor://anysphere.cursor-mcp/oauth/other?code=abc',
+		'cursor://evil.example/oauth/callback?code=abc',
+		`${ callback }/x?code=abc`,
+		`${ callback }.evil.example?code=abc`,
+		`${ callback }#code=abc`,
+		`CURSOR://anysphere.cursor-mcp/oauth/callback?code=abc`,
+		` ${ callback }?code=abc`,
+		'cursor://',
+		'myapp://callback?code=abc',
+	].forEach( ( url ) => expect( isNavigable( url ) ).toBe( false ) );
+} );
+
+test( 'the private-use list matches the server list exactly', () => {
+	const source = readFileSync(
+		path.join( __dirname, '../../../src/Oauth/Params.php' ),
+		'utf8'
+	);
+	const match = source.match( /PRIVATE_USE_REDIRECTS = array\(([^)]*)\);/ );
+	const server = [ ...match[ 1 ].matchAll( /'([^']+)'/g ) ].map(
+		( found ) => found[ 1 ]
+	);
+
+	expect( server.length ).toBeGreaterThan( 0 );
+	expect( PRIVATE_USE_REDIRECTS ).toEqual( server );
 } );

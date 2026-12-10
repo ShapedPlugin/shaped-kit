@@ -3,7 +3,10 @@
  *
  * Risks covered: text that does not match what was typed or created, a snippet for a product that is
  * off, a button that tries to create a password where WordPress will not, a failure that looks like
- * success, and a self-signed-certificate setting switched on for a real site.
+ * success, and a self-signed-certificate setting switched on for a real site. Sign-in first: a password
+ * leaking into a sign-in setup, sign-in offered to an app that cannot complete it here, a local-site
+ * warning on an app that runs on this computer, and a first-call watch that polls without being asked
+ * or outlives the panel.
  */
 import { createRoot } from '@wordpress/element';
 import { act } from 'react';
@@ -19,6 +22,8 @@ import {
 	revokeAppPasswords,
 } from './api';
 import { testConnection } from './connectionTest';
+import { watchFirstCall } from './firstCall';
+import { savePassword, storageKeyFor } from './passwordStore';
 
 global.IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -38,6 +43,12 @@ jest.mock( './discoveryTest', () => ( {
 } ) );
 
 import { runDiscovery } from './discoveryTest';
+
+// The watcher has its own tests; here only its wiring is checked. The prompt stays real.
+jest.mock( './firstCall', () => ( {
+	...jest.requireActual( './firstCall' ),
+	watchFirstCall: jest.fn(),
+} ) );
 
 // Only the network call is replaced; the pure helpers (tone, header summary) stay real.
 jest.mock( './connectionTest', () => ( {
@@ -125,8 +136,11 @@ beforeEach( () => {
 	createAppPassword.mockReset();
 	revokeAppPasswords.mockReset();
 	fetchOauthSettings.mockReset();
+	// The password setups below run with sign-in off, as a site starts.
+	fetchOauthSettings.mockResolvedValue( { enabled: false, products: {} } );
 	runDiscovery.mockReset();
 	testConnection.mockReset();
+	watchFirstCall.mockReset();
 } );
 
 describe( 'hosted OAuth clients', () => {
@@ -1500,6 +1514,271 @@ describe( 'password persistence and cleanup', () => {
 			expect(
 				tile.querySelector( '.shaped-kit-env-badge-warn' )
 			).not.toBeNull();
+		} );
+	} );
+} );
+
+describe( 'sign-in first', () => {
+	const CANONICAL = 'https://home.example.com/wp-json/location-weather/mcp';
+	const settings = ( overrides = {} ) => ( {
+		enabled: true,
+		open_registration: false,
+		products: {
+			'location-weather': {
+				name: 'Location Weather',
+				canonical_url: overrides.canonical || CANONICAL,
+			},
+		},
+		...overrides,
+	} );
+	const openTab = async ( label ) => {
+		const tab = [ ...container.querySelectorAll( '[role="tab"]' ) ].find(
+			( node ) => label.test( node.textContent )
+		);
+		await act( async () => tab.click() );
+		await settle();
+	};
+	const credentials = () =>
+		container.querySelector( '.shaped-kit-credentials' );
+	const privateWarning = () =>
+		container.textContent.includes( 'local or private' );
+
+	test( 'Claude Code signs in first, with no password anywhere, and falls back to the password setup', async () => {
+		savePassword(
+			storageKeyFor( 'admin' ),
+			'abcd efgh ijkl mnop qrst uvwx'
+		);
+		fetchOauthSettings.mockResolvedValue( settings() );
+		await render( overview() );
+		await settle();
+
+		expect( snippet() ).toBe(
+			`claude mcp add --scope user --transport http 'location-weather' '${ CANONICAL }'`
+		);
+		expect( credentials() ).toBeNull();
+		expect( button( /Create application password/ ) ).toBeUndefined();
+		expect( container.textContent ).toContain( 'no password is needed' );
+		expect( container.textContent ).not.toContain(
+			'abcdefghijklmnopqrstuvwx'
+		);
+		expect( container.textContent ).toContain( 'This app signs in' );
+		expect( container.textContent ).not.toContain(
+			'One application password works for all of them'
+		);
+
+		await act( async () =>
+			button( /Use an application password instead/ ).click()
+		);
+		expect( credentials() ).not.toBeNull();
+		expect( snippet() ).toContain( '--transport stdio' );
+		expect( snippet() ).toContain( 'abcdefghijklmnopqrstuvwx' );
+		expect( container.textContent ).toContain(
+			'tools appear under MCP servers'
+		);
+		expect( container.textContent ).toContain(
+			'One application password works for all of them'
+		);
+		expect( container.textContent ).not.toContain(
+			'no password is needed'
+		);
+
+		await act( async () => button( /Use sign-in instead/ ).click() );
+		expect( credentials() ).toBeNull();
+		expect( snippet() ).not.toContain( 'abcdefghijklmnopqrstuvwx' );
+	} );
+
+	test( 'another tab starts again from sign-in', async () => {
+		fetchOauthSettings.mockResolvedValue( settings() );
+		await render( overview() );
+		await settle();
+
+		await act( async () =>
+			button( /Use an application password instead/ ).click()
+		);
+		await openTab( /GitHub Copilot/ );
+
+		expect( credentials() ).toBeNull();
+		expect( JSON.parse( snippet() ) ).toEqual( {
+			servers: {
+				'location-weather': { type: 'http', url: CANONICAL },
+			},
+		} );
+		expect( button( /^Copy$/ ) ).toBeDefined();
+	} );
+
+	test( 'with sign-in off, or its settings unreadable, the password setup is shown as before', async () => {
+		fetchOauthSettings.mockResolvedValue( settings( { enabled: false } ) );
+		await render( overview() );
+		await settle();
+		expect( credentials() ).not.toBeNull();
+		expect( snippet() ).toContain( '--transport stdio' );
+		expect(
+			button( /Use an application password instead/ )
+		).toBeUndefined();
+		expect( container.textContent ).not.toContain( 'not supported yet' );
+		await openTab( /Codex/ );
+		expect( container.textContent ).not.toContain( 'not supported yet' );
+
+		act( () => root.unmount() );
+		container.remove();
+		fetchOauthSettings.mockRejectedValue( new Error( 'offline' ) );
+		await render( overview() );
+		await settle();
+		expect( credentials() ).not.toBeNull();
+		expect( snippet() ).toContain( '--transport stdio' );
+	} );
+
+	test( 'Cursor signs in only with open registration on, and otherwise says why and where to turn it on', async () => {
+		const onNavigateTab = jest.fn();
+		fetchOauthSettings.mockResolvedValue( settings() );
+		await render( overview(), { onNavigateTab } );
+		await openTab( /Cursor/ );
+
+		expect( credentials() ).not.toBeNull();
+		expect( snippet() ).toContain( 'Authorization' );
+		expect( container.textContent ).toContain(
+			'Sign-in for Cursor needs open registration'
+		);
+		expect(
+			button( /Use an application password instead/ )
+		).toBeUndefined();
+		await act( async () => button( /Open OAuth settings/ ).click() );
+		expect( onNavigateTab ).toHaveBeenCalledWith( 'oauth' );
+
+		act( () => root.unmount() );
+		container.remove();
+		fetchOauthSettings.mockResolvedValue(
+			settings( { open_registration: true } )
+		);
+		await render( overview() );
+		await openTab( /Cursor/ );
+
+		expect( credentials() ).toBeNull();
+		expect( JSON.parse( snippet() ) ).toEqual( {
+			mcpServers: { 'location-weather': { url: CANONICAL } },
+		} );
+		expect( container.textContent ).not.toContain(
+			'needs open registration'
+		);
+	} );
+
+	test( 'an app without sign-in keeps its password setup and says sign-in is not supported yet', async () => {
+		fetchOauthSettings.mockResolvedValue( settings() );
+		await render( overview() );
+		await openTab( /Codex/ );
+
+		expect( credentials() ).not.toBeNull();
+		expect( snippet() ).toContain( 'Header value: Basic' );
+		expect( container.textContent ).toContain(
+			'Sign-in for this app is not supported yet'
+		);
+		expect(
+			button( /Use an application password instead/ )
+		).toBeUndefined();
+	} );
+
+	test( 'on a local address only apps signing in from their own servers get the unreachable warning', async () => {
+		fetchOauthSettings.mockResolvedValue(
+			settings( {
+				canonical:
+					'https://smart-store.local/wp-json/location-weather/mcp',
+				open_registration: true,
+			} )
+		);
+		await render( overview() );
+		await settle();
+		expect( privateWarning() ).toBe( false );
+
+		await openTab( /GitHub Copilot/ );
+		expect( privateWarning() ).toBe( false );
+		await openTab( /Cursor/ );
+		expect( privateWarning() ).toBe( false );
+
+		await openTab( /Claude Desktop/ );
+		expect( snippet() ).toContain(
+			'URL: https://smart-store.local/wp-json/location-weather/mcp'
+		);
+		expect( credentials() ).toBeNull();
+		expect( privateWarning() ).toBe( true );
+		expect( button( /Copy URL/ ) ).toBeDefined();
+	} );
+
+	describe( 'first call', () => {
+		test( 'nothing is watched until asked; then the prompt shows and a call turns it connected', async () => {
+			const stop = jest.fn();
+			watchFirstCall.mockReturnValue( stop );
+			fetchOauthSettings.mockResolvedValue( settings() );
+			await render( overview() );
+			await settle();
+
+			expect( watchFirstCall ).not.toHaveBeenCalled();
+
+			await act( async () =>
+				button( /wait for the first call/ ).click()
+			);
+			expect( watchFirstCall ).toHaveBeenCalledTimes( 1 );
+			expect( watchFirstCall.mock.calls[ 0 ][ 0 ] ).toBe(
+				'location-weather'
+			);
+			expect( container.textContent ).toContain(
+				'location-weather-get-context'
+			);
+			expect( button( /Waiting for the first call/ ).disabled ).toBe(
+				true
+			);
+
+			const onChange = watchFirstCall.mock.calls[ 0 ][ 1 ];
+			await act( async () =>
+				onChange( { state: 'connected', row: { id: 2 } } )
+			);
+			expect( container.textContent ).toContain(
+				'Connected: Location Weather received its first call'
+			);
+		} );
+
+		test( 'a failure is shown, a timeout offers another wait, and leaving stops the watch', async () => {
+			const stop = jest.fn();
+			watchFirstCall.mockReturnValue( stop );
+			fetchOauthSettings.mockResolvedValue( settings() );
+			await render( overview() );
+			await settle();
+
+			await act( async () =>
+				button( /wait for the first call/ ).click()
+			);
+			const onChange = watchFirstCall.mock.calls[ 0 ][ 1 ];
+			await act( async () =>
+				onChange( { state: 'error', message: 'Could not reach.' } )
+			);
+			expect(
+				[ ...container.querySelectorAll( '[role="alert"]' ) ].some(
+					( node ) => node.textContent === 'Could not reach.'
+				)
+			).toBe( true );
+
+			await act( async () => onChange( { state: 'timeout' } ) );
+			expect( container.textContent ).toContain(
+				'No call arrived in 10 minutes'
+			);
+			expect( button( /wait for the first call/ ).disabled ).toBe(
+				false
+			);
+
+			expect( stop ).not.toHaveBeenCalled();
+			await act( async () =>
+				button( /Use an application password instead/ ).click()
+			);
+			expect( stop ).toHaveBeenCalledTimes( 1 );
+		} );
+
+		test( 'with sign-in off nothing offers to wait', async () => {
+			fetchOauthSettings.mockResolvedValue(
+				settings( { enabled: false } )
+			);
+			await render( overview() );
+			await openTab( /ChatGPT/ );
+
+			expect( button( /wait for the first call/ ) ).toBeUndefined();
 		} );
 	} );
 } );

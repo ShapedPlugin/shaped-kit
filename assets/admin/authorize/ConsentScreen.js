@@ -21,8 +21,18 @@ import { __, sprintf } from '@wordpress/i18n';
 const FINAL = [ 'not_found', 'expired', 'already_decided' ];
 
 /**
- * Only an http(s) address is followed. The server sends the client's verified redirect URI; this keeps a
- * `javascript:` value out of the address bar whatever happens on the way.
+ * The private-use scheme callbacks the server accepts, exactly as `Params::PRIVATE_USE_REDIRECTS` lists them
+ * (a test keeps the two lists equal).
+ */
+export const PRIVATE_USE_REDIRECTS = [
+	'cursor://anysphere.cursor-mcp/oauth/callback',
+];
+
+/**
+ * Only an http(s) address, or a listed private-use callback followed by its query, is followed. The server
+ * sends the client's verified redirect URI; this keeps a `javascript:` value out of the address bar whatever
+ * happens on the way. A listed callback is matched as a string prefix, not parsed: URL parsers differ on
+ * non-special schemes.
  *
  * @param {*} url Value from the answer.
  * @return {boolean} Whether the browser may go there.
@@ -30,6 +40,15 @@ const FINAL = [ 'not_found', 'expired', 'already_decided' ];
 export const isNavigable = ( url ) => {
 	if ( typeof url !== 'string' ) {
 		return false;
+	}
+
+	if (
+		PRIVATE_USE_REDIRECTS.some(
+			( callback ) =>
+				url === callback || url.startsWith( `${ callback }?` )
+		)
+	) {
+		return true;
 	}
 
 	try {

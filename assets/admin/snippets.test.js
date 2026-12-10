@@ -4,8 +4,11 @@
  * Risks covered: a snippet that does not authenticate (a wrong header, a name that breaks the encoding,
  * spaces left in the password), a shell line broken or made to run something by a quote in a value, the
  * TLS check switched off when nobody asked, and a snippet written for a product that has no endpoint.
+ * Sign-in text: a password or header leaking into it, a hostile slug or URL breaking out of the
+ * command, and a client offered sign-in that it has not been proven to complete.
  */
 import {
+	buildSignIn,
 	buildSnippet,
 	clientConfigFile,
 	clients,
@@ -350,4 +353,196 @@ describe( 'clientConfigFile', () => {
 			expect( clientConfigFile( client ) ).toBeNull();
 		}
 	);
+} );
+
+describe( 'buildSignIn', () => {
+	const KINDS = [ 'signin', 'command', 'config' ];
+	const keys = ( filter ) =>
+		clients()
+			.filter( filter )
+			.map( ( item ) => item.key )
+			.sort();
+	const signsIn = keys( ( item ) => item.signIn );
+	const open = { openRegistration: true };
+
+	test( 'every client has a known kind, and only clients seen signing in live can sign in', () => {
+		clients().forEach( ( { kind } ) => expect( KINDS ).toContain( kind ) );
+		expect( keys( ( item ) => item.kind === 'signin' ) ).toEqual( [
+			'chatgpt',
+			'claude-desktop',
+			'claude-web',
+		] );
+		expect( keys( ( item ) => item.kind === 'command' ) ).toEqual( [
+			'claude-code',
+		] );
+		expect( keys( ( item ) => item.signIn === 'yes' ) ).toEqual( [
+			'chatgpt',
+			'claude-code',
+			'claude-desktop',
+			'claude-web',
+			'copilot',
+		] );
+		expect(
+			keys( ( item ) => item.signIn === 'open-registration' )
+		).toEqual( [ 'cursor' ] );
+		clients().forEach( ( { signIn } ) =>
+			expect( [ undefined, 'yes', 'open-registration' ] ).toContain(
+				signIn
+			)
+		);
+	} );
+
+	test( 'no sign-in text carries a username, password, header or placeholder', () => {
+		signsIn.forEach( ( client ) => {
+			// Credentials passed by mistake must still be ignored.
+			const text = buildSignIn( client, {
+				products: [ weather, testimonials ],
+				...login,
+				...open,
+			} );
+
+			expect( text ).not.toBe( '' );
+			expect( text ).not.toMatch(
+				/Authorization|Basic|headers|WP_API|admin|abcd|<your-|<base64/
+			);
+		} );
+	} );
+
+	test( 'Claude Code signs in over HTTP in user scope, one command per product', () => {
+		const text = buildSignIn( 'claude-code', {
+			products: [ weather, testimonials ],
+		} );
+
+		expect( text.split( '\n\n' ) ).toEqual( [
+			`claude mcp add --scope user --transport http 'location-weather' '${ weather.endpoint_url }'`,
+			`claude mcp add --scope user --transport http 'real-testimonials' '${ testimonials.endpoint_url }'`,
+		] );
+	} );
+
+	test( 'a hostile slug or URL stays inside its quotes', () => {
+		const text = buildSignIn( 'claude-code', {
+			products: [
+				{
+					slug: "x'; rm -rf ~; '",
+					endpoint_url: "https://a.test/mcp?a=1&b=$(id)'`id`",
+				},
+			],
+		} );
+
+		expect( text ).toBe(
+			"claude mcp add --scope user --transport http 'x'\\''; rm -rf ~; '\\''' 'https://a.test/mcp?a=1&b=$(id)'\\''`id`'"
+		);
+	} );
+
+	test( 'the hosted sign-in steps carry the URL only', () => {
+		keys( ( item ) => item.kind === 'signin' ).forEach( ( client ) => {
+			expect( buildSignIn( client, { products: [ weather ] } ) ).toBe(
+				`URL: ${ weather.endpoint_url }\nSign-in: the client opens this site’s sign-in and approval page.`
+			);
+		} );
+	} );
+
+	test( 'Copilot signs in with the URL-only entry the live run installed, open registration or not', () => {
+		[ {}, open ].forEach( ( extra ) => {
+			expect(
+				JSON.parse(
+					buildSignIn( 'copilot', {
+						products: [ weather, testimonials ],
+						...extra,
+					} )
+				)
+			).toEqual( {
+				servers: {
+					'location-weather': {
+						type: 'http',
+						url: weather.endpoint_url,
+					},
+					'real-testimonials': {
+						type: 'http',
+						url: testimonials.endpoint_url,
+					},
+				},
+			} );
+		} );
+	} );
+
+	test( 'Cursor signs in only while open registration is on', () => {
+		expect( buildSignIn( 'cursor', { products: [ weather ] } ) ).toBe( '' );
+		expect(
+			buildSignIn( 'cursor', {
+				products: [ weather ],
+				openRegistration: 'yes',
+			} )
+		).toBe( '' );
+		expect(
+			JSON.parse(
+				buildSignIn( 'cursor', { products: [ weather ], ...open } )
+			)
+		).toEqual( {
+			mcpServers: {
+				'location-weather': { url: weather.endpoint_url },
+			},
+		} );
+	} );
+
+	test( 'a hostile slug or URL stays valid JSON in the sign-in entries', () => {
+		const product = {
+			slug: 'a"b\\c',
+			endpoint_url: 'https://a.test/mcp?x="}{"y',
+		};
+
+		[ 'copilot', 'cursor' ].forEach( ( client ) => {
+			const parsed = JSON.parse(
+				buildSignIn( client, { products: [ product ], ...open } )
+			);
+			const entry = ( parsed.servers || parsed.mcpServers )[
+				product.slug
+			];
+
+			expect( entry.url ).toBe( product.endpoint_url );
+		} );
+	} );
+
+	test( 'a password-only client, an unknown client or nothing to connect gives nothing', () => {
+		keys( ( item ) => ! item.signIn ).forEach( ( client ) => {
+			expect(
+				buildSignIn( client, { products: [ weather ], ...open } )
+			).toBe( '' );
+		} );
+		expect( keys( ( item ) => ! item.signIn ) ).toEqual( [
+			'codex',
+			'gemini-cli',
+			'generic',
+		] );
+		expect( buildSignIn( 'nope', { products: [ weather ] } ) ).toBe( '' );
+		[ 'claude-code', 'copilot', 'cursor', 'claude-web' ].forEach(
+			( client ) => {
+				expect( buildSignIn( client, { products: [], ...open } ) ).toBe(
+					''
+				);
+				expect(
+					buildSignIn( client, {
+						products: [ { slug: 'x', endpoint_url: '' } ],
+						...open,
+					} )
+				).toBe( '' );
+			}
+		);
+	} );
+
+	test( 'a client with a sign-in note keeps its password setup as the fallback', () => {
+		const withNote = keys( ( item ) => item.signInNote );
+
+		expect( withNote ).toEqual( [
+			'claude-code',
+			'claude-desktop',
+			'copilot',
+			'cursor',
+		] );
+		withNote.forEach( ( key ) => {
+			expect(
+				buildSnippet( key, { products: [ weather ], ...login } )
+			).toMatch( new RegExp( `${ expected }|abcdefghijklmnopqrstuvwx` ) );
+		} );
+	} );
 } );
