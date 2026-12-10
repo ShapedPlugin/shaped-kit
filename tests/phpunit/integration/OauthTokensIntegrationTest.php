@@ -1287,25 +1287,35 @@ final class OauthTokensIntegrationTest extends WP_UnitTestCase {
 	}
 
 	/**
-	 * No pair is issued unless every table was read back as InnoDB: a rollback on another engine keeps its
-	 * writes (review 3, finding B). The code and the refresh token stay unused.
+	 * No pair is issued unless the tables are InnoDB at that moment: a rollback on another engine keeps its
+	 * writes (review 3, finding B). The engine is read live, so a stale '1' stored by schema 1.2.0 does not
+	 * help (second reading). The code and the refresh token stay unused. The engine is faked through the
+	 * `query` filter: a real ALTER would commit the test's open transaction.
 	 *
 	 * @return void
 	 */
 	public function test_no_pair_without_transactional_storage(): void {
 		$pair = $this->pair();
 		$code = $this->code();
-		update_option( Schema::OPTION_TRANSACTIONAL, '0' );
-		$tokens = count( $this->rows( Schema::tokens_table() ) );
+		update_option( Schema::OPTION_TRANSACTIONAL, '1' );
+		$tokens = Schema::tokens_table();
+		$myisam = static function ( $query ) use ( $tokens ) {
+			return "SHOW CREATE TABLE {$tokens}" === $query ? "SELECT '{$tokens}', 'CREATE TABLE `{$tokens}` (\n  `id` int\n) ENGINE=MyISAM'" : $query;
+		};
+		$count  = count( $this->rows( $tokens ) );
+		add_filter( 'query', $myisam );
 
-		$this->assertOauthError( Tokens::exchange_code( $this->exchange( $code ), self::NOW ), Tokens::ERROR_SERVER, 500, 'Exchange' );
-		$this->assertOauthError( $this->refresh( $pair['refresh_token'], self::NOW + 1 ), Tokens::ERROR_SERVER, 500, 'Refresh' );
-		$this->assertSame( $tokens, count( $this->rows( Schema::tokens_table() ) ) );
+		$exchanged = Tokens::exchange_code( $this->exchange( $code ), self::NOW );
+		$refreshed = $this->refresh( $pair['refresh_token'], self::NOW + 1 );
+
+		remove_filter( 'query', $myisam );
+		$this->assertOauthError( $exchanged, Tokens::ERROR_SERVER, 500, 'Exchange' );
+		$this->assertOauthError( $refreshed, Tokens::ERROR_SERVER, 500, 'Refresh' );
+		$this->assertSame( $count, count( $this->rows( $tokens ) ) );
 		$this->assertNull( $this->token_row( $pair['refresh_token'] )['used_at'] );
 		$this->assertNull( $this->rows( Schema::codes_table() )[1]['used_at'] );
 
-		update_option( Schema::OPTION_TRANSACTIONAL, '1' );
-		$this->assertIsArray( Tokens::exchange_code( $this->exchange( $code ), self::NOW ), 'Usable once the storage is confirmed.' );
+		$this->assertIsArray( Tokens::exchange_code( $this->exchange( $code ), self::NOW ), 'Usable once the table is InnoDB again.' );
 	}
 
 	/**

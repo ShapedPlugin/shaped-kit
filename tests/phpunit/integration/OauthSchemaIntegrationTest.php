@@ -14,6 +14,13 @@ use ShapedKit\Oauth\Schema;
 final class OauthSchemaIntegrationTest extends WP_UnitTestCase {
 
 	/**
+	 * ALTER statements seen by pretend_engines().
+	 *
+	 * @var int
+	 */
+	private $alters = 0;
+
+	/**
 	 * Drop the tables after each test. The test case creates them as temporary tables and turns DROP TABLE
 	 * into DROP TEMPORARY TABLE through the `query` filter. The filter must stay: a plain DROP TABLE
 	 * commits the open transaction in MySQL, so options a test changed would leak into later tests.
@@ -120,17 +127,36 @@ final class OauthSchemaIntegrationTest extends WP_UnitTestCase {
 	}
 
 	/**
-	 * Move a table to MyISAM, as a server whose default engine is MyISAM would have created it.
+	 * Make the listed tables answer SHOW CREATE TABLE with another engine, without any DDL: an ALTER on a
+	 * temporary table commits the test's open transaction (probed 2026-12-10), so later tests would see this
+	 * one's writes. An ALTER to InnoDB becomes a no-op that moves the table to InnoDB, unless it is listed in
+	 * $stuck (a server that substitutes the engine). Counts the ALTERs in $this->alters.
 	 *
-	 * @param string $table Table name.
-	 * @return void
+	 * @param array<string,string> $engines Table => engine to report.
+	 * @param string[]             $stuck   Tables an ALTER cannot convert.
+	 * @return callable The `query` filter, already added; the caller removes it.
 	 */
-	private function make_myisam( $table ): void {
-		global $wpdb;
+	private function pretend_engines( array $engines, array $stuck = array() ): callable {
+		$this->alters = 0;
+		$filter       = function ( $query ) use ( &$engines, $stuck ) {
+			foreach ( $engines as $table => $engine ) {
+				if ( "ALTER TABLE {$table} ENGINE=InnoDB" === $query ) {
+					++$this->alters;
+					if ( ! in_array( $table, $stuck, true ) ) {
+						$engines[ $table ] = 'InnoDB';
+					}
+					return 'SELECT 1';
+				}
+				if ( "SHOW CREATE TABLE {$table}" === $query ) {
+					return "SELECT '{$table}', 'CREATE TEMPORARY TABLE `{$table}` (\n  `id` int\n) ENGINE={$engine} DEFAULT CHARSET=utf8mb4'";
+				}
+			}
 
-		// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching, WordPress.DB.DirectDatabaseQuery.SchemaChange, WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- Test rebuilds an old server's state.
-		$wpdb->query( "ALTER TABLE {$table} ENGINE=MyISAM" );
-		$this->assertSame( 'myisam', $this->engine( $table ), "Precondition: {$table} is MyISAM." );
+			return $query;
+		};
+		add_filter( 'query', $filter );
+
+		return $filter;
 	}
 
 	/**
@@ -224,8 +250,8 @@ final class OauthSchemaIntegrationTest extends WP_UnitTestCase {
 	}
 
 	/**
-	 * Every table is created InnoDB, whatever the server default, and the site is marked transactional. The
-	 * statement itself names the engine, so a fresh install needs no ALTER.
+	 * Every table is created InnoDB, whatever the server default, so a fresh install needs no ALTER and the
+	 * storage is transactional. The option schema 1.2.0 stored is deleted.
 	 *
 	 * @return void
 	 */
@@ -233,6 +259,7 @@ final class OauthSchemaIntegrationTest extends WP_UnitTestCase {
 		foreach ( Schema::get_schema() as $statement ) {
 			$this->assertMatchesRegularExpression( '/\)\s*ENGINE=InnoDB\s/', $statement );
 		}
+		update_option( Schema::OPTION_TRANSACTIONAL, '1' );
 
 		$altered = 0;
 		$count   = static function ( $query ) use ( &$altered ) {
@@ -249,94 +276,135 @@ final class OauthSchemaIntegrationTest extends WP_UnitTestCase {
 			$this->assertSame( 'innodb', $this->engine( $table ), $table );
 		}
 		$this->assertTrue( Schema::transactional() );
-		$this->assertSame( '1', get_option( Schema::OPTION_TRANSACTIONAL ) );
+		$this->assertFalse( get_option( Schema::OPTION_TRANSACTIONAL ), 'The stored flag of 1.2.0 is gone.' );
 	}
 
 	/**
-	 * A site upgraded from 1.1.0 whose tables were made MyISAM by the server default gets them converted,
-	 * keeps its rows and is marked transactional.
+	 * A real conversion: an upgrade turns a MyISAM table into InnoDB and keeps its rows. The ALTER commits
+	 * the open transaction, so this test writes nothing before it that a later test could see, and removes
+	 * and commits what it wrote itself.
 	 *
 	 * @return void
 	 */
-	public function test_upgrade_converts_myisam_tables_and_keeps_rows(): void {
+	public function test_upgrade_converts_a_real_myisam_table_and_keeps_rows(): void {
 		global $wpdb;
 
+		$before = get_option( Schema::OPTION_VERSION );
 		Schema::install();
-		$this->make_myisam( Schema::grants_table() );
-		$this->make_myisam( Schema::tokens_table() );
-		$this->insert( Schema::grants_table(), $this->grant_row( 'pending-myisam' ) );
-		update_option( Schema::OPTION_VERSION, '1.1.0' );
-		delete_option( Schema::OPTION_TRANSACTIONAL );
+		$grants = Schema::grants_table();
+		// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching, WordPress.DB.DirectDatabaseQuery.SchemaChange, WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- Test rebuilds an old server's state.
+		$wpdb->query( "ALTER TABLE {$grants} ENGINE=MyISAM" );
+		$this->assertSame( 'myisam', $this->engine( $grants ), 'Precondition: MyISAM.' );
+		$this->insert( $grants, $this->grant_row( 'pending-myisam' ) );
+		$this->assertFalse( Schema::transactional(), 'A MyISAM grants table is not transactional.' );
+		update_option( Schema::OPTION_VERSION, '1.2.0' );
 
 		Schema::maybe_upgrade();
 
-		foreach ( $this->all_tables() as $table ) {
-			$this->assertSame( 'innodb', $this->engine( $table ), $table );
-		}
-		$grants = Schema::grants_table();
+		$engine = $this->engine( $grants );
 		// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching, WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- Test counts its fixture rows.
-		$this->assertSame( '1', $wpdb->get_var( "SELECT COUNT(*) FROM {$grants}" ) );
-		$this->assertTrue( Schema::transactional() );
-		$this->assertSame( Schema::VERSION, get_option( Schema::OPTION_VERSION ) );
+		$rows    = $wpdb->get_var( "SELECT COUNT(*) FROM {$grants}" );
+		$current = get_option( Schema::OPTION_VERSION );
+
+		// The ALTERs committed; put the option back as it was and commit that too.
+		if ( false === $before ) {
+			delete_option( Schema::OPTION_VERSION );
+		} else {
+			update_option( Schema::OPTION_VERSION, $before, true );
+		}
+		// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching -- Commits the cleanup of a committed write.
+		$wpdb->query( 'COMMIT' );
+
+		$this->assertSame( 'innodb', $engine );
+		$this->assertSame( '1', $rows );
+		$this->assertSame( Schema::VERSION, $current );
 	}
 
 	/**
-	 * A server that substitutes another engine for InnoDB is not trusted: the engine is read back after the
-	 * ALTER. The other tables are still converted.
+	 * Every table that is not InnoDB is converted, even after one that cannot be (a server that substitutes
+	 * the engine), and the stuck one keeps the storage non-transactional.
 	 *
 	 * @return void
 	 */
-	public function test_a_substituted_engine_is_not_trusted(): void {
+	public function test_a_table_that_stays_myisam_is_not_trusted_and_others_still_convert(): void {
 		Schema::install();
-		// Grants is checked before tokens, so the tokens table proves the loop goes on after a failure.
-		$this->make_myisam( Schema::grants_table() );
-		$this->make_myisam( Schema::tokens_table() );
-		$grants     = Schema::grants_table();
-		$substitute = static function ( $query ) use ( $grants ) {
-			return "ALTER TABLE {$grants} ENGINE=InnoDB" === $query ? "ALTER TABLE {$grants} ENGINE=MyISAM" : $query;
-		};
-		add_filter( 'query', $substitute );
+		$grants = Schema::grants_table();
+		$tokens = Schema::tokens_table();
+		$filter = $this->pretend_engines(
+			array(
+				$grants => 'MyISAM',
+				$tokens => 'MyISAM',
+			),
+			array( $grants )
+		);
 
 		Schema::install();
+		$grants_engine = $this->engine( $grants );
+		$tokens_engine = $this->engine( $tokens );
+		$transactional = Schema::transactional();
 
-		remove_filter( 'query', $substitute );
-		$this->assertSame( 'myisam', $this->engine( $grants ) );
-		$this->assertSame( 'innodb', $this->engine( Schema::tokens_table() ), 'A later table is still converted.' );
-		$this->assertFalse( Schema::transactional() );
-		$this->assertSame( '0', get_option( Schema::OPTION_TRANSACTIONAL ) );
+		remove_filter( 'query', $filter );
+		$this->assertSame( 2, $this->alters, 'Both tables were tried.' );
+		$this->assertSame( 'myisam', $grants_engine );
+		$this->assertSame( 'innodb', $tokens_engine, 'A later table is still converted.' );
+		$this->assertFalse( $transactional );
 		$this->assertSame( Schema::VERSION, get_option( Schema::OPTION_VERSION ), 'Recorded, so the ALTER is not retried on every request.' );
 	}
 
 	/**
-	 * A table that could not be created is not transactional storage.
+	 * The check is live: a table that changes engine after the install (a site moved to another server),
+	 * with no new schema version and a stale '1' left from 1.2.0, is caught at once; it passes again when
+	 * the table is back on InnoDB (review 3, second reading).
 	 *
 	 * @return void
 	 */
-	public function test_a_missing_table_is_not_trusted(): void {
+	public function test_a_table_changed_after_install_is_caught_whatever_was_stored(): void {
+		Schema::install();
+		update_option( Schema::OPTION_TRANSACTIONAL, '1' );
+
+		foreach ( array( Schema::codes_table(), Schema::grants_table(), Schema::tokens_table() ) as $table ) {
+			$filter = $this->pretend_engines( array( $table => 'MyISAM' ) );
+			$moved  = Schema::transactional();
+			remove_filter( 'query', $filter );
+
+			$this->assertFalse( $moved, $table );
+			$this->assertTrue( Schema::transactional(), "{$table} back on InnoDB" );
+		}
+	}
+
+	/**
+	 * A table that is missing or cannot be read is not transactional storage.
+	 *
+	 * @return void
+	 */
+	public function test_a_missing_or_unreadable_table_is_not_trusted(): void {
+		global $wpdb;
+
 		$tokens = Schema::tokens_table();
 		$skip   = static function ( $queries ) use ( $tokens ) {
 			unset( $queries[ $tokens ] );
 			return $queries;
 		};
 		add_filter( 'dbdelta_create_queries', $skip );
-
 		Schema::install();
-
 		remove_filter( 'dbdelta_create_queries', $skip );
+
 		$this->assertSame( '', $this->engine( $tokens ), 'Precondition: the tokens table is missing.' );
-		$this->assertFalse( Schema::transactional() );
-	}
+		$this->assertFalse( Schema::transactional(), 'Missing' );
 
-	/**
-	 * A site that has never run the new install, or whose flag was lost, is not trusted.
-	 *
-	 * @return void
-	 */
-	public function test_no_flag_is_not_trusted(): void {
 		Schema::install();
-		delete_option( Schema::OPTION_TRANSACTIONAL );
+		$this->assertTrue( Schema::transactional(), 'Precondition: all three tables exist.' );
+		$grants = Schema::grants_table();
+		$break  = static function ( $query ) use ( $grants ) {
+			return "SHOW CREATE TABLE {$grants}" === $query ? 'SHOW CREATE TABLE shaped_kit_missing_table' : $query;
+		};
+		add_filter( 'query', $break );
+		$suppress = $wpdb->suppress_errors();
+		$read     = Schema::transactional();
+		$wpdb->suppress_errors( $suppress );
+		remove_filter( 'query', $break );
 
-		$this->assertFalse( Schema::transactional() );
+		$this->assertFalse( $read, 'Unreadable' );
 	}
 
 	/**
@@ -580,6 +648,7 @@ final class OauthSchemaIntegrationTest extends WP_UnitTestCase {
 	 */
 	public function test_drop_removes_tables_and_option(): void {
 		Schema::install();
+		update_option( Schema::OPTION_TRANSACTIONAL, '1' );
 
 		Schema::drop();
 
@@ -587,7 +656,7 @@ final class OauthSchemaIntegrationTest extends WP_UnitTestCase {
 			$this->assertSame( array(), $this->columns( $table ), $table );
 		}
 		$this->assertFalse( get_option( Schema::OPTION_VERSION ) );
-		$this->assertFalse( get_option( Schema::OPTION_TRANSACTIONAL ) );
+		$this->assertFalse( get_option( Schema::OPTION_TRANSACTIONAL ), 'A flag left by 1.2.0 goes too.' );
 	}
 
 	/**

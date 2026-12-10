@@ -27,7 +27,9 @@
  *   (wp-admin/includes/upgrade.php:3393-3399); an existing one only gets its fields and indexes compared
  *   (:3050-3071), so an existing table's engine is changed here with ALTER TABLE. WordPress does not strip
  *   NO_ENGINE_SUBSTITUTION (wp-includes/class-wpdb.php:660-668), but a server without it substitutes the
- *   engine silently, so the engine is read back, never assumed.
+ *   engine silently, so the engine is read, never assumed. It is read on every token transaction, not
+ *   stored: a stored answer goes stale when a table changes engine later (a site moved to another server)
+ *   or when writing it fails, and either would let a pair be issued where a rollback cannot undo it.
  *
  * @package ShapedKit
  */
@@ -69,7 +71,7 @@ final class Schema {
 	/**
 	 * Schema version. Change it whenever a table definition changes.
 	 */
-	public const VERSION = '1.2.0';
+	public const VERSION = '1.3.0';
 
 	/**
 	 * Option holding the installed schema version.
@@ -77,7 +79,7 @@ final class Schema {
 	public const OPTION_VERSION = 'shaped_kit_oauth_db_version';
 
 	/**
-	 * Option set to '1' when every table was read back as InnoDB at the last install, '0' otherwise.
+	 * Option schema 1.2.0 stored its engine check in. No longer read; install() and drop() delete it.
 	 */
 	public const OPTION_TRANSACTIONAL = 'shaped_kit_oauth_db_transactional';
 
@@ -249,8 +251,8 @@ final class Schema {
 
 		\dbDelta( self::get_schema() );
 
-		// Recorded before the version, so a site whose check failed is never marked current without it.
-		update_option( self::OPTION_TRANSACTIONAL, self::make_transactional() ? '1' : '0', true );
+		self::convert_to_innodb();
+		delete_option( self::OPTION_TRANSACTIONAL );
 
 		// Autoloaded: maybe_upgrade() reads it on every request, and a non-autoloaded option would cost a
 		// query each time.
@@ -270,38 +272,38 @@ final class Schema {
 	}
 
 	/**
-	 * Whether every table was InnoDB at the last install. Token issuance refuses without it, so a pair is
-	 * never written where a rollback cannot undo it.
+	 * Whether the tables a token transaction writes (codes, grants, tokens) are InnoDB right now. Read live
+	 * on every call, never stored; a missing or unreadable table is a false answer. Token issuance refuses
+	 * without it, so a pair is never written where a rollback cannot undo it.
 	 *
 	 * @return bool
 	 */
 	public static function transactional(): bool {
-		return '1' === get_option( self::OPTION_TRANSACTIONAL, '' );
+		foreach ( array( self::codes_table(), self::grants_table(), self::tokens_table() ) as $table ) {
+			if ( 'innodb' !== self::engine( $table ) ) {
+				return false;
+			}
+		}
+
+		return true;
 	}
 
 	/**
-	 * Convert every table that is not InnoDB, then read each engine back. A missing table, a failed ALTER
-	 * or a substituted engine is a false answer. Every table is tried even after one fails.
+	 * Convert every existing table that is not InnoDB. Whether it worked is read at issuance, not here.
 	 *
-	 * @return bool
+	 * @return void
 	 */
-	private static function make_transactional(): bool {
+	private static function convert_to_innodb(): void {
 		global $wpdb;
 
-		$all = true;
 		foreach ( array( self::clients_table(), self::pending_table(), self::grants_table(), self::codes_table(), self::tokens_table() ) as $table ) {
 			$engine = self::engine( $table );
 
 			if ( 'innodb' !== $engine && '' !== $engine ) {
 				// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching, WordPress.DB.DirectDatabaseQuery.SchemaChange, WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- Table name is the site prefix plus a constant.
 				$wpdb->query( "ALTER TABLE {$table} ENGINE=InnoDB" );
-				$engine = self::engine( $table );
 			}
-
-			$all = $all && 'innodb' === $engine;
 		}
-
-		return $all;
 	}
 
 	/**
