@@ -8,6 +8,7 @@ import {
 	installFreeProduct,
 	installProProduct,
 } from './api';
+import { useToast } from './Toast';
 
 /**
  * Get two-letter initials from a product name.
@@ -258,8 +259,12 @@ const Modal = ( { titleId, width, onClose, children } ) => {
 const StorePanel = () => {
 	const [ catalog, setCatalog ] = useState( null );
 	const [ loading, setLoading ] = useState( true );
+	const { toast } = useToast();
+	// A list that never loaded is said in the panel; later results are toasts (UI plan section 6a).
 	const [ error, setError ] = useState( '' );
-	const [ successMsg, setSuccessMsg ] = useState( '' );
+	// A failed install from a modal is said in the modal: the backdrop covers the panel and the toasts.
+	const [ modalError, setModalError ] = useState( '' );
+	const hasCatalog = useRef( false );
 	const [ busySlug, setBusySlug ] = useState( '' );
 
 	// Active tab: 'all' | 'installed' | 'updates' | 'ai_tools'
@@ -277,13 +282,18 @@ const StorePanel = () => {
 		setError( '' );
 		return fetchStoreCatalog( refresh )
 			.then( ( data ) => {
+				hasCatalog.current = true;
 				setCatalog( data );
 			} )
 			.catch( ( err ) => {
+				if ( hasCatalog.current ) {
+					toast.error( describeError( err ) );
+					return;
+				}
 				setError( describeError( err ) );
 			} )
 			.finally( () => setLoading( false ) );
-	}, [] );
+	}, [ toast ] );
 
 	useEffect( () => {
 		loadCatalog();
@@ -292,21 +302,21 @@ const StorePanel = () => {
 	const closeProModal = () => {
 		setProModalProduct( null );
 		setLicenseKeyInput( '' );
+		setModalError( '' );
 	};
 
 	const closeBetaModal = () => {
 		setBetaModalProduct( null );
 		setBetaLicenseInput( '' );
+		setModalError( '' );
 	};
 
 	const handleInstallFree = ( slug ) => {
 		setBusySlug( slug );
-		setError( '' );
-		setSuccessMsg( '' );
 
 		installFreeProduct( slug )
 			.then( ( res ) => {
-				setSuccessMsg(
+				toast.success(
 					sprintf(
 						/* translators: %s: product slug */
 						__( 'Successfully installed and activated %s.', 'shaped-kit' ),
@@ -315,21 +325,19 @@ const StorePanel = () => {
 				);
 				return loadCatalog( true );
 			} )
-			.catch( ( err ) => setError( describeError( err ) ) )
+			.catch( ( err ) => toast.error( describeError( err ) ) )
 			.finally( () => setBusySlug( '' ) );
 	};
 
 	const handleActivate = ( slug ) => {
 		setBusySlug( slug );
-		setError( '' );
-		setSuccessMsg( '' );
 
 		activateProduct( slug )
 			.then( () => {
-				setSuccessMsg( __( 'Product activated successfully.', 'shaped-kit' ) );
+				toast.success( __( 'Product activated successfully.', 'shaped-kit' ) );
 				return loadCatalog( true );
 			} )
-			.catch( ( err ) => setError( describeError( err ) ) )
+			.catch( ( err ) => toast.error( describeError( err ) ) )
 			.finally( () => setBusySlug( '' ) );
 	};
 
@@ -340,12 +348,11 @@ const StorePanel = () => {
 
 		const slug = proModalProduct.slug;
 		setBusySlug( slug );
-		setError( '' );
-		setSuccessMsg( '' );
+		setModalError( '' );
 
 		installProProduct( slug, licenseKeyInput.trim() )
 			.then( ( res ) => {
-				setSuccessMsg(
+				toast.success(
 					sprintf(
 						/* translators: %s: product slug */
 						__( 'Successfully installed and activated %s.', 'shaped-kit' ),
@@ -356,7 +363,7 @@ const StorePanel = () => {
 				setLicenseKeyInput( '' );
 				return loadCatalog( true );
 			} )
-			.catch( ( err ) => setError( describeError( err ) ) )
+			.catch( ( err ) => setModalError( describeError( err ) ) )
 			.finally( () => setBusySlug( '' ) );
 	};
 
@@ -367,12 +374,11 @@ const StorePanel = () => {
 
 		const slug = betaModalProduct.slug;
 		setBusySlug( slug );
-		setError( '' );
-		setSuccessMsg( '' );
+		setModalError( '' );
 
 		installBetaProduct( slug, betaLicenseInput.trim() )
 			.then( ( res ) => {
-				setSuccessMsg(
+				toast.success(
 					sprintf(
 						/* translators: %s: beta version */
 						__( 'Successfully installed %s beta build.', 'shaped-kit' ),
@@ -383,7 +389,7 @@ const StorePanel = () => {
 				setBetaLicenseInput( '' );
 				return loadCatalog( true );
 			} )
-			.catch( ( err ) => setError( describeError( err ) ) )
+			.catch( ( err ) => setModalError( describeError( err ) ) )
 			.finally( () => setBusySlug( '' ) );
 	};
 
@@ -596,12 +602,6 @@ const StorePanel = () => {
 			{ error && (
 				<div role="alert" className="notice notice-error inline" style={ { margin: '0 0 16px', padding: '10px 14px' } }>
 					<p style={ { margin: 0 } }>{ error }</p>
-				</div>
-			) }
-
-			{ successMsg && (
-				<div role="status" className="notice notice-success inline" style={ { margin: '0 0 16px', padding: '10px 14px' } }>
-					<p style={ { margin: 0 } }>{ successMsg }</p>
 				</div>
 			) }
 
@@ -905,6 +905,12 @@ const StorePanel = () => {
 						/>
 					</div>
 
+					{ modalError && (
+						<div role="alert" className="notice notice-error inline" style={ { margin: '0 0 16px', padding: '10px 14px' } }>
+							<p style={ { margin: 0 } }>{ modalError }</p>
+						</div>
+					) }
+
 					<div style={ { display: 'flex', justifyContent: 'flex-end', gap: '10px' } }>
 						<button
 							type="button"
@@ -952,6 +958,12 @@ const StorePanel = () => {
 								value={ betaLicenseInput }
 								onChange={ ( e ) => setBetaLicenseInput( e.target.value ) }
 							/>
+						</div>
+					) }
+
+					{ modalError && (
+						<div role="alert" className="notice notice-error inline" style={ { margin: '0 0 16px', padding: '10px 14px' } }>
+							<p style={ { margin: 0 } }>{ modalError }</p>
 						</div>
 					) }
 

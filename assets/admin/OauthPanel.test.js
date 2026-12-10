@@ -38,6 +38,10 @@ jest.mock( './api', () => ( {
 	saveOauthSettings: jest.fn(),
 } ) );
 
+// Action results are toasts; here only what was said, and of which kind, matters.
+const mockToast = { success: jest.fn(), error: jest.fn() };
+jest.mock( './Toast', () => ( { useToast: () => ( { toast: mockToast } ) } ) );
+
 // A REST error as apiFetch rejects with it.
 const restError = ( code, message, data = {} ) => ( { code, message, data } );
 
@@ -488,7 +492,9 @@ describe( 'OauthPanel', () => {
 			} );
 			expect( box().checked ).toBe( true );
 			expect( text() ).toContain( 'anyone can register' );
-			expect( text() ).toContain( 'Open registration is on.' );
+			expect( mockToast.success ).toHaveBeenCalledWith(
+				'Open registration is on.'
+			);
 			expect( fetchOauthConnections ).toHaveBeenCalledTimes( 1 );
 		} );
 
@@ -498,7 +504,8 @@ describe( 'OauthPanel', () => {
 			);
 			await click( box() );
 
-			expect( text() ).toContain( 'Could not save.' );
+			expect( mockToast.error ).toHaveBeenCalledWith( 'Could not save.' );
+			expect( text() ).not.toContain( 'Could not save.' );
 			expect( box().checked ).toBe( false );
 			expect( box().disabled ).toBe( false );
 		} );
@@ -510,7 +517,9 @@ describe( 'OauthPanel', () => {
 			} );
 			await click( box() );
 
-			expect( text() ).toContain( 'Open registration is off.' );
+			expect( mockToast.success ).toHaveBeenCalledWith(
+				'Open registration is off.'
+			);
 			expect( box().checked ).toBe( false );
 		} );
 
@@ -528,7 +537,9 @@ describe( 'OauthPanel', () => {
 			expect( saveOauthSettings ).toHaveBeenCalledWith( {
 				open_registration: false,
 			} );
-			expect( text() ).toContain( 'Open registration is off.' );
+			expect( mockToast.success ).toHaveBeenCalledWith(
+				'Open registration is off.'
+			);
 		} );
 	} );
 
@@ -594,7 +605,7 @@ describe( 'OauthPanel', () => {
 				confirm_disable: true,
 			} );
 			expect( text() ).not.toContain( 'switched on but paused' );
-			expect( text() ).toContain( 'OAuth is off.' );
+			expect( mockToast.success ).toHaveBeenCalledWith( 'OAuth is off.' );
 		} );
 
 		test( 'a failed turn-off says why and keeps the notice', async () => {
@@ -603,7 +614,9 @@ describe( 'OauthPanel', () => {
 				restError( 'oauth_server_error', 'Could not switch off.' )
 			);
 			await click( button( 'Turn off completely' ) );
-			expect( text() ).toContain( 'Could not switch off.' );
+			expect( mockToast.error ).toHaveBeenCalledWith(
+				'Could not switch off.'
+			);
 			expect( text() ).toContain( 'switched on but paused' );
 			expect( button( 'Turn off completely' ).disabled ).toBe( false );
 		} );
@@ -804,7 +817,10 @@ describe( 'OauthPanel', () => {
 			);
 			await disconnectRow( 'Safe App' );
 			expect( rowFor( 'Safe App' ) ).toBeUndefined();
-			expect( text() ).not.toContain( 'Not found.' );
+			expect( mockToast.error ).not.toHaveBeenCalled();
+			expect( mockToast.success ).toHaveBeenCalledWith(
+				'Connection disconnected.'
+			);
 
 			disconnectOauthConnection.mockRejectedValueOnce(
 				restError( 'shaped_kit_server_error', 'Could not disconnect.', {
@@ -813,7 +829,9 @@ describe( 'OauthPanel', () => {
 			);
 			await disconnectRow( 'Registered App' );
 			expect( rowFor( 'Registered App' ) ).toBeDefined();
-			expect( text() ).toContain( 'Could not disconnect.' );
+			expect( mockToast.error ).toHaveBeenCalledWith(
+				'Could not disconnect.'
+			);
 		} );
 
 		test( 'all apps only after a confirmation', async () => {
@@ -828,6 +846,162 @@ describe( 'OauthPanel', () => {
 			);
 			expect( text() ).toContain( 'No connected apps.' );
 			expect( fetchOauthConnections ).toHaveBeenCalledTimes( 2 );
+			expect( mockToast.success ).toHaveBeenCalledWith(
+				'All OAuth connections were disconnected.'
+			);
+		} );
+
+		test( 'a failed disconnect all is an error toast', async () => {
+			disconnectAllOauthConnections.mockRejectedValueOnce(
+				restError(
+					'shaped_kit_server_error',
+					'Could not disconnect all.'
+				)
+			);
+			await click( button( 'Disconnect all' ) );
+			await click( button( 'Confirm disconnect all' ) );
+
+			expect( mockToast.error ).toHaveBeenCalledWith(
+				'Could not disconnect all.'
+			);
+			expect( mockToast.success ).not.toHaveBeenCalled();
+		} );
+	} );
+
+	describe( 'where a result is said (UI plan section 6a)', () => {
+		beforeEach( mount );
+
+		const capabilityInput = () =>
+			container.querySelector( '#shaped-kit-oauth-capability' );
+		const saveCapability = async ( value ) => {
+			const setter = Object.getOwnPropertyDescriptor(
+				window.HTMLInputElement.prototype,
+				'value'
+			).set;
+			await act( async () => {
+				setter.call( capabilityInput(), value );
+				capabilityInput().dispatchEvent(
+					new Event( 'input', { bubbles: true } )
+				);
+			} );
+			await click( button( 'Save capability' ) );
+		};
+		const alertUnder = ( selector ) =>
+			container
+				.querySelector( selector )
+				.closest( 'form' )
+				.querySelector( '[role="alert"]' )?.textContent;
+
+		test( 'a capability the site does not know is said under the field, not as a toast', async () => {
+			saveOauthSettings.mockRejectedValueOnce(
+				restError( 'invalid_capability', 'Not registered.', {
+					status: 400,
+				} )
+			);
+			await saveCapability( 'no_such_cap' );
+
+			expect( alertUnder( '#shaped-kit-oauth-capability' ) ).toBe(
+				'Not registered.'
+			);
+			expect( mockToast.error ).not.toHaveBeenCalled();
+
+			saveOauthSettings.mockResolvedValueOnce( {
+				...settings,
+				connect_capability: 'edit_posts',
+			} );
+			await saveCapability( 'edit_posts' );
+			expect( alertUnder( '#shaped-kit-oauth-capability' ) ).toBe(
+				undefined
+			);
+			expect( mockToast.success ).toHaveBeenCalledWith(
+				'Connection capability saved.'
+			);
+		} );
+
+		test( 'a capability save that fails on the server is an error toast', async () => {
+			saveOauthSettings.mockRejectedValueOnce(
+				restError( 'shaped_kit_server_error', 'Could not save it.' )
+			);
+			await saveCapability( 'edit_posts' );
+
+			expect( mockToast.error ).toHaveBeenCalledWith(
+				'Could not save it.'
+			);
+			expect( alertUnder( '#shaped-kit-oauth-capability' ) ).toBe(
+				undefined
+			);
+		} );
+
+		test.each( [
+			'invalid_policy',
+			'invalid_affected_apps',
+			'affected_apps_changed',
+		] )(
+			'a policy refused as %s is said under the policy form',
+			async ( code ) => {
+				saveOauthPolicy.mockRejectedValueOnce(
+					restError( code, 'Refused policy.', { status: 400 } )
+				);
+				await click( button( 'Save trust policy' ) );
+
+				expect(
+					container
+						.querySelector( '.shaped-kit-oauth-form-actions' )
+						.closest( 'form' )
+						.querySelector( '[role="alert"]' ).textContent
+				).toBe( 'Refused policy.' );
+				expect( mockToast.error ).not.toHaveBeenCalled();
+			}
+		);
+
+		test( 'a saved policy is a toast; a server failure is an error toast', async () => {
+			saveOauthPolicy.mockResolvedValueOnce( policy );
+			await click( button( 'Save trust policy' ) );
+			expect( mockToast.success ).toHaveBeenCalledWith(
+				'Trust policy saved.'
+			);
+
+			saveOauthPolicy.mockRejectedValueOnce(
+				restError( 'shaped_kit_server_error', 'Policy not saved.' )
+			);
+			await click( button( 'Save trust policy' ) );
+			expect( mockToast.error ).toHaveBeenCalledWith(
+				'Policy not saved.'
+			);
+		} );
+
+		test( 'failed self-checks are listed in the panel with no toast', async () => {
+			fetchOauthSettings.mockResolvedValue( {
+				...settings,
+				enabled: false,
+			} );
+			await act( async () => root.unmount() );
+			root = createRoot( container );
+			await mount();
+			saveOauthSettings.mockRejectedValueOnce(
+				restError( 'self_check_failed', 'Checks failed.', {
+					status: 400,
+					checks: { loopback_mcp: { ok: false } },
+				} )
+			);
+			await click( container.querySelector( '[role="switch"]' ) );
+
+			expect( text() ).toContain(
+				'OAuth stays off until these checks pass'
+			);
+			expect( mockToast.error ).not.toHaveBeenCalled();
+		} );
+
+		test( 'a reload that fails after an action is an error toast and the panel stays', async () => {
+			fetchOauthSettings.mockRejectedValueOnce(
+				restError( 'rest_no_route', 'Reload failed.' )
+			);
+			saveOauthPolicy.mockResolvedValueOnce( policy );
+			await click( button( 'Save trust policy' ) );
+
+			expect( mockToast.error ).toHaveBeenCalledWith( 'Reload failed.' );
+			expect( button( 'Retry' ) ).toBeUndefined();
+			expect( text() ).toContain( 'Connected apps' );
 		} );
 	} );
 } );

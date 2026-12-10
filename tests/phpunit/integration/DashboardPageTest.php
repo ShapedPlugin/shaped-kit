@@ -269,4 +269,42 @@ final class DashboardPageTest extends WP_UnitTestCase {
 
 		$this->assertSame( '', $this->rendered( '/no/such/index.asset.php' ) );
 	}
+
+	/**
+	 * Other plugins' notices are removed on the dashboard's own page, including one added after its load hook,
+	 * and stay on every other admin page, among them another page under the same menu.
+	 *
+	 * @return void
+	 */
+	public function test_notices_are_hidden_on_the_dashboard_page_only(): void {
+		$hooks  = array( 'network_admin_notices', 'user_admin_notices', 'admin_notices', 'all_admin_notices' );
+		$notice = static function () {
+			echo '<div class="notice">Rate us</div>';
+		};
+		foreach ( $hooks as $hook ) {
+			add_action( $hook, $notice );
+		}
+
+		// Another page under the ShapedPlugin menu, as a sibling product adds one.
+		$sibling = add_submenu_page( DashboardPage::SLUG, 'Other', 'Other', 'manage_options', 'other-product', '__return_null' );
+		do_action( 'load-' . $sibling ); // phpcs:ignore WordPress.NamingConventions.ValidHookName.UseUnderscores -- Core's own hook name (wp-admin/admin.php:246).
+		do_action( 'in_admin_header' );
+		foreach ( $hooks as $hook ) {
+			$this->assertSame( 10, has_action( $hook, $notice ), 'Another page keeps its notices: ' . $hook );
+		}
+
+		do_action( 'load-' . get_plugin_page_hookname( DashboardPage::SLUG, '' ) ); // phpcs:ignore WordPress.NamingConventions.ValidHookName.UseUnderscores -- Core's own hook name (wp-admin/admin.php:246).
+		$late = static function () {
+			echo 'late';
+		};
+		add_action( 'admin_notices', $late );
+		do_action( 'in_admin_header' );
+
+		ob_start();
+		foreach ( $hooks as $hook ) {
+			$this->assertFalse( has_action( $hook ), $hook );
+			do_action( $hook );
+		}
+		$this->assertSame( '', ob_get_clean() );
+	}
 }

@@ -17,6 +17,7 @@ import {
 	guidance,
 	runDiscovery,
 } from './discoveryTest';
+import { useToast } from './Toast';
 
 const DEFAULT_CAPABILITY = 'manage_options';
 
@@ -69,6 +70,13 @@ const formatTime = ( timestamp ) =>
 		: __( 'Never', 'shaped-kit' );
 
 // Refusals older than this are no longer shown (review F5).
+// Policy save refusals that are about the form's values, so they are said under the form.
+const POLICY_REFUSALS = [
+	'invalid_policy',
+	'invalid_affected_apps',
+	'affected_apps_changed',
+];
+
 const REFUSAL_SHOWN_FOR = 7 * 24 * 60 * 60;
 
 const refusalReason = ( reason ) =>
@@ -108,8 +116,12 @@ const OauthPanel = () => {
 	const [ origins, setOrigins ] = useState( '' );
 	const [ cimdUrls, setCimdUrls ] = useState( '' );
 	const [ capability, setCapability ] = useState( '' );
+	const { toast } = useToast();
+	// Only a failed first load stays in the panel; later results are toasts (UI plan section 6a).
 	const [ error, setError ] = useState( '' );
-	const [ notice, setNotice ] = useState( '' );
+	// Refusals of a field's value stay next to that field.
+	const [ capabilityError, setCapabilityError ] = useState( '' );
+	const [ policyError, setPolicyError ] = useState( '' );
 	const [ busy, setBusy ] = useState( false );
 	const [ disconnecting, setDisconnecting ] = useState( {} );
 	const [ disableCount, setDisableCount ] = useState( null );
@@ -194,8 +206,12 @@ const OauthPanel = () => {
 						showPolicy( nextPolicy );
 					}
 				} )
-				.catch( ( failure ) => setError( describeError( failure ) ) ),
-		[]
+				.catch( ( failure ) =>
+					resetForm
+						? setError( describeError( failure ) )
+						: toast.error( describeError( failure ) )
+				),
+		[ toast ]
 	);
 
 	useEffect( () => {
@@ -204,8 +220,6 @@ const OauthPanel = () => {
 
 	const start = () => {
 		setBusy( true );
-		setError( '' );
-		setNotice( '' );
 	};
 
 	// Only the switch fields are sent: an unsaved capability edit must neither ride along nor block it.
@@ -229,7 +243,7 @@ const OauthPanel = () => {
 				}
 				setSettings( next );
 				setDisableCount( null );
-				setNotice(
+				toast.success(
 					enabled
 						? __( 'OAuth is on.', 'shaped-kit' )
 						: __( 'OAuth is off.', 'shaped-kit' )
@@ -244,13 +258,15 @@ const OauthPanel = () => {
 					return;
 				}
 				if ( failure?.code === 'self_check_failed' ) {
+					// The checks box says OAuth stays off and lists why; a toast would repeat it.
 					setFailedChecks(
 						Object.entries( failure?.data?.checks || {} )
 							.filter( ( [ , check ] ) => ! check?.ok )
 							.map( ( [ key ] ) => key )
 					);
+					return;
 				}
-				setError( describeError( failure ) );
+				toast.error( describeError( failure ) );
 			} )
 			.finally( () => setBusy( false ) );
 	};
@@ -258,14 +274,21 @@ const OauthPanel = () => {
 	const saveCapability = ( event ) => {
 		event.preventDefault();
 		start();
+		setCapabilityError( '' );
 		saveOauthSettings( { connect_capability: capability.trim() } )
 			.then( ( next ) => {
 				setSettings( next );
 				setCapability( next?.connect_capability || capability.trim() );
-				setNotice( __( 'Connection capability saved.', 'shaped-kit' ) );
+				toast.success(
+					__( 'Connection capability saved.', 'shaped-kit' )
+				);
 				return refresh( false );
 			} )
-			.catch( ( failure ) => setError( describeError( failure ) ) )
+			.catch( ( failure ) =>
+				failure?.code === 'invalid_capability'
+					? setCapabilityError( describeError( failure ) )
+					: toast.error( describeError( failure ) )
+			)
 			.finally( () => setBusy( false ) );
 	};
 
@@ -275,13 +298,13 @@ const OauthPanel = () => {
 		saveOauthSettings( { open_registration: open } )
 			.then( ( next ) => {
 				setSettings( next );
-				setNotice(
+				toast.success(
 					next?.open_registration
 						? __( 'Open registration is on.', 'shaped-kit' )
 						: __( 'Open registration is off.', 'shaped-kit' )
 				);
 			} )
-			.catch( ( failure ) => setError( describeError( failure ) ) )
+			.catch( ( failure ) => toast.error( describeError( failure ) ) )
 			.finally( () => setBusy( false ) );
 	};
 
@@ -294,6 +317,7 @@ const OauthPanel = () => {
 	const savePolicy = ( event ) => {
 		event?.preventDefault();
 		start();
+		setPolicyError( '' );
 		const data = {
 			mode,
 			origins: lines( origins ),
@@ -308,7 +332,7 @@ const OauthPanel = () => {
 				setPolicy( next );
 				showPolicy( next );
 				setAffected( [] );
-				setNotice( __( 'Trust policy saved.', 'shaped-kit' ) );
+				toast.success( __( 'Trust policy saved.', 'shaped-kit' ) );
 				return refresh( false );
 			} )
 			.catch( ( failure ) => {
@@ -318,18 +342,21 @@ const OauthPanel = () => {
 				) {
 					setAffected( asArray( failure?.data?.affected_apps ) );
 				}
-				// The confirmation box explains a first refusal; a changed list needs the message.
-				if ( failure?.code !== 'confirmation_required' ) {
-					setError( describeError( failure ) );
+				// The confirmation box explains a first refusal; a refused policy is said under the form.
+				if ( failure?.code === 'confirmation_required' ) {
+					return;
 				}
+				if ( POLICY_REFUSALS.includes( failure?.code ) ) {
+					setPolicyError( describeError( failure ) );
+					return;
+				}
+				toast.error( describeError( failure ) );
 			} )
 			.finally( () => setBusy( false ) );
 	};
 
 	const disconnect = ( id ) => {
 		setDisconnecting( ( current ) => ( { ...current, [ id ]: true } ) );
-		setError( '' );
-		setNotice( '' );
 		disconnectOauthConnection( id )
 			.catch( ( failure ) => {
 				// Already gone (another admin, an account change): the row goes either way.
@@ -341,10 +368,10 @@ const OauthPanel = () => {
 				setConnections( ( current ) =>
 					current.filter( ( app ) => app.id !== id )
 				);
-				setNotice( __( 'Connection disconnected.', 'shaped-kit' ) );
+				toast.success( __( 'Connection disconnected.', 'shaped-kit' ) );
 				return refresh( false );
 			} )
-			.catch( ( failure ) => setError( describeError( failure ) ) )
+			.catch( ( failure ) => toast.error( describeError( failure ) ) )
 			.finally( () =>
 				setDisconnecting( ( current ) => ( {
 					...current,
@@ -359,7 +386,7 @@ const OauthPanel = () => {
 			.then( () => {
 				setConnections( [] );
 				setConfirmAll( false );
-				setNotice(
+				toast.success(
 					__(
 						'All OAuth connections were disconnected.',
 						'shaped-kit'
@@ -367,7 +394,7 @@ const OauthPanel = () => {
 				);
 				return refresh( false );
 			} )
-			.catch( ( failure ) => setError( describeError( failure ) ) )
+			.catch( ( failure ) => toast.error( describeError( failure ) ) )
 			.finally( () => setBusy( false ) );
 	};
 
@@ -434,20 +461,6 @@ const OauthPanel = () => {
 			className="shaped-kit-oauth-panel"
 			aria-label={ __( 'OAuth settings', 'shaped-kit' ) }
 		>
-			{ error && (
-				<div className="shaped-kit-error" role="alert">
-					<span>{ error }</span>
-				</div>
-			) }
-			{ notice && (
-				<div
-					className="shaped-kit-notice shaped-kit-notice-good"
-					role="status"
-				>
-					{ notice }
-				</div>
-			) }
-
 			<div className="shaped-kit-card shaped-kit-oauth-card">
 				<header className="shaped-kit-card-head">
 					<div className="shaped-kit-oauth-head-intro">
@@ -710,6 +723,14 @@ const OauthPanel = () => {
 									'shaped-kit'
 								) }
 							</p>
+							{ capabilityError && (
+								<p
+									className="shaped-kit-connect-error"
+									role="alert"
+								>
+									{ capabilityError }
+								</p>
+							) }
 						</div>
 						{ capability.trim() !== DEFAULT_CAPABILITY && (
 							<div
@@ -918,6 +939,14 @@ const OauthPanel = () => {
 								{ __( 'Save trust policy', 'shaped-kit' ) }
 							</button>
 						</div>
+						{ policyError && (
+							<p
+								className="shaped-kit-connect-error"
+								role="alert"
+							>
+								{ policyError }
+							</p>
+						) }
 					</form>
 
 					{ affected.length > 0 && (

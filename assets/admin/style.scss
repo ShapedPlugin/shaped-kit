@@ -19,33 +19,136 @@
 	--sk-warn: #6b3e00;
 	--sk-bad-soft: #fcf0f1;
 	--sk-bad: #8a2424;
+	--sk-radius: 4px;
 
-	// Main kit layout canvas: 1400px max-width, centered, 50px padding
-	width: 100%;
-	max-width: 1400px;
+	// Full width of the admin content area (UI plan, U0 sign-off).
 	box-sizing: border-box;
-	margin: 0 auto;
-	padding: 0 50px;
 	color: var(--sk-text);
 
-	@media (max-width: 782px) {
-		padding: 0 16px;
+	// The header bar runs the full content width under the toolbar. It pulls
+	// out of the admin padding: #wpcontent padding-left 20px (common.css:10-12)
+	// plus .wrap margins 10px 20px 0 2px (common.css:612-614); at 782px and
+	// below 10px (admin-menu.css:678-684) and .wrap margin-right 12px,
+	// margin-left 0 (common.css:4113-4116).
+	.shaped-kit-appbar {
+		display: flex;
+		flex-wrap: wrap;
+		align-items: center;
+		gap: 4px 14px;
+		box-sizing: border-box;
+		min-height: 52px;
+		margin: -10px -20px 0 -22px;
+		padding: 0 24px;
+		background: #fff;
+		border-bottom: 1px solid #d9dce1;
+
+		@media (max-width: 782px) {
+			margin: -10px -12px 0 -10px;
+			padding: 6px 12px;
+		}
 	}
 
-	.shaped-kit-header {
+	.shaped-kit-appbar-brand {
+		display: inline-flex;
+		align-items: center;
+		gap: 8px;
+		font-size: 14px;
+		font-weight: 600;
+		color: #101828;
+
+		svg {
+			color: var(--sk-accent);
+		}
+	}
+
+	.shaped-kit-appbar-divider {
+		width: 1px;
+		height: 20px;
+		background: #d9dce1;
+	}
+
+	.shaped-kit-appbar-tabs {
+		display: flex;
+		gap: 2px;
+		min-width: 0;
+		overflow-x: auto;
+		white-space: nowrap;
+	}
+
+	.shaped-kit-appbar-tab {
+		padding: 6px 10px;
+		border-radius: 3px;
+		font-size: 13px;
+		font-weight: 400;
+		line-height: 1.4;
+		color: #5b6270;
+		text-decoration: none;
+
+		&:hover {
+			color: #101828;
+		}
+
+		&:focus-visible {
+			outline: 2px solid var(--sk-accent);
+			outline-offset: 0;
+			box-shadow: none;
+		}
+
+		&.is-active {
+			background: #f3f4f6;
+			color: #101828;
+			font-weight: 500;
+		}
+	}
+
+	.shaped-kit-appbar-end {
 		display: flex;
 		align-items: center;
-		justify-content: space-between;
-		gap: 16px;
-		margin: 0 0 28px;
+		gap: 14px;
+		margin-left: auto;
+	}
 
-		h1 {
-			margin: 0;
-			padding: 0;
-			font-size: 23px;
-			font-weight: 600;
-			line-height: 1.3;
+	.shaped-kit-appbar-status {
+		display: inline-flex;
+		align-items: center;
+		gap: 6px;
+		font-size: 13px;
+		color: var(--sk-text);
+	}
+
+	.shaped-kit-status-dot {
+		width: 8px;
+		height: 8px;
+		border-radius: 50%;
+		background: #a7aaad;
+
+		&.is-on {
+			background: #00a32a;
 		}
+	}
+
+	.shaped-kit-version {
+		padding: 2px 6px;
+		border: 1px solid #eef0f3;
+		border-radius: 3px;
+		background: #f9fafb;
+		color: #3f4654;
+		font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+		font-size: 12px;
+		line-height: 1.4;
+	}
+
+	.shaped-kit-page-title {
+		margin: 20px 0 16px;
+		padding: 0;
+		font-size: 20px;
+		font-weight: 600;
+		line-height: 1.3;
+	}
+
+	.shaped-kit-store-link {
+		margin: 0 0 12px;
+		text-align: right;
 	}
 
 	// A quiet square button that holds only an icon (its name is the
@@ -716,12 +819,6 @@
 		margin: 12px 0 0;
 	}
 
-	.shaped-kit-oauth-warning {
-		margin: 12px 0 0;
-		color: var(--sk-warn);
-		line-height: 1.5;
-	}
-
 	.shaped-kit-card-head {
 		display: flex;
 		align-items: center;
@@ -1101,40 +1198,6 @@
 		}
 	}
 
-	// The connect panel sits under the product cards.
-	.shaped-kit-connect {
-		margin-top: 28px;
-
-		h2 {
-			margin: 0 0 4px;
-			padding: 0;
-			font-size: 17px;
-			font-weight: 600;
-		}
-	}
-
-	// Title and explanation on the left, the two buttons on the right, and a
-	// divider before the fields. It wraps on a narrow screen, buttons below.
-	.shaped-kit-connect-head {
-		display: flex;
-		flex-wrap: wrap;
-		align-items: flex-start;
-		justify-content: space-between;
-		gap: 16px 24px;
-		padding-bottom: 20px;
-		border-bottom: 1px solid var(--sk-border);
-	}
-
-	.shaped-kit-connect-intro {
-		flex: 1 1 360px;
-		max-width: 640px;
-
-		.shaped-kit-card-note {
-			margin: 4px 0 0;
-			line-height: 1.5;
-		}
-	}
-
 	.shaped-kit-credentials {
 		display: grid;
 		grid-template-columns: repeat(auto-fit, minmax(280px, 360px));
@@ -1191,79 +1254,6 @@
 		border-radius: 6px;
 		background: var(--sk-bad-soft);
 		color: var(--sk-bad);
-	}
-
-	.shaped-kit-connect-subnav {
-		display: flex;
-		align-items: center;
-		justify-content: space-between;
-		flex-wrap: wrap;
-		gap: 12px;
-		margin-top: 20px;
-		border-bottom: 1px solid var(--sk-border);
-	}
-
-	.shaped-kit-tabs {
-		display: flex;
-		flex-wrap: wrap;
-		gap: 4px;
-	}
-
-	.shaped-kit-scope-selector {
-		display: inline-flex;
-		align-items: center;
-		gap: 4px;
-		padding: 3px;
-		background: #f0f0f1;
-		border-radius: 6px;
-		margin-bottom: 4px;
-	}
-
-	.shaped-kit-scope-btn {
-		border: 0;
-		background: transparent;
-		padding: 4px 10px;
-		font-size: 12px;
-		font-weight: 500;
-		border-radius: 4px;
-		cursor: pointer;
-		color: var(--sk-muted);
-		transition: all 0.15s ease-in-out;
-
-		&:hover {
-			color: var(--sk-text);
-		}
-
-		&.is-active {
-			background: var(--sk-surface);
-			color: var(--sk-text);
-			font-weight: 600;
-			box-shadow: 0 1px 2px rgba(0, 0, 0, 0.08);
-		}
-	}
-
-	.shaped-kit-tab {
-		margin-bottom: -1px;
-		padding: 8px 14px;
-		border: 1px solid transparent;
-		border-bottom: 0;
-		border-radius: 6px 6px 0 0;
-		background: none;
-		color: var(--sk-muted);
-		font-size: 13px;
-		font-weight: 600;
-		cursor: pointer;
-
-		&[aria-selected="true"] {
-			border-color: var(--sk-border);
-			background: var(--sk-surface);
-			color: var(--sk-text);
-		}
-
-		&:focus-visible {
-			outline: 2px solid var(--sk-accent);
-			outline-offset: -2px;
-		}
 	}
 
 	.shaped-kit-check {
@@ -2087,53 +2077,6 @@
 		}
 	}
 
-	.shaped-kit-diagnostics-banner {
-		margin-top: 24px;
-		padding: 14px 18px;
-		background: #f0f6fc;
-		border: 1px solid #c8d8f0;
-		border-radius: 8px;
-		display: flex;
-		align-items: center;
-		justify-content: space-between;
-		gap: 16px;
-
-		.shaped-kit-diagnostics-banner-text {
-			display: flex;
-			align-items: flex-start;
-			gap: 12px;
-
-			.dashicons {
-				color: #2271b1;
-				font-size: 22px;
-				width: 22px;
-				height: 22px;
-				line-height: 22px;
-				flex-shrink: 0;
-				margin-top: 2px;
-			}
-
-			strong {
-				display: block;
-				font-size: 13.5px;
-				font-weight: 600;
-				color: #1d2327;
-				margin-bottom: 2px;
-			}
-
-			p {
-				margin: 0;
-				font-size: 12.5px;
-				color: #50575e;
-			}
-		}
-
-		button {
-			flex-shrink: 0;
-			white-space: nowrap;
-		}
-	}
-
 	.shaped-kit-diagnostics {
 		.shaped-kit-diagnostics-head {
 			margin-bottom: 20px;
@@ -2647,37 +2590,6 @@
 		opacity: 0.5;
 	}
 
-	// Navigation tabs separating Products & Connect from Activity Log.
-	.shaped-kit-nav-tabs {
-		margin-bottom: 24px;
-		border-bottom: 1px solid var(--sk-border);
-
-		.nav-tab {
-			cursor: pointer;
-			background: transparent;
-			border: 1px solid transparent;
-			border-bottom: none;
-			padding: 8px 16px;
-			font-size: 14px;
-			font-weight: 500;
-			color: var(--sk-muted);
-
-			&.nav-tab-active {
-				background: var(--sk-surface);
-				border-color: var(--sk-border);
-				border-bottom: 1px solid var(--sk-surface);
-				margin-bottom: -1px;
-				color: var(--sk-text);
-				font-weight: 600;
-			}
-
-			&:focus-visible {
-				outline: 2px solid var(--sk-accent);
-				outline-offset: -2px;
-			}
-		}
-	}
-
 	// Activity Log component styling.
 	.shaped-kit-activity-log {
 		background: var(--sk-surface);
@@ -2914,14 +2826,6 @@
 					font-size: 12px;
 				}
 			}
-		}
-
-		.shaped-kit-store-devops-notice {
-			margin: 0 0 20px;
-			padding: 12px 16px;
-			border-left-color: #2271b1;
-			background: #f0f6fc;
-			border-radius: 4px;
 		}
 
 		.shaped-kit-hub-toolbar {
@@ -3311,6 +3215,413 @@
 			}
 		}
 	}
+
+	// Dashboard frame (UI plan section 6): main column and a 300 px sidebar,
+	// stacked below 1,100 px.
+	.shaped-kit-dashboard-frame {
+		display: grid;
+		grid-template-columns: minmax(0, 1fr) 300px;
+		gap: 24px;
+		align-items: start;
+
+		@media (max-width: 1100px) {
+			grid-template-columns: minmax(0, 1fr);
+		}
+	}
+
+	.shaped-kit-dashboard-main {
+		min-width: 0;
+	}
+
+	.shaped-kit-sidebar {
+		display: flex;
+		flex-direction: column;
+		gap: 16px;
+	}
+
+	.shaped-kit-sidebar-card {
+		display: flex;
+		flex-direction: column;
+		align-items: flex-start;
+		gap: 12px;
+		padding: 16px;
+	}
+
+	.shaped-kit-sidebar-title {
+		margin: 0;
+		font-size: 14px;
+		font-weight: 600;
+	}
+
+	.shaped-kit-sidebar-endpoints,
+	.shaped-kit-sidebar-activity,
+	.shaped-kit-sidebar-help {
+		display: flex;
+		flex-direction: column;
+		gap: 12px;
+		width: 100%;
+		margin: 0;
+		padding: 0;
+		list-style: none;
+	}
+
+	.shaped-kit-sidebar-help {
+		gap: 8px;
+	}
+
+	.shaped-kit-sidebar-endpoint,
+	.shaped-kit-sidebar-row {
+		display: flex;
+		flex-direction: column;
+		align-items: flex-start;
+		gap: 4px;
+		margin: 0;
+	}
+
+	.shaped-kit-sidebar-url {
+		max-width: 100%;
+		padding: 2px 4px;
+		font-size: 12px;
+		overflow-wrap: anywhere;
+	}
+
+	.shaped-kit-sidebar-name {
+		font-weight: 600;
+		overflow-wrap: anywhere;
+	}
+
+	.shaped-kit-sidebar-meta {
+		color: var(--sk-muted);
+		font-size: 12px;
+	}
+
+	// Connect wizard (UI plan section 5): app picker, stepper, step 2 and step 3.
+	// Logical properties keep the layout right in RTL.
+	--sk-info-soft: #f0f6fc;
+	--sk-info: #0a4b78;
+
+	.shaped-kit-wizard {
+		display: flex;
+		flex-direction: column;
+		gap: 16px;
+
+		h2,
+		h3 {
+			margin: 0;
+		}
+
+		h3 {
+			font-size: 14px;
+			font-weight: 600;
+		}
+	}
+
+	.shaped-kit-stepper {
+		display: flex;
+		flex-wrap: wrap;
+		gap: 8px 24px;
+		margin: 0;
+		padding: 0;
+		list-style: none;
+		counter-reset: sk-step;
+	}
+
+	.shaped-kit-step {
+		display: flex;
+		align-items: center;
+		gap: 8px;
+		margin: 0;
+		color: var(--sk-muted);
+		counter-increment: sk-step;
+
+		&::before {
+			content: counter(sk-step);
+			display: inline-flex;
+			align-items: center;
+			justify-content: center;
+			width: 24px;
+			height: 24px;
+			border: 1px solid var(--sk-border);
+			border-radius: 50%;
+			font-size: 12px;
+			font-weight: 600;
+		}
+
+		&.is-current {
+			color: var(--sk-text);
+			font-weight: 600;
+
+			&::before {
+				border-color: var(--sk-accent);
+				background: var(--sk-accent);
+				color: #fff;
+			}
+		}
+
+		&.is-done {
+			color: var(--sk-good);
+
+			// The check mark is decoration: the empty alt text keeps it from being read.
+			&::before {
+				content: "\2713" / "";
+				border-color: var(--sk-good);
+				background: var(--sk-good-soft);
+			}
+		}
+	}
+
+	.shaped-kit-client-picker {
+		display: flex;
+		flex-direction: column;
+		gap: 12px;
+		align-items: flex-start;
+	}
+
+	.shaped-kit-client-picker-bar {
+		display: flex;
+		flex-wrap: wrap;
+		align-items: flex-end;
+		justify-content: space-between;
+		gap: 8px 16px;
+		width: 100%;
+	}
+
+	.shaped-kit-client-picker-hint {
+		margin: 0;
+		color: var(--sk-muted);
+	}
+
+	.shaped-kit-client-search {
+		display: flex;
+		flex-direction: column;
+		gap: 4px;
+
+		input {
+			min-width: 220px;
+		}
+	}
+
+	.shaped-kit-client-tiles {
+		display: grid;
+		grid-template-columns: repeat(auto-fill, minmax(180px, 1fr));
+		gap: 8px;
+		width: 100%;
+	}
+
+	.shaped-kit-client-tile {
+		display: flex;
+		flex-direction: column;
+		align-items: flex-start;
+		gap: 8px;
+		padding: 12px;
+		border: 1px solid var(--sk-border);
+		border-radius: var(--sk-radius);
+		background: var(--sk-surface);
+		color: var(--sk-text);
+		font: inherit;
+		text-align: start;
+		cursor: pointer;
+
+		&:hover {
+			border-color: var(--sk-accent);
+		}
+
+		&:focus-visible {
+			outline: 2px solid var(--sk-accent);
+			outline-offset: 1px;
+		}
+
+		// A thicker border would move the content, so the second pixel is a shadow.
+		&.is-selected {
+			border-color: var(--sk-accent);
+			box-shadow: inset 0 0 0 1px var(--sk-accent);
+		}
+	}
+
+	.shaped-kit-client-name {
+		font-weight: 600;
+	}
+
+	.shaped-kit-client-badge {
+		padding: 2px 8px;
+		border-radius: 999px;
+		font-size: 12px;
+		line-height: 1.6;
+
+		&.is-info {
+			background: var(--sk-info-soft);
+			color: var(--sk-info);
+		}
+
+		&.is-warn {
+			background: var(--sk-warn-soft);
+			color: var(--sk-warn);
+		}
+
+		&.is-plain {
+			background: var(--sk-off-soft);
+			color: var(--sk-off);
+		}
+	}
+
+	.shaped-kit-client-empty {
+		margin: 0;
+		color: var(--sk-muted);
+	}
+
+	.shaped-kit-confirm {
+		display: flex;
+		flex-direction: column;
+		gap: 12px;
+	}
+
+	.shaped-kit-wizard-step {
+		display: flex;
+		flex-direction: column;
+		align-items: flex-start;
+		gap: 12px;
+
+		> .shaped-kit-card-note {
+			margin: 0;
+		}
+
+		// The setups inside fill the card, not only their content width.
+		> .shaped-kit-password-setup,
+		> .shaped-kit-hosted-setup,
+		> .shaped-kit-confirm {
+			align-self: stretch;
+		}
+	}
+
+	.shaped-kit-wizard-products {
+		display: flex;
+		flex-direction: column;
+		gap: 4px;
+		max-height: 240px;
+		margin: 0;
+		padding: 8px 12px;
+		overflow-y: auto;
+		border: 1px solid var(--sk-border);
+		border-radius: var(--sk-radius);
+
+		legend {
+			padding-inline: 4px;
+			font-weight: 600;
+		}
+
+		.shaped-kit-check {
+			margin-top: 0;
+		}
+	}
+
+	.shaped-kit-confirm-list {
+		display: flex;
+		flex-direction: column;
+		gap: 12px;
+		margin: 0;
+		padding: 0;
+		list-style: none;
+	}
+
+	.shaped-kit-confirm-product {
+		display: flex;
+		flex-direction: column;
+		gap: 8px;
+		margin: 0;
+		padding: 12px;
+		border: 1px solid var(--sk-border);
+		border-radius: var(--sk-radius);
+
+		h4 {
+			margin: 0;
+			font-size: 13px;
+		}
+
+		pre {
+			margin: 0;
+			white-space: pre-wrap;
+		}
+	}
+
+	.shaped-kit-first-call-card {
+		display: flex;
+		flex-wrap: wrap;
+		align-items: center;
+		gap: 8px;
+		margin: 0;
+		padding: 8px 12px;
+		border: 1px solid;
+		border-radius: var(--sk-radius);
+
+		&.is-waiting {
+			border-color: #c5d9ed;
+			background: var(--sk-info-soft);
+			color: var(--sk-info);
+
+			&::before {
+				content: "";
+				width: 8px;
+				height: 8px;
+				border-radius: 50%;
+				background: currentcolor;
+				animation: sk-pulse 1.4s ease-in-out infinite;
+			}
+		}
+
+		&.is-connected {
+			border-color: #b8e6bf;
+			background: var(--sk-good-soft);
+			color: var(--sk-good);
+		}
+
+		&.is-timeout {
+			border-color: #f5e6ab;
+			background: var(--sk-warn-soft);
+			color: var(--sk-warn);
+		}
+	}
+
+	.shaped-kit-confirm-help {
+		display: flex;
+		flex-wrap: wrap;
+		align-items: center;
+		gap: 8px;
+	}
+
+	@media (max-width: 782px) {
+
+		.shaped-kit-client-tiles {
+			grid-template-columns: minmax(0, 1fr);
+		}
+
+		.shaped-kit-client-search,
+		.shaped-kit-client-search input {
+			width: 100%;
+			min-width: 0;
+		}
+	}
+
+	@media (prefers-reduced-motion: reduce) {
+
+		.shaped-kit-first-call-card.is-waiting::before {
+			animation: none;
+		}
+	}
+
+	// Space between the Dashboard's stacked cards; after the wizard styles so
+	// the more specific selector comes last.
+	.shaped-kit-dashboard-main .shaped-kit-wizard,
+	.shaped-kit-dashboard-main .shaped-kit-diagnostics-summary {
+		margin-top: 24px;
+	}
+}
+
+@keyframes sk-pulse {
+	// Same exemption as shaped-kit-spin below.
+	// stylelint-disable-next-line rule-empty-line-before
+	50% {
+		opacity: 0.3;
+	}
 }
 
 @keyframes shaped-kit-spin {
@@ -3329,5 +3640,145 @@
 	}
 	50% {
 		opacity: 1;
+	}
+}
+
+// Toasts sit outside .shaped-kit-app (the provider renders them after it),
+// so they carry their own colours: the app's tone pairs, plus blue for info.
+.shaped-kit-toasts {
+	position: fixed;
+	top: 44px; // Under the 32px admin bar.
+	right: 16px;
+	z-index: 99998; // Under the admin bar (99999), over the admin menu.
+	display: flex;
+	flex-direction: column;
+	gap: 8px;
+	width: 360px;
+	max-width: calc(100vw - 32px);
+	pointer-events: none;
+
+	@media (max-width: 782px) {
+		top: 58px; // The admin bar is 46px tall here.
+	}
+}
+
+.shaped-kit-toast {
+	position: relative;
+	display: flex;
+	align-items: flex-start;
+	gap: 10px;
+	overflow: hidden;
+	padding: 10px 12px;
+	border: 1px solid;
+	border-radius: 4px;
+	box-shadow: 0 4px 12px rgba(0, 0, 0, 0.08);
+	font-size: 13px;
+	line-height: 1.45;
+	pointer-events: auto;
+	animation: shaped-kit-toast-in 0.18s ease-out;
+
+	.shaped-kit-toast-icon {
+		flex: none;
+		margin-top: 1px;
+	}
+
+	.shaped-kit-toast-text {
+		flex: 1 1 auto;
+		min-width: 0;
+		overflow-wrap: anywhere;
+	}
+
+	.shaped-kit-toast-close {
+		flex: none;
+		margin: -2px -4px 0 0;
+		padding: 0 4px;
+		border: 0;
+		border-radius: 3px;
+		background: none;
+		color: inherit;
+		font-size: 18px;
+		line-height: 1;
+		cursor: pointer;
+
+		&:focus-visible {
+			outline: 2px solid #3858e9;
+			outline-offset: 1px;
+		}
+	}
+
+	.shaped-kit-toast-progress {
+		position: absolute;
+		bottom: 0;
+		left: 0;
+		width: 100%;
+		height: 3px;
+		background: currentcolor;
+		opacity: 0.35;
+		transform-origin: left;
+		animation: shaped-kit-toast-progress linear forwards;
+	}
+
+	&.is-paused .shaped-kit-toast-progress {
+		animation-play-state: paused;
+	}
+
+	&.shaped-kit-toast-success {
+		background: #e6f4ea;
+		border-color: #b8e6bf;
+		color: #14532d;
+	}
+
+	&.shaped-kit-toast-info {
+		background: #f0f6fc;
+		border-color: #c5d9ed;
+		color: #0a4b78;
+	}
+
+	&.shaped-kit-toast-warning {
+		background: #fff8e5;
+		border-color: #f5e6ab;
+		color: #6b3e00;
+	}
+
+	&.shaped-kit-toast-error {
+		background: #fcf0f1;
+		border-color: #facfd2;
+		color: #8a2424;
+	}
+}
+
+@media (prefers-reduced-motion: reduce) {
+
+	.shaped-kit-toast {
+		animation: none;
+
+		// The timer still runs; only the moving bar goes.
+		.shaped-kit-toast-progress {
+			display: none;
+		}
+	}
+}
+
+@keyframes shaped-kit-toast-in {
+
+	from {
+		opacity: 0;
+		transform: translateX(16px);
+	}
+
+	to {
+		opacity: 1;
+		transform: none;
+	}
+}
+
+@keyframes shaped-kit-toast-progress {
+
+	from {
+		transform: scaleX(1);
+	}
+
+	to {
+		transform: scaleX(0);
 	}
 }

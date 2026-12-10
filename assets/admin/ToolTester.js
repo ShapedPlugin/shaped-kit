@@ -235,7 +235,7 @@ const ToolTester = ( { products, username, password, selectedProductSlug } ) => 
 				<h2>{ __( 'Try a tool', 'shaped-kit' ) }</h2>
 				<p className="shaped-kit-card-note">
 					{ __(
-						'Calls a tool the way an AI client would and shows the raw answer. Use the username and password above. A tool that changes data will change it.',
+						'Calls a tool the way an AI client would and shows the raw answer, signed in with the application password this browser keeps. A tool that changes data will change it.',
 						'shaped-kit'
 					) }
 				</p>

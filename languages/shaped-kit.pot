@@ -9,7 +9,7 @@ msgstr ""
 "MIME-Version: 1.0\n"
 "Content-Type: text/plain; charset=UTF-8\n"
 "Content-Transfer-Encoding: 8bit\n"
-"POT-Creation-Date: 2026-12-10T09:11:44+00:00\n"
+"POT-Creation-Date: 2026-12-10T10:49:30+00:00\n"
 "PO-Revision-Date: YEAR-MO-DA HO:MI+ZONE\n"
 "X-Generator: WP-CLI 2.12.0\n"
 "X-Domain: shaped-kit\n"
@@ -56,24 +56,23 @@ msgstr ""
 msgid "ShapedPlugin"
 msgstr ""
 
-#: src/Admin/DashboardPage.php:140
-#: src/Admin/DashboardPage.php:141
-#: assets/admin/App.js:301
+#: src/Admin/DashboardPage.php:145
+#: src/Admin/DashboardPage.php:146
 msgid "AI & MCP"
 msgstr ""
 
-#: src/Admin/DashboardPage.php:183
-#: assets/admin/App.js:229
+#: src/Admin/DashboardPage.php:212
+#: assets/admin/App.js:503
 msgid "AI & MCP Hub"
 msgstr ""
 
 #. translators: 1: link to the Releases page, 2: a shell command.
-#: src/Admin/DashboardPage.php:191
+#: src/Admin/DashboardPage.php:220
 #, php-format
 msgid "The dashboard files are missing from this copy of Shaped Kit. This usually means it was installed from GitHub's \"Source code\" or \"Download ZIP\" archive, which does not include the built dashboard. Install the zip from the %1$s instead, or run %2$s in the plugin folder."
 msgstr ""
 
-#: src/Admin/DashboardPage.php:192
+#: src/Admin/DashboardPage.php:221
 msgid "Releases page"
 msgstr ""
 
@@ -83,7 +82,7 @@ msgstr ""
 
 #: src/Audit/LogListener.php:103
 #: src/Oauth/ConnectEmail.php:144
-#: assets/admin/OauthPanel.js:101
+#: assets/admin/OauthPanel.js:109
 msgid "Unknown app"
 msgstr ""
 
@@ -92,22 +91,22 @@ msgid "WordPress could not create the application password."
 msgstr ""
 
 #: src/Mcp/AppPasswords.php:327
-#: assets/admin/ConnectPanel.js:31
+#: assets/admin/PasswordSetup.js:33
 msgid "Application passwords are off on this site. WordPress needs HTTPS for them, or on a dev machine set WP_ENVIRONMENT_TYPE=local in wp-config.php or environment variables. If behind a reverse proxy terminating SSL, forward X-Forwarded-Proto and configure wp-config.php."
 msgstr ""
 
 #: src/Mcp/AppPasswords.php:329
-#: assets/admin/ConnectPanel.js:36
+#: assets/admin/PasswordSetup.js:38
 msgid "Application passwords are off for your user account."
 msgstr ""
 
 #: src/Mcp/AppPasswords.php:331
-#: assets/admin/ConnectPanel.js:41
+#: assets/admin/PasswordSetup.js:43
 msgid "This WordPress version does not support application passwords."
 msgstr ""
 
 #: src/Mcp/AppPasswords.php:333
-#: assets/admin/ConnectPanel.js:46
+#: assets/admin/PasswordSetup.js:48
 msgid "Application passwords are not available right now."
 msgstr ""
 
@@ -255,7 +254,7 @@ msgstr ""
 
 #. translators: %s: host of the app's client ID URL.
 #: src/Oauth/ConnectEmail.php:164
-#: assets/admin/OauthPanel.js:1118
+#: assets/admin/OauthPanel.js:1147
 #, php-format,js-format
 msgid "Published by: %s"
 msgstr ""
@@ -263,7 +262,7 @@ msgstr ""
 #. translators: %s: host the app returned to after sign-in.
 #. translators: %s: hosts the app returns to after sign-in.
 #: src/Oauth/ConnectEmail.php:168
-#: assets/admin/OauthPanel.js:1126
+#: assets/admin/OauthPanel.js:1155
 #, php-format,js-format
 msgid "Returns to: %s"
 msgstr ""
@@ -646,7 +645,6 @@ msgid "All Products"
 msgstr ""
 
 #: assets/admin/ActivityLog.js:102
-#: assets/admin/App.js:327
 msgid "OAuth"
 msgstr ""
 
@@ -701,7 +699,7 @@ msgid "%d events logged"
 msgstr ""
 
 #: assets/admin/ActivityLog.js:176
-#: assets/admin/App.js:267
+#: assets/admin/App.js:586
 msgid "Try again"
 msgstr ""
 
@@ -763,35 +761,82 @@ msgstr ""
 msgid "Audit records reflect tool actions reported by connected ShapedPlugin products. To ensure privacy, parameter keys are recorded while parameter values and sensitive payloads are never stored. Records are retained for 90 days."
 msgstr ""
 
-#: assets/admin/App.js:78
+#: assets/admin/App.js:150
+#: assets/admin/DashboardSidebar.js:107
 msgid "Loading…"
 msgstr ""
 
-#: assets/admin/App.js:237
-msgid "Refreshing…"
+#: assets/admin/App.js:208
+msgid "Try a tool needs an application password. Make or paste one in the connect steps; this browser keeps it for a few hours."
 msgstr ""
 
-#: assets/admin/App.js:238
-#: assets/admin/App.js:240
-#: assets/admin/StorePanel.js:581
-msgid "Refresh"
+#: assets/admin/App.js:333
+msgid "Dashboard"
 msgstr ""
 
-#: assets/admin/App.js:279
-msgid "Dashboard navigation"
+#: assets/admin/App.js:334
+msgid "Connections"
 msgstr ""
 
-#: assets/admin/App.js:315
-#: assets/admin/StorePanel.js:568
+#: assets/admin/App.js:335
+#: assets/admin/ProductCard.js:138
+msgid "Tools"
+msgstr ""
+
+#: assets/admin/App.js:336
+msgid "Activity"
+msgstr ""
+
+#: assets/admin/App.js:337
+#: assets/admin/StorePanel.js:866
+msgid "Settings"
+msgstr ""
+
+#: assets/admin/App.js:341
+#: assets/admin/StorePanel.js:574
 msgid "Products & Store"
 msgstr ""
 
-#: assets/admin/App.js:340
-msgid "Diagnostics"
+#. translators: %s: product name.
+#: assets/admin/App.js:407
+#, js-format
+msgid "%s is now available to AI apps."
 msgstr ""
 
-#: assets/admin/App.js:351
-msgid "Activity Log"
+#. translators: %s: product name.
+#: assets/admin/App.js:409
+#, js-format
+msgid "%s is no longer available to AI apps."
+msgstr ""
+
+#: assets/admin/App.js:508
+msgid "AI & MCP Hub sections"
+msgstr ""
+
+#. translators: %d: number of AI apps signed in to this site.
+#: assets/admin/App.js:534
+#, js-format
+msgid "%d app connected"
+msgid_plural "%d apps connected"
+msgstr[0] ""
+msgstr[1] ""
+
+#: assets/admin/App.js:551
+msgid "Refreshing…"
+msgstr ""
+
+#: assets/admin/App.js:552
+#: assets/admin/App.js:554
+#: assets/admin/StorePanel.js:587
+msgid "Refresh"
+msgstr ""
+
+#: assets/admin/App.js:607
+msgid "Get more products"
+msgstr ""
+
+#: assets/admin/App.js:647
+msgid "← Back to Dashboard"
 msgstr ""
 
 #: assets/admin/authorize/ConsentScreen.js:70
@@ -866,8 +911,123 @@ msgstr ""
 msgid "Allow"
 msgstr ""
 
+#: assets/admin/ClientPicker.js:36
+msgid "Sign in"
+msgstr ""
+
+#: assets/admin/ClientPicker.js:40
+msgid "Needs sign-in turned on"
+msgstr ""
+
+#: assets/admin/ClientPicker.js:48
+msgid "Paste a command, then sign in"
+msgstr ""
+
+#: assets/admin/ClientPicker.js:52
+msgid "Paste a command + password"
+msgstr ""
+
+#: assets/admin/ClientPicker.js:59
+msgid "Paste a config, then sign in"
+msgstr ""
+
+#: assets/admin/ClientPicker.js:64
+msgid "Paste a config + password"
+msgstr ""
+
+#: assets/admin/ClientPicker.js:128
+msgid "Pick the app you use. The badge says how much work it takes."
+msgstr ""
+
+#: assets/admin/ClientPicker.js:134
+msgid "Find an app"
+msgstr ""
+
+#: assets/admin/ClientPicker.js:147
+msgid "AI apps"
+msgstr ""
+
+#: assets/admin/ClientPicker.js:177
+msgid "No app matches. Clear the search and pick Other for any app that takes a URL and a header."
+msgstr ""
+
+#. translators: %d: number of AI apps.
+#: assets/admin/ClientPicker.js:192
+#, js-format
+msgid "Show all %d app"
+msgid_plural "Show all %d apps"
+msgstr[0] ""
+msgstr[1] ""
+
+#. translators: 1: product name, 2: tool name, 3: outcome, 4: app name.
+#: assets/admin/ConfirmStep.js:65
+#, js-format
+msgid "%1$s received its first call: %2$s (%3$s) from %4$s."
+msgstr ""
+
+#. translators: 1: product name, 2: tool name, 3: outcome.
+#: assets/admin/ConfirmStep.js:76
+#, js-format
+msgid "%1$s received its first call: %2$s (%3$s)."
+msgstr ""
+
+#: assets/admin/ConfirmStep.js:89
+#: assets/admin/FirstCallCheck.js:96
+msgid "No call arrived in 10 minutes. Check that the app shows the server as connected, then wait again."
+msgstr ""
+
+#: assets/admin/ConfirmStep.js:98
+msgid "Wait again"
+msgstr ""
+
+#: assets/admin/ConfirmStep.js:105
+#: assets/admin/FirstCallCheck.js:71
+msgid "Waiting for the first call…"
+msgstr ""
+
+#: assets/admin/ConfirmStep.js:120
+#: assets/admin/DashboardSidebar.js:49
+#: assets/admin/HostedSetup.js:201
+#: assets/admin/HostedSetup.js:359
+#: assets/admin/PasswordSetup.js:474
+#: assets/admin/PasswordSetup.js:885
+#: assets/admin/ProductCard.js:131
+#: assets/admin/ProductCard.js:213
+#: assets/admin/ProductCard.js:273
+#: assets/admin/SharedProductSettingsTab.js:290
+#: assets/admin/SharedProductSettingsTab.js:467
+msgid "Copied"
+msgstr ""
+
+#: assets/admin/ConfirmStep.js:121
+#: assets/admin/ProductCard.js:209
+msgid "Copy prompt"
+msgstr ""
+
+#. translators: %s: product name.
+#: assets/admin/ConfirmStep.js:161
+#, js-format
+msgid "%s is connected."
+msgstr ""
+
+#: assets/admin/ConfirmStep.js:170
+msgid "Ask the app the prompt below. Each product turns green when its first call arrives."
+msgstr ""
+
+#: assets/admin/ConfirmStep.js:187
+msgid "Nothing after a minute?"
+msgstr ""
+
+#: assets/admin/ConfirmStep.js:190
+msgid "Back to Test connection"
+msgstr ""
+
+#: assets/admin/ConfirmStep.js:198
+msgid "Open Diagnostics"
+msgstr ""
+
 #: assets/admin/connectionTest.js:77
-#: assets/admin/OauthPanel.js:1054
+#: assets/admin/OauthPanel.js:1083
 msgid "Connected"
 msgstr ""
 
@@ -1012,305 +1172,121 @@ msgstr ""
 msgid "Check that your site is running and that the endpoint URL is accessible from your network."
 msgstr ""
 
-#. translators: %s: the name of the AI client the password is for.
-#: assets/admin/ConnectPanel.js:202
-#, js-format
-msgid "Shaped Kit MCP - %s"
+#: assets/admin/ConnectWizard.js:17
+msgid "Choose an app"
 msgstr ""
 
-#: assets/admin/ConnectPanel.js:226
-msgid "Shaped Kit application passwords revoked."
+#: assets/admin/ConnectWizard.js:18
+msgid "Add this site"
 msgstr ""
 
-#: assets/admin/ConnectPanel.js:308
-msgid "Connect a client"
+#: assets/admin/ConnectWizard.js:19
+msgid "Confirm it works"
 msgstr ""
 
-#: assets/admin/ConnectPanel.js:311
-msgid "Each product runs its own MCP server, so an AI client needs one entry per product. This app signs in: paste the text below, then approve the connection on this site. No password is needed, and you can disconnect it any time in the OAuth tab."
+#: assets/admin/ConnectWizard.js:108
+#: assets/admin/PasswordSetup.js:546
+msgid "Turn on a product above to get something to paste."
 msgstr ""
 
-#: assets/admin/ConnectPanel.js:315
-msgid "Each product runs its own MCP server, so an AI client needs one entry per product. One application password works for all of them. Create one here, or paste one you made on your profile page, and the text below fills itself in. Each password you create stays valid until you revoke it, so clients you already set up keep working. Make one per client."
-msgstr ""
-
-#: assets/admin/ConnectPanel.js:331
-msgid "Creating…"
-msgstr ""
-
-#: assets/admin/ConnectPanel.js:332
-msgid "Create application password"
-msgstr ""
-
-#: assets/admin/ConnectPanel.js:342
-msgid "Delete every password Shaped Kit made for your user, including the one saved in this browser. Passwords you made yourself are not touched."
-msgstr ""
-
-#: assets/admin/ConnectPanel.js:348
-msgid "Revoking…"
-msgstr ""
-
-#: assets/admin/ConnectPanel.js:349
-msgid "Revoke all Shaped Kit passwords"
-msgstr ""
-
-#: assets/admin/ConnectPanel.js:361
-msgid "Manage passwords"
-msgstr ""
-
-#. translators: %s: the name the password was given.
-#: assets/admin/ConnectPanel.js:378
-#, js-format
-msgid "Created \"%s\". WordPress shows this password only once, so copy the text below now."
-msgstr ""
-
-#: assets/admin/ConnectPanel.js:402
-msgid "Username"
-msgstr ""
-
-#: assets/admin/ConnectPanel.js:414
-msgid "Application password"
-msgstr ""
-
-#: assets/admin/ConnectPanel.js:437
-msgid "Hide"
-msgstr ""
-
-#: assets/admin/ConnectPanel.js:438
-msgid "Show"
-msgstr ""
-
-#: assets/admin/ConnectPanel.js:444
-msgid "Remove the password from this page and this browser"
-msgstr ""
-
-#: assets/admin/ConnectPanel.js:450
-msgid "Clear"
-msgstr ""
-
-#. translators: %d: hours the password stays in this browser.
-#: assets/admin/ConnectPanel.js:462
-#, js-format
-msgid "Saved in this browser for up to %d hour, so a refresh keeps it. Clear removes it now."
-msgid_plural "Saved in this browser for up to %d hours, so a refresh keeps it. Clear removes it now."
-msgstr[0] ""
-msgstr[1] ""
-
-#: assets/admin/ConnectPanel.js:493
-msgid "Snippet configuration scope"
-msgstr ""
-
-#. translators: %s: product name
-#: assets/admin/ConnectPanel.js:507
-#, js-format
-msgid "%s only"
-msgstr ""
-
-#. translators: %d: count of enabled products
-#: assets/admin/ConnectPanel.js:520
-#, js-format
-msgid "All enabled (%d)"
-msgstr ""
-
-#: assets/admin/ConnectPanel.js:540
-msgid "Local site with a self-signed certificate (turns off TLS checks for this client)"
-msgstr ""
-
-#: assets/admin/ConnectPanel.js:561
-msgid "Use sign-in instead"
-msgstr ""
-
-#: assets/admin/ConnectPanel.js:562
-msgid "Use an application password instead"
+#: assets/admin/ConnectWizard.js:119
+msgid "Tick at least one product."
 msgstr ""
 
 #. translators: %s: AI client name.
-#: assets/admin/ConnectPanel.js:579
+#: assets/admin/ConnectWizard.js:152
 #, js-format
 msgid "Sign-in for %s needs open registration. Turn it on in the OAuth tab, or use the application password below."
 msgstr ""
 
-#: assets/admin/ConnectPanel.js:592
-#: assets/admin/HostedSetup.js:185
-msgid "Open OAuth settings"
+#: assets/admin/ConnectWizard.js:175
+msgid "Use sign-in instead"
 msgstr ""
 
-#: assets/admin/ConnectPanel.js:603
-msgid "Sign-in for this app is not supported yet, so it connects with an application password."
+#: assets/admin/ConnectWizard.js:176
+msgid "Use an application password instead"
 msgstr ""
 
-#: assets/admin/ConnectPanel.js:644
-#: assets/admin/HostedSetup.js:201
-#: assets/admin/HostedSetup.js:359
-#: assets/admin/ProductCard.js:131
-#: assets/admin/ProductCard.js:213
-#: assets/admin/ProductCard.js:273
-#: assets/admin/SharedProductSettingsTab.js:290
-#: assets/admin/SharedProductSettingsTab.js:467
-msgid "Copied"
+#: assets/admin/ConnectWizard.js:188
+msgid "Connect your AI app"
 msgstr ""
 
-#: assets/admin/ConnectPanel.js:645
-msgid "Copy snippet"
+#: assets/admin/ConnectWizard.js:227
+#: assets/admin/ConnectWizard.js:282
+msgid "← Back"
 msgstr ""
 
-#: assets/admin/ConnectPanel.js:653
-msgid "Download as file"
+#: assets/admin/ConnectWizard.js:233
+msgid "Products"
 msgstr ""
 
-#: assets/admin/ConnectPanel.js:663
-msgid "Testing…"
+#: assets/admin/ConnectWizard.js:269
+msgid "Next: confirm it works"
 msgstr ""
 
-#: assets/admin/ConnectPanel.js:664
-msgid "Test connection"
-msgstr ""
-
-#. translators: 1: downloaded file name, 2: the client's own configuration file
-#: assets/admin/ConnectPanel.js:671
+#. translators: %s: product name.
+#: assets/admin/DashboardSidebar.js:44
 #, js-format
-msgid "The file %1$s holds only these servers. Merge them into %2$s; do not replace that file, or its other servers and settings are lost. It contains your application password: delete it once merged."
+msgid "Copy the %s endpoint"
 msgstr ""
 
-#: assets/admin/ConnectPanel.js:704
-#: assets/admin/DiagnosticsPanel.js:525
-msgid "Fix:"
+#: assets/admin/DashboardSidebar.js:50
+#: assets/admin/DiagnosticsPanel.js:45
+#: assets/admin/HostedSetup.js:205
+#: assets/admin/PasswordSetup.js:886
+#: assets/admin/ProductCard.js:132
+#: assets/admin/ProductCard.js:214
+msgid "Copy"
 msgstr ""
 
-#: assets/admin/ConnectPanel.js:721
-msgid "Turn on a product above to get something to paste."
+#: assets/admin/DashboardSidebar.js:113
+msgid "No calls from AI apps yet."
 msgstr ""
 
-#: assets/admin/ConnectPanel.js:736
-#: assets/admin/DiagnosticsPanel.js:144
-msgid "Environment & Server Diagnostics"
+#. translators: 1: product name, 2: outcome, 3: date and time.
+#: assets/admin/DashboardSidebar.js:127
+#, js-format
+msgid "%1$s · %2$s · %3$s"
 msgstr ""
 
-#: assets/admin/ConnectPanel.js:743
-#: assets/admin/DiagnosticsPanel.js:151
-msgid "Checks whether your host environment meets core MCP requirements"
+#: assets/admin/DashboardSidebar.js:143
+msgid "Product endpoints"
 msgstr ""
 
-#: assets/admin/ConnectPanel.js:753
-#: assets/admin/DiagnosticsPanel.js:177
-msgid "Environment Type"
+#: assets/admin/DashboardSidebar.js:156
+msgid "No product is on yet."
 msgstr ""
 
-#: assets/admin/ConnectPanel.js:766
-#: assets/admin/DiagnosticsPanel.js:190
-msgid "Local environment active (WP_ENVIRONMENT_TYPE=local)."
+#. translators: %d: number of products.
+#: assets/admin/DashboardSidebar.js:167
+#, js-format
+msgid "Show all %d product"
+msgid_plural "Show all %d products"
+msgstr[0] ""
+msgstr[1] ""
+
+#: assets/admin/DashboardSidebar.js:181
+msgid "Recent activity"
 msgstr ""
 
-#: assets/admin/ConnectPanel.js:770
-#: assets/admin/DiagnosticsPanel.js:199
-msgid "Non-local environment. Plain HTTP disables app passwords."
+#: assets/admin/DashboardSidebar.js:190
+msgid "Open Activity"
 msgstr ""
 
-#: assets/admin/ConnectPanel.js:779
-#: assets/admin/DiagnosticsPanel.js:208
-msgid "SSL / HTTPS"
+#: assets/admin/DashboardSidebar.js:197
+msgid "Help"
 msgstr ""
 
-#: assets/admin/ConnectPanel.js:789
-#: assets/admin/DiagnosticsPanel.js:218
-msgid "Active (HTTPS)"
+#: assets/admin/DashboardSidebar.js:202
+msgid "Diagnostics and troubleshooting"
 msgstr ""
 
-#: assets/admin/ConnectPanel.js:790
-#: assets/admin/DiagnosticsPanel.js:219
-msgid "Inactive (HTTP)"
+#: assets/admin/DashboardSidebar.js:206
+msgid "Sign-in and connected apps"
 msgstr ""
 
-#: assets/admin/ConnectPanel.js:794
-#: assets/admin/DiagnosticsPanel.js:223
-msgid "HTTPS is enabled for secure communication."
-msgstr ""
-
-#: assets/admin/ConnectPanel.js:798
-#: assets/admin/DiagnosticsPanel.js:227
-msgid "Plain HTTP. If behind an SSL proxy, forward X-Forwarded-Proto and configure wp-config.php."
-msgstr ""
-
-#: assets/admin/ConnectPanel.js:807
-#: assets/admin/DiagnosticsPanel.js:236
-msgid "Application Passwords"
-msgstr ""
-
-#: assets/admin/ConnectPanel.js:817
-#: assets/admin/DiagnosticsPanel.js:246
-msgid "Available"
-msgstr ""
-
-#: assets/admin/ConnectPanel.js:818
-#: assets/admin/DiagnosticsPanel.js:247
-#: assets/admin/OauthPanel.js:468
-msgid "Disabled"
-msgstr ""
-
-#: assets/admin/ConnectPanel.js:822
-#: assets/admin/DiagnosticsPanel.js:251
-msgid "Core application passwords are ready."
-msgstr ""
-
-#: assets/admin/ConnectPanel.js:826
-#: assets/admin/DiagnosticsPanel.js:255
-msgid "Disabled by WordPress. Requires HTTPS or WP_ENVIRONMENT_TYPE=local."
-msgstr ""
-
-#: assets/admin/ConnectPanel.js:835
-#: assets/admin/DiagnosticsPanel.js:264
-msgid "Authorization Header"
-msgstr ""
-
-#: assets/admin/ConnectPanel.js:849
-#: assets/admin/DiagnosticsPanel.js:278
-msgid "Passed to PHP"
-msgstr ""
-
-#: assets/admin/ConnectPanel.js:851
-#: assets/admin/DiagnosticsPanel.js:280
-msgid "Blocked by Host"
-msgstr ""
-
-#: assets/admin/ConnectPanel.js:853
-#: assets/admin/DiagnosticsPanel.js:282
-msgid "Blocked Upstream"
-msgstr ""
-
-#: assets/admin/ConnectPanel.js:854
-#: assets/admin/DiagnosticsPanel.js:283
-msgid "Probe via Doctor"
-msgstr ""
-
-#: assets/admin/ConnectPanel.js:858
-#: assets/admin/DiagnosticsPanel.js:287
-msgid "Web server forwarded credentials to PHP successfully."
-msgstr ""
-
-#: assets/admin/ConnectPanel.js:863
-#: assets/admin/DiagnosticsPanel.js:292
-msgid "Host stripped the header. Fix via .htaccess or nginx config."
-msgstr ""
-
-#: assets/admin/ConnectPanel.js:868
-#: assets/admin/DiagnosticsPanel.js:297
-msgid "Blocked before reaching WordPress (e.g. firewall or site-wide basic auth)."
-msgstr ""
-
-#: assets/admin/ConnectPanel.js:872
-msgid "Click \"Test connection\" to probe live header transmission."
-msgstr ""
-
-#: assets/admin/ConnectPanel.js:889
-msgid "Trouble connecting or got a 401 Unauthorized error?"
-msgstr ""
-
-#: assets/admin/ConnectPanel.js:895
-msgid "Review web server configuration recipes, client quirks, and reverse proxy setup in the Diagnostics tab."
-msgstr ""
-
-#: assets/admin/ConnectPanel.js:908
-msgid "View Diagnostics & Troubleshooting"
+#: assets/admin/DashboardSidebar.js:210
+msgid "Tools and sample prompts"
 msgstr ""
 
 #: assets/admin/DiagnosticsPanel.js:41
@@ -1321,19 +1297,22 @@ msgstr ""
 msgid "Copied!"
 msgstr ""
 
-#: assets/admin/DiagnosticsPanel.js:45
-#: assets/admin/HostedSetup.js:205
-#: assets/admin/ProductCard.js:132
-#: assets/admin/ProductCard.js:214
-msgid "Copy"
-msgstr ""
-
 #: assets/admin/DiagnosticsPanel.js:122
 msgid "System Diagnostics & Connection Doctor"
 msgstr ""
 
 #: assets/admin/DiagnosticsPanel.js:128
 msgid "Checks whether your host environment meets core MCP requirements, tests live HTTP Authorization header transmission, and provides server configuration recipes."
+msgstr ""
+
+#: assets/admin/DiagnosticsPanel.js:144
+#: assets/admin/PasswordSetup.js:561
+msgid "Environment & Server Diagnostics"
+msgstr ""
+
+#: assets/admin/DiagnosticsPanel.js:151
+#: assets/admin/PasswordSetup.js:568
+msgid "Checks whether your host environment meets core MCP requirements"
 msgstr ""
 
 #: assets/admin/DiagnosticsPanel.js:165
@@ -1346,8 +1325,114 @@ msgstr ""
 msgid "Run Connection Doctor"
 msgstr ""
 
+#: assets/admin/DiagnosticsPanel.js:177
+#: assets/admin/PasswordSetup.js:578
+msgid "Environment Type"
+msgstr ""
+
+#: assets/admin/DiagnosticsPanel.js:190
+#: assets/admin/PasswordSetup.js:591
+msgid "Local environment active (WP_ENVIRONMENT_TYPE=local)."
+msgstr ""
+
 #: assets/admin/DiagnosticsPanel.js:195
 msgid "Non-local environment, served over HTTPS."
+msgstr ""
+
+#: assets/admin/DiagnosticsPanel.js:199
+#: assets/admin/PasswordSetup.js:595
+msgid "Non-local environment. Plain HTTP disables app passwords."
+msgstr ""
+
+#: assets/admin/DiagnosticsPanel.js:208
+#: assets/admin/PasswordSetup.js:604
+msgid "SSL / HTTPS"
+msgstr ""
+
+#: assets/admin/DiagnosticsPanel.js:218
+#: assets/admin/PasswordSetup.js:614
+msgid "Active (HTTPS)"
+msgstr ""
+
+#: assets/admin/DiagnosticsPanel.js:219
+#: assets/admin/PasswordSetup.js:615
+msgid "Inactive (HTTP)"
+msgstr ""
+
+#: assets/admin/DiagnosticsPanel.js:223
+#: assets/admin/PasswordSetup.js:619
+msgid "HTTPS is enabled for secure communication."
+msgstr ""
+
+#: assets/admin/DiagnosticsPanel.js:227
+#: assets/admin/PasswordSetup.js:623
+msgid "Plain HTTP. If behind an SSL proxy, forward X-Forwarded-Proto and configure wp-config.php."
+msgstr ""
+
+#: assets/admin/DiagnosticsPanel.js:236
+#: assets/admin/PasswordSetup.js:632
+msgid "Application Passwords"
+msgstr ""
+
+#: assets/admin/DiagnosticsPanel.js:246
+#: assets/admin/PasswordSetup.js:642
+msgid "Available"
+msgstr ""
+
+#: assets/admin/DiagnosticsPanel.js:247
+#: assets/admin/OauthPanel.js:481
+#: assets/admin/PasswordSetup.js:643
+msgid "Disabled"
+msgstr ""
+
+#: assets/admin/DiagnosticsPanel.js:251
+#: assets/admin/PasswordSetup.js:647
+msgid "Core application passwords are ready."
+msgstr ""
+
+#: assets/admin/DiagnosticsPanel.js:255
+#: assets/admin/PasswordSetup.js:651
+msgid "Disabled by WordPress. Requires HTTPS or WP_ENVIRONMENT_TYPE=local."
+msgstr ""
+
+#: assets/admin/DiagnosticsPanel.js:264
+#: assets/admin/PasswordSetup.js:660
+msgid "Authorization Header"
+msgstr ""
+
+#: assets/admin/DiagnosticsPanel.js:278
+#: assets/admin/PasswordSetup.js:674
+msgid "Passed to PHP"
+msgstr ""
+
+#: assets/admin/DiagnosticsPanel.js:280
+#: assets/admin/PasswordSetup.js:676
+msgid "Blocked by Host"
+msgstr ""
+
+#: assets/admin/DiagnosticsPanel.js:282
+#: assets/admin/PasswordSetup.js:678
+msgid "Blocked Upstream"
+msgstr ""
+
+#: assets/admin/DiagnosticsPanel.js:283
+#: assets/admin/PasswordSetup.js:679
+msgid "Probe via Doctor"
+msgstr ""
+
+#: assets/admin/DiagnosticsPanel.js:287
+#: assets/admin/PasswordSetup.js:683
+msgid "Web server forwarded credentials to PHP successfully."
+msgstr ""
+
+#: assets/admin/DiagnosticsPanel.js:292
+#: assets/admin/PasswordSetup.js:688
+msgid "Host stripped the header. Fix via .htaccess or nginx config."
+msgstr ""
+
+#: assets/admin/DiagnosticsPanel.js:297
+#: assets/admin/PasswordSetup.js:693
+msgid "Blocked before reaching WordPress (e.g. firewall or site-wide basic auth)."
 msgstr ""
 
 #: assets/admin/DiagnosticsPanel.js:301
@@ -1410,6 +1495,11 @@ msgstr ""
 #: assets/admin/DiagnosticsPanel.js:498
 #, js-format
 msgid "%d endpoints tested"
+msgstr ""
+
+#: assets/admin/DiagnosticsPanel.js:525
+#: assets/admin/PasswordSetup.js:534
+msgid "Fix:"
 msgstr ""
 
 #: assets/admin/DiagnosticsPanel.js:545
@@ -1574,6 +1664,51 @@ msgstr ""
 msgid "Nginx (PHP location block):"
 msgstr ""
 
+#. translators: 1: products that failed, 2: products tested.
+#: assets/admin/DiagnosticsPanel.js:996
+#, js-format
+msgid "%1$d of %2$d product failed the connection test."
+msgid_plural "%1$d of %2$d products failed the connection test."
+msgstr[0] ""
+msgstr[1] ""
+
+#: assets/admin/DiagnosticsPanel.js:1011
+msgid "Application passwords are off on this site, so apps that connect with a password cannot."
+msgstr ""
+
+#: assets/admin/DiagnosticsPanel.js:1021
+msgid "No product is on, so there is nothing to connect to."
+msgstr ""
+
+#: assets/admin/DiagnosticsPanel.js:1031
+msgid "Every product answered the connection test."
+msgstr ""
+
+#: assets/admin/DiagnosticsPanel.js:1041
+msgid "The site checks pass. Add an application password in Settings to test each product."
+msgstr ""
+
+#: assets/admin/DiagnosticsPanel.js:1050
+msgid "The site checks pass. Run the connection test to check each product."
+msgstr ""
+
+#: assets/admin/DiagnosticsPanel.js:1093
+msgid "Diagnostics"
+msgstr ""
+
+#: assets/admin/DiagnosticsPanel.js:1108
+#: assets/admin/PasswordSetup.js:493
+msgid "Testing…"
+msgstr ""
+
+#: assets/admin/DiagnosticsPanel.js:1109
+msgid "Re-run"
+msgstr ""
+
+#: assets/admin/DiagnosticsPanel.js:1117
+msgid "View details"
+msgstr ""
+
 #: assets/admin/discoveryTest.js:23
 msgid "The browser could not get an answer. Check the address, certificate, firewall and proxy in front of WordPress."
 msgstr ""
@@ -1646,20 +1781,12 @@ msgstr ""
 msgid "Connected: %s received its first call from the app."
 msgstr ""
 
-#: assets/admin/FirstCallCheck.js:71
-msgid "Waiting for the first call…"
-msgstr ""
-
 #: assets/admin/FirstCallCheck.js:72
 msgid "I’ve added it: wait for the first call"
 msgstr ""
 
 #: assets/admin/FirstCallCheck.js:81
 msgid "Ask the app this to make its first call:"
-msgstr ""
-
-#: assets/admin/FirstCallCheck.js:96
-msgid "No call arrived in 10 minutes. Check that the app shows the server as connected, then wait again."
 msgstr ""
 
 #. translators: 1: site host name, 2: blocked user agent, 3: time in UTC.
@@ -1701,12 +1828,12 @@ msgid "Claude called a tool"
 msgstr ""
 
 #: assets/admin/HostedSetup.js:145
-#: assets/admin/OauthPanel.js:569
+#: assets/admin/OauthPanel.js:582
 msgid "Testing discovery…"
 msgstr ""
 
 #: assets/admin/HostedSetup.js:146
-#: assets/admin/OauthPanel.js:573
+#: assets/admin/OauthPanel.js:586
 msgid "Test discovery"
 msgstr ""
 
@@ -1716,6 +1843,10 @@ msgstr ""
 
 #: assets/admin/HostedSetup.js:174
 msgid "OAuth is off. Turn it on in the OAuth tab before you connect. You can run the discovery test first."
+msgstr ""
+
+#: assets/admin/HostedSetup.js:185
+msgid "Open OAuth settings"
 msgstr ""
 
 #: assets/admin/HostedSetup.js:204
@@ -1802,341 +1933,342 @@ msgstr ""
 msgid "The arguments must be a JSON object, such as {\"id\": 1}."
 msgstr ""
 
-#: assets/admin/OauthPanel.js:34
+#: assets/admin/OauthPanel.js:35
 msgid "The site address (home URL) uses HTTPS."
 msgstr ""
 
-#: assets/admin/OauthPanel.js:38
+#: assets/admin/OauthPanel.js:39
 msgid "The WordPress address uses HTTPS."
 msgstr ""
 
-#: assets/admin/OauthPanel.js:39
+#: assets/admin/OauthPanel.js:40
 msgid "WordPress sees this page as loaded over HTTPS. Behind a proxy that ends HTTPS, set HTTPS for WordPress in wp-config.php."
 msgstr ""
 
-#: assets/admin/OauthPanel.js:43
+#: assets/admin/OauthPanel.js:44
 msgid "Pretty permalinks are on."
 msgstr ""
 
-#: assets/admin/OauthPanel.js:44
+#: assets/admin/OauthPanel.js:45
 msgid "The site is installed at the root of its domain."
 msgstr ""
 
-#: assets/admin/OauthPanel.js:48
+#: assets/admin/OauthPanel.js:49
 msgid "The site can reach its own sign-in discovery address."
 msgstr ""
 
-#: assets/admin/OauthPanel.js:52
+#: assets/admin/OauthPanel.js:53
 msgid "The site can reach its own token endpoint."
 msgstr ""
 
-#: assets/admin/OauthPanel.js:56
+#: assets/admin/OauthPanel.js:57
 msgid "A product’s MCP endpoint asks unsigned callers to sign in."
 msgstr ""
 
-#: assets/admin/OauthPanel.js:60
+#: assets/admin/OauthPanel.js:61
 msgid "The site names its real address when asked under another host name."
 msgstr ""
 
-#: assets/admin/OauthPanel.js:69
+#: assets/admin/OauthPanel.js:70
 msgid "Never"
 msgstr ""
 
-#: assets/admin/OauthPanel.js:76
+#: assets/admin/OauthPanel.js:84
 msgid "one address reached its limit of 10 registrations in 10 minutes."
 msgstr ""
 
-#: assets/admin/OauthPanel.js:80
+#: assets/admin/OauthPanel.js:88
 msgid "the site already holds 200 registered apps that were never used."
 msgstr ""
 
-#: assets/admin/OauthPanel.js:157
+#: assets/admin/OauthPanel.js:169
 msgid "The browser discovery test passed."
 msgstr ""
 
-#: assets/admin/OauthPanel.js:234
+#: assets/admin/OauthPanel.js:248
 msgid "OAuth is on."
 msgstr ""
 
-#: assets/admin/OauthPanel.js:235
+#: assets/admin/OauthPanel.js:249
 msgid "OAuth is off."
 msgstr ""
 
-#: assets/admin/OauthPanel.js:265
+#: assets/admin/OauthPanel.js:283
 msgid "Connection capability saved."
 msgstr ""
 
-#: assets/admin/OauthPanel.js:280
+#: assets/admin/OauthPanel.js:303
 msgid "Open registration is on."
 msgstr ""
 
-#: assets/admin/OauthPanel.js:281
+#: assets/admin/OauthPanel.js:304
 msgid "Open registration is off."
 msgstr ""
 
-#: assets/admin/OauthPanel.js:311
+#: assets/admin/OauthPanel.js:335
 msgid "Trust policy saved."
 msgstr ""
 
-#: assets/admin/OauthPanel.js:344
+#: assets/admin/OauthPanel.js:371
 msgid "Connection disconnected."
 msgstr ""
 
-#: assets/admin/OauthPanel.js:363
+#: assets/admin/OauthPanel.js:390
 msgid "All OAuth connections were disconnected."
 msgstr ""
 
-#: assets/admin/OauthPanel.js:387
+#: assets/admin/OauthPanel.js:414
 msgid "Retry"
 msgstr ""
 
-#: assets/admin/OauthPanel.js:395
-#: assets/admin/OauthPanel.js:435
+#: assets/admin/OauthPanel.js:422
+#: assets/admin/OauthPanel.js:462
 msgid "OAuth settings"
 msgstr ""
 
-#: assets/admin/OauthPanel.js:400
+#: assets/admin/OauthPanel.js:427
 msgid "Loading OAuth settings…"
 msgstr ""
 
-#: assets/admin/OauthPanel.js:455
+#: assets/admin/OauthPanel.js:468
 msgid "OAuth connections"
 msgstr ""
 
-#: assets/admin/OauthPanel.js:457
+#: assets/admin/OauthPanel.js:470
 msgid "Beta"
 msgstr ""
 
-#: assets/admin/OauthPanel.js:467
+#: assets/admin/OauthPanel.js:480
 msgid "Enabled"
 msgstr ""
 
-#: assets/admin/OauthPanel.js:472
+#: assets/admin/OauthPanel.js:485
 msgid "Allow approved AI apps to connect to this site through OAuth sign-in."
 msgstr ""
 
-#: assets/admin/OauthPanel.js:484
+#: assets/admin/OauthPanel.js:497
 msgid "Enable OAuth"
 msgstr ""
 
-#: assets/admin/OauthPanel.js:510
+#: assets/admin/OauthPanel.js:523
 msgid "OAuth is switched on but paused: the WordPress Address or Site Address in Settings → General is not https. Sign-ins and connected apps stop until both use https, then resume on their own."
 msgstr ""
 
-#: assets/admin/OauthPanel.js:521
+#: assets/admin/OauthPanel.js:534
 msgid "Turn off completely"
 msgstr ""
 
-#: assets/admin/OauthPanel.js:531
+#: assets/admin/OauthPanel.js:544
 msgid "OAuth is switched on, but this page reached WordPress over plain HTTP, so OAuth answers nothing over this connection. If the site sits behind a proxy that ends HTTPS, set HTTPS for WordPress in wp-config.php."
 msgstr ""
 
-#: assets/admin/OauthPanel.js:542
+#: assets/admin/OauthPanel.js:555
 msgid "OAuth stays off until these checks pass:"
 msgstr ""
 
-#: assets/admin/OauthPanel.js:556
+#: assets/admin/OauthPanel.js:569
 msgid "Only the checks the site runs against itself failed, and some hosts block those. Run the discovery test from this browser instead; if it passes, you can turn OAuth on anyway."
 msgstr ""
 
-#: assets/admin/OauthPanel.js:595
+#: assets/admin/OauthPanel.js:608
 msgid "Fix the other checks first: only the self-calling checks can be skipped."
 msgstr ""
 
-#: assets/admin/OauthPanel.js:607
+#: assets/admin/OauthPanel.js:620
 msgid "The browser discovery test passed. You can turn OAuth on even though the site cannot run its loopback checks."
 msgstr ""
 
-#: assets/admin/OauthPanel.js:621
+#: assets/admin/OauthPanel.js:634
 msgid "Turn on anyway"
 msgstr ""
 
-#: assets/admin/OauthPanel.js:632
+#: assets/admin/OauthPanel.js:645
 msgid "Self-checks skipped: loopback blocked."
 msgstr ""
 
 #. translators: %d: number of active connections.
-#: assets/admin/OauthPanel.js:647
+#: assets/admin/OauthPanel.js:660
 #, js-format
 msgid "Turning OAuth off disconnects %d active connection. Turning it on again does not bring it back."
 msgid_plural "Turning OAuth off disconnects %d active connections. Turning it on again does not bring them back."
 msgstr[0] ""
 msgstr[1] ""
 
-#: assets/admin/OauthPanel.js:663
+#: assets/admin/OauthPanel.js:676
 msgid "Confirm and turn off"
 msgstr ""
 
-#: assets/admin/OauthPanel.js:671
-#: assets/admin/OauthPanel.js:1030
-#: assets/admin/StorePanel.js:914
-#: assets/admin/StorePanel.js:964
+#: assets/admin/OauthPanel.js:684
+#: assets/admin/OauthPanel.js:1059
+#: assets/admin/PasswordSetup.js:855
+#: assets/admin/StorePanel.js:920
+#: assets/admin/StorePanel.js:976
 msgid "Cancel"
 msgstr ""
 
-#: assets/admin/OauthPanel.js:683
+#: assets/admin/OauthPanel.js:696
 msgid "Who can connect AI apps"
 msgstr ""
 
-#: assets/admin/OauthPanel.js:701
+#: assets/admin/OauthPanel.js:714
 msgid "Save capability"
 msgstr ""
 
-#: assets/admin/OauthPanel.js:708
+#: assets/admin/OauthPanel.js:721
 msgid "A WordPress capability. The default, manage_options, means administrators only."
 msgstr ""
 
-#: assets/admin/OauthPanel.js:719
+#: assets/admin/OauthPanel.js:740
 msgid "Every user who has this capability can connect an AI app that acts as them, with all of their permissions. A broad capability such as “read” lets every subscriber connect."
 msgstr ""
 
-#: assets/admin/OauthPanel.js:739
+#: assets/admin/OauthPanel.js:760
 msgid "Allow open registration (older apps)"
 msgstr ""
 
-#: assets/admin/OauthPanel.js:748
+#: assets/admin/OauthPanel.js:769
 msgid "Claude and ChatGPT identify themselves with a published app document and do not need this. Turn it on only for an app that asks to register first. Apps that already registered keep working while it is off."
 msgstr ""
 
-#: assets/admin/OauthPanel.js:758
+#: assets/admin/OauthPanel.js:779
 msgid "While this is on, anyone can register an app, up to 10 every 10 minutes from one address. Each sign-in still needs a user’s approval on the consent screen."
 msgstr ""
 
 #. translators: 1: date and time, 2: reason for the refusal.
-#: assets/admin/OauthPanel.js:771
+#: assets/admin/OauthPanel.js:792
 #, js-format
 msgid "Registrations were refused on %1$s: %2$s"
 msgstr ""
 
-#: assets/admin/OauthPanel.js:791
+#: assets/admin/OauthPanel.js:812
 msgid "Trust policy"
 msgstr ""
 
-#: assets/admin/OauthPanel.js:793
+#: assets/admin/OauthPanel.js:814
 msgid "Choose whether any client may request sign-in or restrict connections to specific callback origins and metadata URLs."
 msgstr ""
 
-#: assets/admin/OauthPanel.js:805
+#: assets/admin/OauthPanel.js:826
 msgid "Which apps may connect"
 msgstr ""
 
-#: assets/admin/OauthPanel.js:823
+#: assets/admin/OauthPanel.js:844
 msgid "Any registered app"
 msgstr ""
 
-#: assets/admin/OauthPanel.js:829
+#: assets/admin/OauthPanel.js:850
 msgid "Allowed users still review and approve each app on the consent screen."
 msgstr ""
 
-#: assets/admin/OauthPanel.js:851
+#: assets/admin/OauthPanel.js:872
 msgid "Only these apps"
 msgstr ""
 
-#: assets/admin/OauthPanel.js:857
+#: assets/admin/OauthPanel.js:878
 msgid "Allow only redirect origins and metadata URLs listed below."
 msgstr ""
 
-#: assets/admin/OauthPanel.js:871
+#: assets/admin/OauthPanel.js:892
 msgid "Allowed app origins, one per line"
 msgstr ""
 
-#: assets/admin/OauthPanel.js:892
+#: assets/admin/OauthPanel.js:913
 msgid "Allowed metadata URLs, one per line"
 msgstr ""
 
-#: assets/admin/OauthPanel.js:918
+#: assets/admin/OauthPanel.js:939
 msgid "Save trust policy"
 msgstr ""
 
-#: assets/admin/OauthPanel.js:930
+#: assets/admin/OauthPanel.js:959
 msgid "Saving this policy disconnects these apps:"
 msgstr ""
 
 #. translators: %d: number of connections.
-#: assets/admin/OauthPanel.js:942
+#: assets/admin/OauthPanel.js:971
 #, js-format
 msgid "(%d connection)"
 msgid_plural "(%d connections)"
 msgstr[0] ""
 msgstr[1] ""
 
-#: assets/admin/OauthPanel.js:961
+#: assets/admin/OauthPanel.js:990
 msgid "Confirm and save policy"
 msgstr ""
 
-#: assets/admin/OauthPanel.js:976
+#: assets/admin/OauthPanel.js:1005
 msgid "Connected apps"
 msgstr ""
 
-#: assets/admin/OauthPanel.js:982
+#: assets/admin/OauthPanel.js:1011
 msgid "Active OAuth connections granted on this site. Disconnecting revokes tokens immediately."
 msgstr ""
 
-#: assets/admin/OauthPanel.js:995
+#: assets/admin/OauthPanel.js:1024
 msgid "Disconnect all"
 msgstr ""
 
-#: assets/admin/OauthPanel.js:1007
+#: assets/admin/OauthPanel.js:1036
 msgid "Disconnect every connected app, for every user?"
 msgstr ""
 
-#: assets/admin/OauthPanel.js:1019
+#: assets/admin/OauthPanel.js:1048
 msgid "Confirm disconnect all"
 msgstr ""
 
-#: assets/admin/OauthPanel.js:1038
+#: assets/admin/OauthPanel.js:1067
 msgid "No connected apps."
 msgstr ""
 
-#: assets/admin/OauthPanel.js:1045
+#: assets/admin/OauthPanel.js:1074
 msgid "App"
 msgstr ""
 
-#: assets/admin/OauthPanel.js:1047
+#: assets/admin/OauthPanel.js:1076
 msgid "Identity"
 msgstr ""
 
-#: assets/admin/OauthPanel.js:1049
+#: assets/admin/OauthPanel.js:1078
 msgid "User"
 msgstr ""
 
-#: assets/admin/OauthPanel.js:1051
+#: assets/admin/OauthPanel.js:1080
 #: assets/admin/ToolTester.js:248
 #: assets/admin/ToolTester.js:267
 msgid "Product"
 msgstr ""
 
-#: assets/admin/OauthPanel.js:1057
+#: assets/admin/OauthPanel.js:1086
 msgid "Last used"
 msgstr ""
 
-#: assets/admin/OauthPanel.js:1061
+#: assets/admin/OauthPanel.js:1090
 msgid "Actions"
 msgstr ""
 
-#: assets/admin/OauthPanel.js:1095
+#: assets/admin/OauthPanel.js:1124
 msgid "This user no longer exists. Disconnect the app."
 msgstr ""
 
-#: assets/admin/OauthPanel.js:1100
+#: assets/admin/OauthPanel.js:1129
 msgid "This user may no longer connect apps, so the app is refused. Disconnect it."
 msgstr ""
 
-#: assets/admin/OauthPanel.js:1132
+#: assets/admin/OauthPanel.js:1161
 msgid "Self-registered; the publisher is not verified."
 msgstr ""
 
-#: assets/admin/OauthPanel.js:1143
+#: assets/admin/OauthPanel.js:1172
 msgid "Deleted user"
 msgstr ""
 
 #. translators: %s: app name.
-#: assets/admin/OauthPanel.js:1163
+#: assets/admin/OauthPanel.js:1192
 #, js-format
 msgid "Disconnect %s"
 msgstr ""
 
-#: assets/admin/OauthPanel.js:1168
+#: assets/admin/OauthPanel.js:1197
 msgid "Disconnect"
 msgstr ""
 
@@ -2236,6 +2368,134 @@ msgstr ""
 msgid "Tools available"
 msgstr ""
 
+#. translators: %s: the name of the AI client the password is for.
+#: assets/admin/PasswordSetup.js:183
+#, js-format
+msgid "Shaped Kit MCP - %s"
+msgstr ""
+
+#: assets/admin/PasswordSetup.js:207
+#: assets/admin/PasswordSetup.js:756
+msgid "Shaped Kit application passwords revoked."
+msgstr ""
+
+#: assets/admin/PasswordSetup.js:297
+msgid "Creating…"
+msgstr ""
+
+#: assets/admin/PasswordSetup.js:298
+#: assets/admin/PasswordSetup.js:797
+msgid "Create application password"
+msgstr ""
+
+#: assets/admin/PasswordSetup.js:305
+msgid "Delete every password Shaped Kit made for your user, including the one saved in this browser. Passwords you made yourself are not touched."
+msgstr ""
+
+#: assets/admin/PasswordSetup.js:311
+msgid "Revoking…"
+msgstr ""
+
+#: assets/admin/PasswordSetup.js:312
+#: assets/admin/PasswordSetup.js:806
+msgid "Revoke all Shaped Kit passwords"
+msgstr ""
+
+#: assets/admin/PasswordSetup.js:324
+#: assets/admin/PasswordSetup.js:819
+msgid "Manage passwords"
+msgstr ""
+
+#. translators: %s: the name the password was given.
+#: assets/admin/PasswordSetup.js:339
+#, js-format
+msgid "Created \"%s\". WordPress shows this password only once, so copy the text below now."
+msgstr ""
+
+#: assets/admin/PasswordSetup.js:363
+msgid "Username"
+msgstr ""
+
+#: assets/admin/PasswordSetup.js:375
+msgid "Application password"
+msgstr ""
+
+#: assets/admin/PasswordSetup.js:398
+msgid "Hide"
+msgstr ""
+
+#: assets/admin/PasswordSetup.js:399
+msgid "Show"
+msgstr ""
+
+#: assets/admin/PasswordSetup.js:405
+msgid "Remove the password from this page and this browser"
+msgstr ""
+
+#: assets/admin/PasswordSetup.js:411
+msgid "Clear"
+msgstr ""
+
+#. translators: %d: hours the password stays in this browser.
+#: assets/admin/PasswordSetup.js:423
+#, js-format
+msgid "Saved in this browser for up to %d hour, so a refresh keeps it. Clear removes it now."
+msgid_plural "Saved in this browser for up to %d hours, so a refresh keeps it. Clear removes it now."
+msgstr[0] ""
+msgstr[1] ""
+
+#: assets/admin/PasswordSetup.js:444
+msgid "Local site with a self-signed certificate (turns off TLS checks for this client)"
+msgstr ""
+
+#: assets/admin/PasswordSetup.js:475
+msgid "Copy snippet"
+msgstr ""
+
+#: assets/admin/PasswordSetup.js:483
+msgid "Download as file"
+msgstr ""
+
+#: assets/admin/PasswordSetup.js:494
+msgid "Test connection"
+msgstr ""
+
+#. translators: 1: downloaded file name, 2: the client's own configuration file
+#: assets/admin/PasswordSetup.js:501
+#, js-format
+msgid "The file %1$s holds only these servers. Merge them into %2$s; do not replace that file, or its other servers and settings are lost. It contains your application password: delete it once merged."
+msgstr ""
+
+#: assets/admin/PasswordSetup.js:697
+msgid "Click \"Test connection\" to probe live header transmission."
+msgstr ""
+
+#: assets/admin/PasswordSetup.js:780
+msgid "Application passwords"
+msgstr ""
+
+#: assets/admin/PasswordSetup.js:782
+msgid "Apps that cannot sign in connect with an application password. Each one stays valid until you revoke it, so make one per app."
+msgstr ""
+
+#: assets/admin/PasswordSetup.js:836
+msgid "Revoke every password Shaped Kit made for your user? Apps using them stop working until they get a new one. Passwords you made yourself are not touched."
+msgstr ""
+
+#: assets/admin/PasswordSetup.js:847
+msgid "Confirm revoke all"
+msgstr ""
+
+#. translators: 1: the name the password was given, 2: the user it belongs to.
+#: assets/admin/PasswordSetup.js:865
+#, js-format
+msgid "Created \"%1$s\" for %2$s. WordPress shows this password only once, so copy it now. This browser keeps it for a few hours for the connect steps and Try a tool."
+msgstr ""
+
+#: assets/admin/PasswordSetup.js:877
+msgid "New application password"
+msgstr ""
+
 #: assets/admin/ProductCard.js:60
 #: assets/admin/ProductCard.js:174
 msgid "Pro"
@@ -2263,10 +2523,6 @@ msgstr ""
 msgid "MCP endpoint address"
 msgstr ""
 
-#: assets/admin/ProductCard.js:138
-msgid "Tools"
-msgstr ""
-
 #: assets/admin/ProductCard.js:149
 msgid "Hide tools list"
 msgstr ""
@@ -2291,10 +2547,6 @@ msgstr ""
 
 #: assets/admin/ProductCard.js:200
 msgid "Example prompts for AI:"
-msgstr ""
-
-#: assets/admin/ProductCard.js:209
-msgid "Copy prompt"
 msgstr ""
 
 #: assets/admin/ProductCard.js:223
@@ -2561,108 +2813,108 @@ msgstr ""
 msgid "Sign-in: the client opens this site’s sign-in and approval page."
 msgstr ""
 
-#: assets/admin/StorePanel.js:53
+#: assets/admin/StorePanel.js:54
 msgid "License active"
 msgstr ""
 
-#: assets/admin/StorePanel.js:56
+#: assets/admin/StorePanel.js:57
 msgid "License expired"
 msgstr ""
 
-#: assets/admin/StorePanel.js:58
+#: assets/admin/StorePanel.js:59
 msgid "License not active"
 msgstr ""
 
 #. translators: %s: version number.
-#: assets/admin/StorePanel.js:73
-#: assets/admin/StorePanel.js:82
+#: assets/admin/StorePanel.js:74
+#: assets/admin/StorePanel.js:83
 #, js-format
 msgid "v%s"
 msgstr ""
 
 #. translators: %s: installed Pro version number.
-#: assets/admin/StorePanel.js:81
+#: assets/admin/StorePanel.js:82
 #, js-format
 msgid "Pro v%s"
 msgstr ""
 
 #. translators: 1: installed version label, 2: version number of the available update.
-#: assets/admin/StorePanel.js:85
+#: assets/admin/StorePanel.js:86
 #, js-format
 msgid "%1$s → v%2$s"
 msgstr ""
 
 #. translators: %d: number of AI tools the product offers.
-#: assets/admin/StorePanel.js:100
+#: assets/admin/StorePanel.js:101
 #, js-format
 msgid "AI tools · %d ›"
 msgstr ""
 
-#: assets/admin/StorePanel.js:101
+#: assets/admin/StorePanel.js:102
 msgid "AI tools · off ›"
 msgstr ""
 
 #. translators: %s: required PHP version.
-#: assets/admin/StorePanel.js:129
+#: assets/admin/StorePanel.js:130
 #, js-format
 msgid "Needs PHP %s"
 msgstr ""
 
 #. translators: %s: required WordPress version.
-#: assets/admin/StorePanel.js:132
+#: assets/admin/StorePanel.js:133
 #, js-format
 msgid "Needs WordPress %s"
 msgstr ""
 
 #. translators: %s: comma-separated names of required plugins that are not active.
-#: assets/admin/StorePanel.js:135
+#: assets/admin/StorePanel.js:136
 #, js-format
 msgid "Needs %s"
 msgstr ""
 
-#: assets/admin/StorePanel.js:144
+#: assets/admin/StorePanel.js:145
 msgid "WordPress"
 msgstr ""
 
-#: assets/admin/StorePanel.js:145
+#: assets/admin/StorePanel.js:146
 msgid "WooCommerce"
 msgstr ""
 
-#: assets/admin/StorePanel.js:145
+#: assets/admin/StorePanel.js:146
 msgid "needs the WooCommerce plugin"
 msgstr ""
 
 #. translators: %s: product slug
-#: assets/admin/StorePanel.js:312
-#: assets/admin/StorePanel.js:351
+#: assets/admin/StorePanel.js:322
+#: assets/admin/StorePanel.js:358
 #, js-format
 msgid "Successfully installed and activated %s."
 msgstr ""
 
-#: assets/admin/StorePanel.js:329
+#: assets/admin/StorePanel.js:337
 msgid "Product activated successfully."
 msgstr ""
 
 #. translators: %s: beta version
-#: assets/admin/StorePanel.js:378
+#: assets/admin/StorePanel.js:384
 #, js-format
 msgid "Successfully installed %s beta build."
 msgstr ""
 
-#: assets/admin/StorePanel.js:393
+#: assets/admin/StorePanel.js:399
 msgid "Loading catalog…"
 msgstr ""
 
-#: assets/admin/StorePanel.js:571
+#: assets/admin/StorePanel.js:577
 msgid "Manage, install, and update official ShapedPlugin tools with cryptographic verification."
 msgstr ""
 
-#: assets/admin/StorePanel.js:585
+#: assets/admin/StorePanel.js:591
 msgid "· built-in list"
 msgstr ""
 
 #. translators: %s: when the product list was last synced, for example "5 minutes ago".
-#: assets/admin/StorePanel.js:590
+#: assets/admin/StorePanel.js:596
 #, js-format
 msgid "· synced %s"
 msgstr ""
@@ -2812,10 +3064,6 @@ msgstr ""
 msgid "Settings for %s"
 msgstr ""
 
-#: assets/admin/StorePanel.js:866
-msgid "Settings"
-msgstr ""
-
 #: assets/admin/StorePanel.js:890
 msgid "Paste your license key to verify and install your Pro plugin over secure HTTPS directly from ShapedPlugin."
 msgstr ""
@@ -2824,33 +3072,33 @@ msgstr ""
 msgid "License Key"
 msgstr ""
 
-#: assets/admin/StorePanel.js:922
+#: assets/admin/StorePanel.js:928
 msgid "Verifying & Installing…"
 msgstr ""
 
-#: assets/admin/StorePanel.js:922
+#: assets/admin/StorePanel.js:928
 msgid "Verify & Install"
 msgstr ""
 
 #. translators: %s: beta version number.
-#: assets/admin/StorePanel.js:936
+#: assets/admin/StorePanel.js:942
 #, js-format
 msgid "Install Beta: %s"
 msgstr ""
 
-#: assets/admin/StorePanel.js:939
+#: assets/admin/StorePanel.js:945
 msgid "Beta versions contain early preview features. They are strictly excluded from automated WordPress background updates. Note: database downgrades to older versions are not supported."
 msgstr ""
 
-#: assets/admin/StorePanel.js:945
+#: assets/admin/StorePanel.js:951
 msgid "Pro License Key"
 msgstr ""
 
-#: assets/admin/StorePanel.js:972
+#: assets/admin/StorePanel.js:984
 msgid "Installing Beta…"
 msgstr ""
 
-#: assets/admin/StorePanel.js:972
+#: assets/admin/StorePanel.js:984
 msgid "I Understand, Install Beta"
 msgstr ""
 
@@ -4147,7 +4395,7 @@ msgid "Try a tool"
 msgstr ""
 
 #: assets/admin/ToolTester.js:237
-msgid "Calls a tool the way an AI client would and shows the raw answer. Use the username and password above. A tool that changes data will change it."
+msgid "Calls a tool the way an AI client would and shows the raw answer, signed in with the application password this browser keeps. A tool that changes data will change it."
 msgstr ""
 
 #: assets/admin/ToolTester.js:294

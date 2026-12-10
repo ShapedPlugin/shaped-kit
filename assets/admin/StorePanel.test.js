@@ -20,6 +20,10 @@ jest.mock( './api', () => ( {
 	installBetaProduct: jest.fn(),
 } ) );
 
+// Action results are toasts; here only what was said, and of which kind, matters.
+const mockToast = { success: jest.fn(), error: jest.fn() };
+jest.mock( './Toast', () => ( { useToast: () => ( { toast: mockToast } ) } ) );
+
 let container;
 let root;
 
@@ -142,6 +146,8 @@ beforeEach( () => {
 	activateProduct.mockReset();
 	installProProduct.mockReset();
 	installBetaProduct.mockReset();
+	mockToast.success.mockReset();
+	mockToast.error.mockReset();
 } );
 
 afterEach( () => {
@@ -252,7 +258,7 @@ describe( 'StorePanel Component (Unified Products Hub)', () => {
 		expect( view.textContent ).toBe( 'View updates' );
 	} );
 
-	test( 'announces an install error as an alert and a success as a status', async () => {
+	test( 'an install error is an error toast and a success a success toast, with nothing left in the panel', async () => {
 		fetchStoreCatalog.mockResolvedValue( mockCatalog );
 		installFreeProduct.mockRejectedValueOnce( new Error( 'A folder named "location-weather" already exists.' ) );
 		await mount();
@@ -264,18 +270,64 @@ describe( 'StorePanel Component (Unified Products Hub)', () => {
 			installBtn.click();
 		} );
 
-		const alert = container.querySelector( '[role="alert"]' );
-		expect( alert ).toBeTruthy();
-		expect( alert.textContent ).toContain( 'already exists' );
-		expect( container.querySelector( '[role="status"]' ) ).toBeNull();
+		expect( mockToast.error ).toHaveBeenCalledWith( 'A folder named "location-weather" already exists.' );
+		expect( container.querySelector( '[role="alert"]' ) ).toBeNull();
 
 		installFreeProduct.mockResolvedValueOnce( { slug: 'location-weather' } );
 		await act( async () => {
 			installBtn.click();
 		} );
 
+		expect( mockToast.success ).toHaveBeenCalledWith( 'Successfully installed and activated location-weather.' );
+		expect( container.querySelector( '[role="status"]' ) ).toBeNull();
+	} );
+
+	test( 'activate results are toasts', async () => {
+		fetchStoreCatalog.mockResolvedValue(
+			familyCatalog( {}, { installed: false, active: false, active_version: null, has_license: false, license_status: 'none' } )
+		);
+		await mount();
+		const activateBtn = () => Array.from( container.querySelectorAll( 'button' ) ).find(
+			( btn ) => btn.textContent.trim() === 'Activate'
+		);
+
+		activateProduct.mockRejectedValueOnce( new Error( 'Could not activate.' ) );
+		await act( async () => {
+			activateBtn().click();
+		} );
+		expect( mockToast.error ).toHaveBeenCalledWith( 'Could not activate.' );
+
+		activateProduct.mockResolvedValueOnce( {} );
+		await act( async () => {
+			activateBtn().click();
+		} );
+		expect( mockToast.success ).toHaveBeenCalledWith( 'Product activated successfully.' );
+	} );
+
+	test( 'a list that never loaded is said in the panel; a later failed refresh is a toast and the list stays', async () => {
+		fetchStoreCatalog.mockRejectedValueOnce( new Error( 'Catalog unreachable.' ) );
+		await mount();
+		expect( container.querySelector( '[role="alert"]' ).textContent ).toContain( 'Catalog unreachable.' );
+		expect( mockToast.error ).not.toHaveBeenCalled();
+
+		const refreshBtn = () => Array.from( container.querySelectorAll( 'button' ) ).find(
+			( btn ) => btn.textContent.includes( 'Refresh' )
+		);
+		fetchStoreCatalog.mockResolvedValueOnce( mockCatalog );
+		await act( async () => {
+			refreshBtn().click();
+		} );
 		expect( container.querySelector( '[role="alert"]' ) ).toBeNull();
-		expect( container.querySelector( '[role="status"]' ).textContent ).toContain( 'location-weather' );
+		const rows = container.querySelectorAll( '.shaped-kit-hub-row' ).length;
+		expect( rows ).toBeGreaterThan( 0 );
+
+		fetchStoreCatalog.mockRejectedValueOnce( new Error( 'Still unreachable.' ) );
+		await act( async () => {
+			refreshBtn().click();
+		} );
+		expect( mockToast.error ).toHaveBeenCalledWith( 'Still unreachable.' );
+		expect( container.querySelector( '[role="alert"]' ) ).toBeNull();
+		expect( container.querySelectorAll( '.shaped-kit-hub-row' ) ).toHaveLength( rows );
 	} );
 
 	test( 'every row action names its plugin for screen readers', async () => {
@@ -458,6 +510,62 @@ describe( 'StorePanel Component (Unified Products Hub)', () => {
 		} );
 
 		expect( installProProduct ).toHaveBeenCalledWith( 'location-weather-pro', 'TEST-KEY-12345' );
+		expect( mockToast.success ).toHaveBeenCalledWith( 'Successfully installed and activated location-weather-pro.' );
+		expect( container.querySelector( '.shaped-kit-modal' ) ).toBeNull();
+	} );
+
+	test( 'a refused Pro install is said inside the modal, which the toasts cannot reach, and goes when it closes', async () => {
+		fetchStoreCatalog.mockResolvedValue(
+			familyCatalog( { active: true }, { installed: false, active: false, active_version: null, has_license: false, license_status: 'none' } )
+		);
+		await mount();
+		const proBtn = Array.from( container.querySelectorAll( 'button' ) ).find(
+			( btn ) => btn.textContent.trim() === 'Install Pro'
+		);
+		await act( async () => {
+			proBtn.click();
+		} );
+		await act( async () => {
+			setInputValue( container.querySelector( '#shaped-kit-license-key-input' ), 'BAD-KEY' );
+		} );
+		installProProduct.mockRejectedValueOnce( new Error( 'The license key is not valid.' ) );
+		const modalButton = ( label ) => Array.from( container.querySelectorAll( '.shaped-kit-modal button' ) ).find(
+			( btn ) => btn.textContent.trim() === label
+		);
+		await act( async () => {
+			modalButton( 'Verify & Install' ).click();
+		} );
+
+		const modal = container.querySelector( '.shaped-kit-modal' );
+		expect( modal.querySelector( '[role="alert"]' ).textContent ).toBe( 'The license key is not valid.' );
+		expect( mockToast.error ).not.toHaveBeenCalled();
+
+		await act( async () => {
+			modalButton( 'Cancel' ).click();
+		} );
+		await act( async () => {
+			proBtn.click();
+		} );
+		expect( container.querySelector( '.shaped-kit-modal [role="alert"]' ) ).toBeNull();
+	} );
+
+	test( 'a failed beta install is said inside the beta modal, not as a toast', async () => {
+		fetchStoreCatalog.mockResolvedValue( mockCatalog );
+		await mount();
+		await act( async () => {
+			Array.from( container.querySelectorAll( 'button' ) ).find( ( btn ) => btn.textContent.trim() === 'Try beta' ).click();
+		} );
+		installBetaProduct.mockRejectedValueOnce( new Error( 'The beta package failed its check.' ) );
+		await act( async () => {
+			Array.from( container.querySelectorAll( '.shaped-kit-modal button' ) )
+				.find( ( btn ) => btn.textContent.trim() === 'I Understand, Install Beta' )
+				.click();
+		} );
+
+		expect( container.querySelector( '.shaped-kit-modal [role="alert"]' ).textContent ).toBe(
+			'The beta package failed its check.'
+		);
+		expect( mockToast.error ).not.toHaveBeenCalled();
 	} );
 
 	test( 'opens beta warning modal on beta button click', async () => {

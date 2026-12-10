@@ -5,7 +5,7 @@
  * Authorization header transmission, paired with setup recipes for web servers, proxies, and AI clients.
  */
 import { useState, useRef, useMemo } from '@wordpress/element';
-import { __, sprintf } from '@wordpress/i18n';
+import { __, _n, sprintf } from '@wordpress/i18n';
 import { resultTone, summariseHeader, testConnection } from './connectionTest';
 import { storageKeyFor, loadPassword } from './passwordStore';
 
@@ -967,6 +967,158 @@ const DiagnosticsPanel = ( { overview, onNavigateTab } ) => {
 				</div>
 			</section>
 		</div>
+	);
+};
+
+/**
+ * The Dashboard's one-line diagnostics verdict, worst case first.
+ *
+ * @param {Object}        overview Dashboard overview data.
+ * @param {Object[]|null} results  Answers from `testConnection()`, or null before a test.
+ * @return {{tone: string, text: string}} Tone (`good`, `off`, `warn`, `bad`) and sentence.
+ */
+export const diagnosticsVerdict = ( overview, results ) => {
+	const support = overview?.app_password || {};
+	const env = overview?.environment || {};
+	const enabled = ( overview?.products || [] ).filter(
+		( product ) => product.enabled && product.endpoint_url
+	);
+	const list = results || [];
+	const failed = list.filter(
+		( result ) => 'bad' === resultTone( result.state )
+	).length;
+
+	if ( failed ) {
+		return {
+			tone: 'bad',
+			text: sprintf(
+				/* translators: 1: products that failed, 2: products tested. */
+				_n(
+					'%1$d of %2$d product failed the connection test.',
+					'%1$d of %2$d products failed the connection test.',
+					list.length,
+					'shaped-kit'
+				),
+				failed,
+				list.length
+			),
+		};
+	}
+
+	if ( ! ( env.app_passwords_available ?? support.available ) ) {
+		return {
+			tone: 'warn',
+			text: __(
+				'Application passwords are off on this site, so apps that connect with a password cannot.',
+				'shaped-kit'
+			),
+		};
+	}
+
+	if ( ! enabled.length ) {
+		return {
+			tone: 'warn',
+			text: __(
+				'No product is on, so there is nothing to connect to.',
+				'shaped-kit'
+			),
+		};
+	}
+
+	if ( list.length && list.every( ( result ) => 'ok' === result.state ) ) {
+		return {
+			tone: 'good',
+			text: __(
+				'Every product answered the connection test.',
+				'shaped-kit'
+			),
+		};
+	}
+
+	if ( list.length ) {
+		return {
+			tone: 'off',
+			text: __(
+				'The site checks pass. Add an application password in Settings to test each product.',
+				'shaped-kit'
+			),
+		};
+	}
+
+	return {
+		tone: 'off',
+		text: __(
+			'The site checks pass. Run the connection test to check each product.',
+			'shaped-kit'
+		),
+	};
+};
+
+/**
+ * Dashboard card: the verdict, Re-run, and a link to the full diagnostics. The test runs only when asked,
+ * with the password this browser keeps (`passwordStore`), and only against this site's endpoints.
+ *
+ * @param {Object}   props                 Props.
+ * @param {Object}   props.overview        Dashboard overview data.
+ * @param {Function} [props.onNavigateTab] Tab navigation callback.
+ * @return {Element} The card.
+ */
+export const DiagnosticsSummary = ( { overview, onNavigateTab } ) => {
+	const [ results, setResults ] = useState( null );
+	const [ testing, setTesting ] = useState( false );
+
+	const run = () => {
+		const support = overview?.app_password || {};
+		const kept = loadPassword( storageKeyFor( support.user_login || '' ) );
+		const credentials = {
+			username: support.user_login || '',
+			password: kept.password || '',
+		};
+		const enabled = ( overview?.products || [] ).filter(
+			( product ) => product.enabled && product.endpoint_url
+		);
+		// Re-run stays disabled until this run ends, so runs never overlap.
+		setTesting( true );
+		Promise.all(
+			enabled.map( ( product ) => testConnection( product, credentials ) )
+		)
+			.then( setResults )
+			.finally( () => setTesting( false ) );
+	};
+
+	const verdict = diagnosticsVerdict( overview, results );
+
+	return (
+		<section className="shaped-kit-card shaped-kit-diagnostics-summary">
+			<h2>{ __( 'Diagnostics', 'shaped-kit' ) }</h2>
+			<p
+				className={ `shaped-kit-notice shaped-kit-notice-${ verdict.tone }` }
+				role="status"
+			>
+				{ verdict.text }
+			</p>
+			<div className="shaped-kit-diagnostics-summary-actions">
+				<button
+					type="button"
+					className="button"
+					onClick={ run }
+					disabled={ testing }
+				>
+					{ testing
+						? __( 'Testing…', 'shaped-kit' )
+						: __( 'Re-run', 'shaped-kit' ) }
+				</button>
+				{ onNavigateTab && (
+					<button
+						type="button"
+						className="button-link"
+						onClick={ () => onNavigateTab( 'settings' ) }
+					>
+						{ __( 'View details', 'shaped-kit' ) }
+					</button>
+				) }
+			</div>
+		</section>
 	);
 };
 
