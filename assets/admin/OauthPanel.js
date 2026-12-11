@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from '@wordpress/element';
+import { useCallback, useEffect, useId, useState } from '@wordpress/element';
 import { __, _n, sprintf } from '@wordpress/i18n';
 import {
 	disconnectAllOauthConnections,
@@ -109,6 +109,7 @@ const appName = ( app ) =>
 	app.client_name || app.client_id || __( 'Unknown app', 'shaped-kit' );
 
 const OauthPanel = () => {
+	const fieldId = useId();
 	const [ settings, setSettings ] = useState( null );
 	const [ policy, setPolicy ] = useState( null );
 	const [ connections, setConnections ] = useState( [] );
@@ -826,12 +827,16 @@ const OauthPanel = () => {
 								{ __( 'Which apps may connect', 'shaped-kit' ) }
 							</legend>
 							<div className="shaped-kit-oauth-radio-grid">
+								{ /* The label's text is in its <strong>, deeper than the rule looks. */ }
+								{ /* eslint-disable-next-line jsx-a11y/label-has-associated-control */ }
 								<label
 									className={ `shaped-kit-oauth-radio-card ${
 										mode === 'any' ? 'is-selected' : ''
 									}` }
+									htmlFor={ `${ fieldId }-mode-any` }
 								>
 									<input
+										id={ `${ fieldId }-mode-any` }
 										type="radio"
 										name="shaped-kit-oauth-mode"
 										checked={ mode === 'any' }
@@ -854,12 +859,15 @@ const OauthPanel = () => {
 										</span>
 									</span>
 								</label>
+								{ /* eslint-disable-next-line jsx-a11y/label-has-associated-control */ }
 								<label
 									className={ `shaped-kit-oauth-radio-card ${
 										mode === 'only' ? 'is-selected' : ''
 									}` }
+									htmlFor={ `${ fieldId }-mode-only` }
 								>
 									<input
+										id={ `${ fieldId }-mode-only` }
 										type="radio"
 										name="shaped-kit-oauth-mode"
 										checked={ mode === 'only' }

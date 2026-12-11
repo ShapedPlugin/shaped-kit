@@ -6,7 +6,8 @@
  */
 import { useState, useRef, useMemo } from '@wordpress/element';
 import { __, _n, sprintf } from '@wordpress/i18n';
-import { resultTone, summariseHeader, testConnection } from './connectionTest';
+import { resultTone, testConnection } from './connectionTest';
+import { EnvironmentGrid } from './PasswordSetup';
 import { storageKeyFor, loadPassword } from './passwordStore';
 
 /**
@@ -21,7 +22,7 @@ const CodeSnippet = ( { code } ) => {
 
 	const handleCopy = async () => {
 		try {
-			await navigator.clipboard.writeText( code );
+			await window.navigator.clipboard.writeText( code );
 			setCopied( true );
 			setTimeout( () => setCopied( false ), 2000 );
 		} catch ( e ) {
@@ -70,11 +71,6 @@ const DiagnosticsPanel = ( { overview, onNavigateTab } ) => {
 	const isTesting = pendingTests > 0;
 
 	const env = overview?.environment || {};
-	const envType = env.type || 'production';
-	const isSsl = Boolean( env.is_ssl );
-	const appPasswordsAvailable = Boolean(
-		env.app_passwords_available ?? support?.available
-	);
 
 	const allEnabledProducts = useMemo(
 		() =>
@@ -83,11 +79,6 @@ const DiagnosticsPanel = ( { overview, onNavigateTab } ) => {
 			),
 		[ overview ]
 	);
-
-	const headerState = summariseHeader( results );
-	const authHeaderPassed = headerState === 'passed';
-	const authHeaderBlocked = headerState === 'blocked';
-	const authHeaderIntercepted = headerState === 'intercepted';
 
 	const runDiagnostics = () => {
 		const run = ++latestTest.current;
@@ -171,140 +162,15 @@ const DiagnosticsPanel = ( { overview, onNavigateTab } ) => {
 						</div>
 					</div>
 
-					<div className="shaped-kit-environment-grid">
-						<div className="shaped-kit-env-item">
-							<span className="shaped-kit-env-label">
-								{ __( 'Environment Type', 'shaped-kit' ) }
-							</span>
-							<span
-								className={ `shaped-kit-env-badge ${
-									envType === 'local'
-										? 'shaped-kit-env-badge-local'
-										: 'shaped-kit-env-badge-neutral'
-								}` }
-							>
-								{ envType }
-							</span>
-							<span className="shaped-kit-env-desc">
-								{ envType === 'local'
-									? __(
-											'Local environment active (WP_ENVIRONMENT_TYPE=local).',
-											'shaped-kit'
-									  )
-									: isSsl
-									? __(
-											'Non-local environment, served over HTTPS.',
-											'shaped-kit'
-									  )
-									: __(
-											'Non-local environment. Plain HTTP disables app passwords.',
-											'shaped-kit'
-									  ) }
-							</span>
-						</div>
-
-						<div className="shaped-kit-env-item">
-							<span className="shaped-kit-env-label">
-								{ __( 'SSL / HTTPS', 'shaped-kit' ) }
-							</span>
-							<span
-								className={ `shaped-kit-env-badge ${
-									isSsl
-										? 'shaped-kit-env-badge-good'
-										: 'shaped-kit-env-badge-warn'
-								}` }
-							>
-								{ isSsl
-									? __( 'Active (HTTPS)', 'shaped-kit' )
-									: __( 'Inactive (HTTP)', 'shaped-kit' ) }
-							</span>
-							<span className="shaped-kit-env-desc">
-								{ isSsl
-									? __(
-											'HTTPS is enabled for secure communication.',
-											'shaped-kit'
-									  )
-									: __(
-											'Plain HTTP. If behind an SSL proxy, forward X-Forwarded-Proto and configure wp-config.php.',
-											'shaped-kit'
-									  ) }
-							</span>
-						</div>
-
-						<div className="shaped-kit-env-item">
-							<span className="shaped-kit-env-label">
-								{ __( 'Application Passwords', 'shaped-kit' ) }
-							</span>
-							<span
-								className={ `shaped-kit-env-badge ${
-									appPasswordsAvailable
-										? 'shaped-kit-env-badge-good'
-										: 'shaped-kit-env-badge-bad'
-								}` }
-							>
-								{ appPasswordsAvailable
-									? __( 'Available', 'shaped-kit' )
-									: __( 'Disabled', 'shaped-kit' ) }
-							</span>
-							<span className="shaped-kit-env-desc">
-								{ appPasswordsAvailable
-									? __(
-											'Core application passwords are ready.',
-											'shaped-kit'
-									  )
-									: __(
-											'Disabled by WordPress. Requires HTTPS or WP_ENVIRONMENT_TYPE=local.',
-											'shaped-kit'
-									  ) }
-							</span>
-						</div>
-
-						<div className="shaped-kit-env-item">
-							<span className="shaped-kit-env-label">
-								{ __( 'Authorization Header', 'shaped-kit' ) }
-							</span>
-							<span
-								className={ `shaped-kit-env-badge ${
-									authHeaderPassed
-										? 'shaped-kit-env-badge-good'
-										: authHeaderBlocked
-										? 'shaped-kit-env-badge-bad'
-										: authHeaderIntercepted
-										? 'shaped-kit-env-badge-warn'
-										: 'shaped-kit-env-badge-neutral'
-								}` }
-							>
-								{ authHeaderPassed
-									? __( 'Passed to PHP', 'shaped-kit' )
-									: authHeaderBlocked
-									? __( 'Blocked by Host', 'shaped-kit' )
-									: authHeaderIntercepted
-									? __( 'Blocked Upstream', 'shaped-kit' )
-									: __( 'Probe via Doctor', 'shaped-kit' ) }
-							</span>
-							<span className="shaped-kit-env-desc">
-								{ authHeaderPassed
-									? __(
-											'Web server forwarded credentials to PHP successfully.',
-											'shaped-kit'
-									  )
-									: authHeaderBlocked
-									? __(
-											'Host stripped the header. Fix via .htaccess or nginx config.',
-											'shaped-kit'
-									  )
-									: authHeaderIntercepted
-									? __(
-											'Blocked before reaching WordPress (e.g. firewall or site-wide basic auth).',
-											'shaped-kit'
-									  )
-									: __(
-											'Click "Run Connection Doctor" to probe live header transmission.',
-											'shaped-kit'
-									  ) }
-							</span>
-						</div>
-					</div>
+					<EnvironmentGrid
+						environment={ env }
+						support={ support }
+						results={ results }
+						probeHint={ __(
+							'Click "Run Connection Doctor" to probe live header transmission.',
+							'shaped-kit'
+						) }
+					/>
 
 					<div className="shaped-kit-diagnostics-probe-config">
 						<div className="shaped-kit-probe-config-header">

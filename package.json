@@ -11,7 +11,8 @@
 		"format": "wp-scripts format assets/admin",
 		"plugin-zip": "wp-scripts plugin-zip",
 		"package:verify": "php tools/verify-package.php",
-		"package": "npm run build && npm run plugin-zip && npm run package:verify"
+		"package": "npm run build && npm run plugin-zip && npm run package:verify",
+		"lint:js": "wp-scripts lint-js assets/admin tools/build.js"
 	},
 	"files": [
 		"shaped-kit.php",
@@ -28,5 +29,8 @@
 		"@wordpress/api-fetch": "^7.30.0",
 		"@wordpress/element": "^6.32.0",
 		"@wordpress/i18n": "^6.30.0"
+	},
+	"overrides": {
+		"typescript": "~5.4.5"
 	}
 }

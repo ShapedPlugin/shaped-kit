@@ -71,23 +71,18 @@ describe( 'buildSnippet', () => {
 		...overrides,
 	} );
 
-	test( 'Claude Code is one claude mcp add command using the stdio bridge', () => {
+	test( 'Claude Code is one claude mcp add command straight to the endpoint, with the Basic header', () => {
 		const text = buildSnippet( 'claude-code', options() );
 
-		expect( text ).toContain( 'claude mcp add' );
-		expect( text ).toContain( '--transport stdio' );
-		expect( text ).toContain( 'location-weather' );
-		expect( text ).toContain(
-			`--env WP_API_URL=${ weather.endpoint_url }`
+		expect( text ).toBe(
+			`claude mcp add --scope user --transport http 'location-weather' '${
+				weather.endpoint_url
+			}' \\\n  --header 'Authorization: Basic ${ window.btoa(
+				'admin:abcdefghijklmnopqrstuvwx'
+			) }'`
 		);
-		expect( text ).toContain( "--env WP_API_USERNAME='admin'" );
-		expect( text ).toContain(
-			"--env WP_API_PASSWORD='abcdefghijklmnopqrstuvwx'"
-		);
-		expect( text ).toContain( '--env OAUTH_ENABLED=false' );
-		expect( text ).toContain(
-			'-- npx -y @automattic/mcp-wordpress-remote@latest'
-		);
+		expect( text ).not.toContain( 'npx' );
+		expect( text ).not.toContain( 'WP_API_PASSWORD' );
 	} );
 
 	test( 'hosted Claude and ChatGPT snippets carry only the URL they are given, no credentials', () => {
@@ -109,7 +104,10 @@ describe( 'buildSnippet', () => {
 			...weather,
 			canonical_url: 'https://home.test/wp-json/location-weather/mcp',
 		};
-		const text = buildSnippet( 'codex', options( { products: [ product ] } ) );
+		const text = buildSnippet(
+			'codex',
+			options( { products: [ product ] } )
+		);
 
 		expect( text ).toContain( `URL:          ${ weather.endpoint_url }` );
 		expect( text ).not.toContain( product.canonical_url );
@@ -340,13 +338,16 @@ describe( 'clientConfigFile', () => {
 		[ 'cursor', '~/.cursor/mcp.json' ],
 		[ 'copilot', '.vscode/mcp.json' ],
 		[ 'gemini-cli', '~/.gemini/settings.json' ],
-	] )( '%s downloads under a Kit name, never its own file %s', ( client, target ) => {
-		const file = clientConfigFile( client );
+	] )(
+		'%s downloads under a Kit name, never its own file %s',
+		( client, target ) => {
+			const file = clientConfigFile( client );
 
-		expect( file.target ).toBe( target );
-		expect( file.download ).toBe( `shaped-kit-${ client }-mcp.json` );
-		expect( file.download ).not.toBe( target.split( '/' ).pop() );
-	} );
+			expect( file.target ).toBe( target );
+			expect( file.download ).toBe( `shaped-kit-${ client }-mcp.json` );
+			expect( file.download ).not.toBe( target.split( '/' ).pop() );
+		}
+	);
 
 	test.each( [ 'claude-code', 'codex', 'generic', 'unknown' ] )(
 		'%s has no file to download',

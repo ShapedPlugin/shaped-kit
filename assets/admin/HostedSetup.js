@@ -27,9 +27,10 @@ const buttonLabels = () => ( {
  * Numbered steps per app; `url` marks the step that shows the URLs to copy, `command` the one with the command.
  *
  * @param {string} client Client key.
+ * @param {string} name   Suggested server name: the product's, as the one-click links use (snippets.js deepLink).
  * @return {Array<{text: string, url?: boolean, command?: boolean}>} Steps, empty for an app the button adds by itself.
  */
-const stepsFor = ( client ) => {
+const stepsFor = ( client, name ) => {
 	const approve = __(
 		'Click Continue (if shown), then Add. This site’s approval page opens: click Approve. No password needed.',
 		'shaped-kit'
@@ -82,9 +83,13 @@ const stepsFor = ( client ) => {
 				),
 			},
 			{
-				text: __(
-					'Enter a name (e.g. "WordPress") and paste the MCP endpoint URL (below) as the Server URL',
-					'shaped-kit'
+				text: sprintf(
+					/* translators: %s: suggested server name, the product's name. */
+					__(
+						'Enter a name (e.g. "%s") and paste the MCP endpoint URL (below) as the Server URL',
+						'shaped-kit'
+					),
+					name
 				),
 				url: true,
 			},
@@ -169,7 +174,7 @@ const traceSteps = () => [
  */
 const copyText = async ( text ) => {
 	try {
-		await navigator.clipboard.writeText( text );
+		await window.navigator.clipboard.writeText( text );
 		return true;
 	} catch ( failure ) {
 		return false;
@@ -233,7 +238,10 @@ export const HostedSetup = ( {
 					href: deepLink( client, product, state ),
 				} ) )
 				.filter( ( item ) => item.href );
-	const steps = stepsFor( client );
+	const steps = stepsFor(
+		client,
+		canonical[ 0 ]?.name || canonical[ 0 ]?.slug || 'Shaped Kit'
+	);
 	const command =
 		'claude-code' === client
 			? buildSignIn( client, {
@@ -421,6 +429,14 @@ export const HostedSetup = ( {
 							'shaped-kit'
 						) }
 					</p>
+					{ canonical.length > 1 && (
+						<p className="shaped-kit-card-note">
+							{ __(
+								'Each product has its own MCP endpoint. Repeat the steps once per product and name each entry after its product.',
+								'shaped-kit'
+							) }
+						</p>
+					) }
 				</div>
 			) }
 

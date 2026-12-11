@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from '@wordpress/element';
+import { useEffect, useId, useRef, useState } from '@wordpress/element';
 import { __, sprintf } from '@wordpress/i18n';
 import {
 	buildArgsTemplate,
@@ -70,6 +70,9 @@ const ToolTester = ( { products, username, password, selectedProductSlug } ) => 
 	const [ error, setError ] = useState( '' );
 	const [ pending, setPending ] = useState( 0 );
 	const latest = useRef( 0 );
+	const fieldId = useId();
+	// A "Try in Tester" for another product, loaded once the product has switched (see the reset below).
+	const pendingTry = useRef( null );
 
 	const product =
 		products.find( ( item ) => item.slug === slug ) || products[ 0 ];
@@ -90,6 +93,8 @@ const ToolTester = ( { products, username, password, selectedProductSlug } ) => 
 		) {
 			setSlug( selectedProductSlug );
 		}
+		// `slug` stays out: with it, a product picked in the tester would be switched back to the tab's.
+		// eslint-disable-next-line react-hooks/exhaustive-deps
 	}, [ selectedProductSlug, products ] );
 
 	// Anything loaded or answered is about the old product or credentials, so it goes, and so does any
@@ -99,34 +104,62 @@ const ToolTester = ( { products, username, password, selectedProductSlug } ) => 
 		setLoaded( null );
 		setOutcome( null );
 		setError( '' );
+
+		// Load here, not in the event handler: only this render's `product` is the new one, and the
+		// `latest` bump above would drop an answer started before it.
+		const next = pendingTry.current;
+		pendingTry.current = null;
+		if ( next ) {
+			load( next.toolName, next.presetArgs );
+		}
+		// `load` is this render's; it must not re-run the reset.
+		// eslint-disable-next-line react-hooks/exhaustive-deps
 	}, [ slug, username, password, products ] );
 
+	// Rebuilt every render, so the listener below always sees the current state.
+	const onTryTool = useRef( null );
+	onTryTool.current = ( event ) => {
+		const {
+			productSlug,
+			toolName: targetName,
+			presetArgs,
+		} = event.detail || {};
+		const target = productSlug || slug;
+
+		if ( ! products.some( ( item ) => item.slug === target ) ) {
+			return;
+		}
+
+		const testerElement = document.querySelector( '.shaped-kit-tester' );
+		if ( testerElement ) {
+			testerElement.scrollIntoView( {
+				behavior: 'smooth',
+				block: 'center',
+			} );
+		}
+
+		if ( target !== slug ) {
+			pendingTry.current = { toolName: targetName, presetArgs };
+			setSlug( target );
+			return;
+		}
+
+		if ( loaded?.tools?.length ) {
+			chooseTool( targetName, loaded.tools );
+			if ( presetArgs !== undefined ) {
+				setArgsText( JSON.stringify( presetArgs, null, 2 ) );
+			}
+		} else {
+			load( targetName, presetArgs );
+		}
+	};
+
 	useEffect( () => {
-		const onTryTool = ( event ) => {
-			const { productSlug, toolName: targetName, presetArgs } = event.detail || {};
-
-			if ( productSlug && productSlug !== slug ) {
-				setSlug( productSlug );
-			}
-
-			const testerElement = document.querySelector( '.shaped-kit-tester' );
-			if ( testerElement ) {
-				testerElement.scrollIntoView( { behavior: 'smooth', block: 'center' } );
-			}
-
-			if ( loaded?.tools?.length ) {
-				chooseTool( targetName, loaded.tools );
-				if ( presetArgs !== undefined ) {
-					setArgsText( JSON.stringify( presetArgs, null, 2 ) );
-				}
-			} else {
-				load( targetName, presetArgs );
-			}
-		};
-
-		window.addEventListener( 'shaped_kit_try_tool', onTryTool );
-		return () => window.removeEventListener( 'shaped_kit_try_tool', onTryTool );
-	}, [ slug, loaded, product, login ] );
+		const listen = ( event ) => onTryTool.current( event );
+		window.addEventListener( 'shaped_kit_try_tool', listen );
+		return () =>
+			window.removeEventListener( 'shaped_kit_try_tool', listen );
+	}, [] );
 
 	const chooseTool = ( name, tools = loaded?.tools || [] ) => {
 		const chosen = tools.find( ( item ) => item.name === name );
@@ -322,9 +355,10 @@ const ToolTester = ( { products, username, password, selectedProductSlug } ) => 
 
 			{ loaded && loaded.tools.length > 0 && (
 				<div className="shaped-kit-tester-body">
-					<label>
+					<label htmlFor={ `${ fieldId }-tool` }>
 						<span>{ __( 'Tool', 'shaped-kit' ) }</span>
 						<select
+							id={ `${ fieldId }-tool` }
 							value={ toolName }
 							onChange={ ( event ) =>
 								chooseTool( event.target.value )

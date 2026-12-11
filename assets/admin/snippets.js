@@ -351,7 +351,7 @@ export const deepLink = ( client, product, { enabled, openRegistration } ) => {
  * @param {Array}   options.products        Products with `slug` and `endpoint_url`. One with no endpoint is left out.
  * @param {string}  options.username        Username.
  * @param {string}  options.password        Application password.
- * @param {boolean} options.localDev        Whether to switch off TLS checks (the desktop client only), for a development site with a self-signed certificate.
+ * @param {boolean} options.localDev        Whether the site has a self-signed certificate: the desktop config switches TLS checks off, the Claude Code command says how.
  * @return {string} The snippet, or an empty string when there is nothing to connect.
  */
 export const buildSnippet = (
@@ -377,29 +377,23 @@ export const buildSnippet = (
 			return signInSteps( list );
 
 		case 'claude-code':
+			// Straight to the endpoint over HTTP with the header, as the sign-in command does: no bridge
+			// package, no Node. The TLS check belongs to the `claude` process itself, so a local site with a
+			// self-signed certificate gets a note on how to start it, not a flag on the server.
 			return list
 				.map( ( product ) => {
-					const isHttps = /^https:/i.test( product.endpoint_url );
-					const useTlsFlag = localDev && isHttps;
-					const envFlags = [
-						useTlsFlag
-							? '  --env NODE_TLS_REJECT_UNAUTHORIZED=0 \\'
-							: null,
-						`  --env WP_API_URL=${ product.endpoint_url } \\`,
-						`  --env WP_API_USERNAME='${ shellQuote( user ) }' \\`,
-						`  --env WP_API_PASSWORD='${ shellQuote(
-							secret
-						) }' \\`,
-						'  --env OAUTH_ENABLED=false \\',
-					]
-						.filter( Boolean )
-						.join( '\n' );
+					const tlsNote =
+						localDev && /^https:/i.test( product.endpoint_url )
+							? '# Local site with a self-signed certificate: start Claude Code as NODE_TLS_REJECT_UNAUTHORIZED=0 claude (this disables TLS certificate checks for that session).\n'
+							: '';
 
-					const tlsWarning = useTlsFlag
-						? '# Note: NODE_TLS_REJECT_UNAUTHORIZED=0 disables TLS certificate checks for local self-signed certificates.\n'
-						: '';
-
-					return `${ tlsWarning }claude mcp add \\\n  --transport stdio \\\n  ${ product.slug } \\\n${ envFlags }\n  -- npx -y @automattic/mcp-wordpress-remote@latest`;
+					return `${ tlsNote }claude mcp add --scope user --transport http '${ shellQuote(
+						product.slug
+					) }' '${ shellQuote(
+						product.endpoint_url
+					) }' \\\n  --header 'Authorization: ${ shellQuote(
+						basic
+					) }'`;
 				} )
 				.join( '\n\n' );
 

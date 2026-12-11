@@ -12,7 +12,7 @@
  *   assets/admin/style.scss), so the page looks like the rest of the Kit without a second stylesheet.
  */
 import apiFetch from '@wordpress/api-fetch';
-import { useState } from '@wordpress/element';
+import { useId, useState } from '@wordpress/element';
 import { __, sprintf } from '@wordpress/i18n';
 
 /**
@@ -125,6 +125,7 @@ const ConsentScreen = ( { view } ) => {
 	const [ busy, setBusy ] = useState( false );
 	const [ done, setDone ] = useState( false );
 	const [ error, setError ] = useState( '' );
+	const fieldId = useId();
 
 	if ( ! view || view.type !== 'consent' ) {
 		return (
@@ -243,10 +244,13 @@ const ConsentScreen = ( { view } ) => {
 											'shaped-kit'
 										) }
 									</legend>
-									{ products.map( ( item ) => (
+									{ products.map( ( item, index ) => (
 										<p key={ item.resource }>
-											<label>
+											<label
+												htmlFor={ `${ fieldId }-${ index }` }
+											>
 												<input
+													id={ `${ fieldId }-${ index }` }
 													type="radio"
 													name="shaped-kit-product"
 													value={ item.resource }

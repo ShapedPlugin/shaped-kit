@@ -49,11 +49,13 @@ const ProductCheck = ( { product, baseline = null, onConnected } ) => {
 			round > 0 ? null : baseline
 		);
 		// `onConnected` is read when the call arrives; a new function must not restart the watch.
+		// `baseline` is the Step-2 mark, used for the first watch only.
+		// eslint-disable-next-line react-hooks/exhaustive-deps
 	}, [ product.slug, round ] );
 
 	const copy = async () => {
 		try {
-			await navigator.clipboard.writeText( prompt );
+			await window.navigator.clipboard.writeText( prompt );
 			setCopied( true );
 			setTimeout( () => setCopied( false ), 2000 );
 		} catch ( failure ) {

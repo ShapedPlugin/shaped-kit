@@ -425,14 +425,17 @@ const Hub = () => {
 						( product ) => product.slug === slug
 					)?.name || slug;
 				toast.success(
-					sprintf(
-						enabled
-							? /* translators: %s: product name. */
-							  __( '%s is now available to AI apps.', 'shaped-kit' )
-							: /* translators: %s: product name. */
-							  __( '%s is no longer available to AI apps.', 'shaped-kit' ),
-						name
-					)
+					enabled
+						? sprintf(
+								/* translators: %s: product name. */
+								__( '%s is now available to AI apps.', 'shaped-kit' ),
+								name
+						  )
+						: sprintf(
+								/* translators: %s: product name. */
+								__( '%s is no longer available to AI apps.', 'shaped-kit' ),
+								name
+						  )
 				);
 				if ( request === latest.current ) {
 					setOverview( data );

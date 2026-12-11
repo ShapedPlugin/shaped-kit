@@ -4,7 +4,7 @@
  * Step 2 is sign-in first when the app and the site allow it, with the application password behind a
  * disclosure; an app that only signs in through its own servers never gets a password path.
  */
-import { useEffect, useMemo, useState } from '@wordpress/element';
+import { useEffect, useId, useMemo, useState } from '@wordpress/element';
 import { __, sprintf } from '@wordpress/i18n';
 import { describeError, fetchOauthSettings } from './api';
 import ClientPicker, { signInReady } from './ClientPicker';
@@ -28,6 +28,7 @@ const steps = () => [
  * @return {Element} The wizard.
  */
 const ConnectWizard = ( { overview, productSlug, onNavigateTab } ) => {
+	const fieldId = useId();
 	const support = overview?.app_password || {};
 	const enabled = useMemo(
 		() =>
@@ -261,8 +262,10 @@ const ConnectWizard = ( { overview, productSlug, onNavigateTab } ) => {
 								<label
 									key={ product.slug }
 									className="shaped-kit-check"
+									htmlFor={ `${ fieldId }-${ product.slug }` }
 								>
 									<input
+										id={ `${ fieldId }-${ product.slug }` }
 										type="checkbox"
 										checked={
 											! unticked.has( product.slug )

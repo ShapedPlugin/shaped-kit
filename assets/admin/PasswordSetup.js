@@ -6,7 +6,7 @@
  * The password lives in page memory and, for a while, in this browser (`passwordStore`); it goes nowhere
  * except into the text the owner copies and the test request to this site.
  */
-import { useEffect, useRef, useState } from '@wordpress/element';
+import { useEffect, useId, useRef, useState } from '@wordpress/element';
 import { __, _n, sprintf } from '@wordpress/i18n';
 import { createAppPassword, describeError, revokeAppPasswords } from './api';
 import { resultTone, summariseHeader, testConnection } from './connectionTest';
@@ -135,6 +135,8 @@ const PasswordSetup = ( {
 	credentials,
 } ) => {
 	const { username, password, updatePassword, expiresAt } = credentials;
+	// Explicit label links (`htmlFor`), which voice-control software needs even on a wrapping label.
+	const fieldId = useId();
 	const current = clients().find( ( item ) => item.key === client );
 	const [ showPassword, setShowPassword ] = useState( false );
 	const [ localDev, setLocalDev ] = useState( () =>
@@ -150,17 +152,6 @@ const PasswordSetup = ( {
 	const [ pendingTests, setPendingTests ] = useState( 0 );
 	const latestTest = useRef( 0 );
 	const isTesting = pendingTests > 0;
-
-	const envType = environment.type || 'production';
-	const isSsl = Boolean( environment.is_ssl );
-	const appPasswordsAvailable = Boolean(
-		environment.app_passwords_available ?? support?.available
-	);
-
-	const headerState = summariseHeader( results );
-	const authHeaderPassed = headerState === 'passed';
-	const authHeaderBlocked = headerState === 'blocked';
-	const authHeaderIntercepted = headerState === 'intercepted';
 
 	const snippet = buildSnippet( client, {
 		products,
@@ -245,7 +236,7 @@ const PasswordSetup = ( {
 
 	const copy = async () => {
 		try {
-			await navigator.clipboard.writeText( snippet );
+			await window.navigator.clipboard.writeText( snippet );
 			setCopied( true );
 			setTimeout( () => setCopied( false ), 2000 );
 		} catch ( failure ) {
@@ -359,9 +350,10 @@ const PasswordSetup = ( {
 
 			{
 				<div className="shaped-kit-credentials">
-					<label>
+					<label htmlFor={ `${ fieldId }-username` }>
 						<span>{ __( 'Username', 'shaped-kit' ) }</span>
 						<input
+							id={ `${ fieldId }-username` }
 							type="text"
 							value={ username }
 							autoComplete="off"
@@ -370,12 +362,13 @@ const PasswordSetup = ( {
 							}
 						/>
 					</label>
-					<label>
+					<label htmlFor={ `${ fieldId }-password` }>
 						<span>
 							{ __( 'Application password', 'shaped-kit' ) }
 						</span>
 						<span className="shaped-kit-password">
 							<input
+								id={ `${ fieldId }-password` }
 								type={ showPassword ? 'text' : 'password' }
 								value={ password }
 								// "off" is ignored by password managers. "new-password" is not: it stops
@@ -432,8 +425,12 @@ const PasswordSetup = ( {
 			) }
 
 			{ ( client === 'claude-desktop' || client === 'gemini-cli' ) && (
-				<label className="shaped-kit-check">
+				<label
+					className="shaped-kit-check"
+					htmlFor={ `${ fieldId }-local-dev` }
+				>
 					<input
+						id={ `${ fieldId }-local-dev` }
 						type="checkbox"
 						checked={ localDev }
 						onChange={ ( event ) =>
@@ -572,135 +569,15 @@ const PasswordSetup = ( {
 					</span>
 				</div>
 
-				<div className="shaped-kit-environment-grid">
-					<div className="shaped-kit-env-item">
-						<span className="shaped-kit-env-label">
-							{ __( 'Environment Type', 'shaped-kit' ) }
-						</span>
-						<span
-							className={ `shaped-kit-env-badge ${
-								envType === 'local'
-									? 'shaped-kit-env-badge-local'
-									: 'shaped-kit-env-badge-neutral'
-							}` }
-						>
-							{ envType }
-						</span>
-						<span className="shaped-kit-env-desc">
-							{ envType === 'local'
-								? __(
-										'Local environment active (WP_ENVIRONMENT_TYPE=local).',
-										'shaped-kit'
-								  )
-								: __(
-										'Non-local environment. Plain HTTP disables app passwords.',
-										'shaped-kit'
-								  ) }
-						</span>
-					</div>
-
-					<div className="shaped-kit-env-item">
-						<span className="shaped-kit-env-label">
-							{ __( 'SSL / HTTPS', 'shaped-kit' ) }
-						</span>
-						<span
-							className={ `shaped-kit-env-badge ${
-								isSsl
-									? 'shaped-kit-env-badge-good'
-									: 'shaped-kit-env-badge-warn'
-							}` }
-						>
-							{ isSsl
-								? __( 'Active (HTTPS)', 'shaped-kit' )
-								: __( 'Inactive (HTTP)', 'shaped-kit' ) }
-						</span>
-						<span className="shaped-kit-env-desc">
-							{ isSsl
-								? __(
-										'HTTPS is enabled for secure communication.',
-										'shaped-kit'
-								  )
-								: __(
-										'Plain HTTP. If behind an SSL proxy, forward X-Forwarded-Proto and configure wp-config.php.',
-										'shaped-kit'
-								  ) }
-						</span>
-					</div>
-
-					<div className="shaped-kit-env-item">
-						<span className="shaped-kit-env-label">
-							{ __( 'Application Passwords', 'shaped-kit' ) }
-						</span>
-						<span
-							className={ `shaped-kit-env-badge ${
-								appPasswordsAvailable
-									? 'shaped-kit-env-badge-good'
-									: 'shaped-kit-env-badge-bad'
-							}` }
-						>
-							{ appPasswordsAvailable
-								? __( 'Available', 'shaped-kit' )
-								: __( 'Disabled', 'shaped-kit' ) }
-						</span>
-						<span className="shaped-kit-env-desc">
-							{ appPasswordsAvailable
-								? __(
-										'Core application passwords are ready.',
-										'shaped-kit'
-								  )
-								: __(
-										'Disabled by WordPress. Requires HTTPS or WP_ENVIRONMENT_TYPE=local.',
-										'shaped-kit'
-								  ) }
-						</span>
-					</div>
-
-					<div className="shaped-kit-env-item">
-						<span className="shaped-kit-env-label">
-							{ __( 'Authorization Header', 'shaped-kit' ) }
-						</span>
-						<span
-							className={ `shaped-kit-env-badge ${
-								authHeaderPassed
-									? 'shaped-kit-env-badge-good'
-									: authHeaderBlocked
-									? 'shaped-kit-env-badge-bad'
-									: authHeaderIntercepted
-									? 'shaped-kit-env-badge-warn'
-									: 'shaped-kit-env-badge-neutral'
-							}` }
-						>
-							{ authHeaderPassed
-								? __( 'Passed to PHP', 'shaped-kit' )
-								: authHeaderBlocked
-								? __( 'Blocked by Host', 'shaped-kit' )
-								: authHeaderIntercepted
-								? __( 'Blocked Upstream', 'shaped-kit' )
-								: __( 'Probe via Doctor', 'shaped-kit' ) }
-						</span>
-						<span className="shaped-kit-env-desc">
-							{ authHeaderPassed
-								? __(
-										'Web server forwarded credentials to PHP successfully.',
-										'shaped-kit'
-								  )
-								: authHeaderBlocked
-								? __(
-										'Host stripped the header. Fix via .htaccess or nginx config.',
-										'shaped-kit'
-								  )
-								: authHeaderIntercepted
-								? __(
-										'Blocked before reaching WordPress (e.g. firewall or site-wide basic auth).',
-										'shaped-kit'
-								  )
-								: __(
-										'Click "Test connection" to probe live header transmission.',
-										'shaped-kit'
-								  ) }
-						</span>
-					</div>
-				</div>
+				<EnvironmentGrid
+					environment={ environment }
+					support={ support }
+					results={ results }
+					probeHint={ __(
+						'Click "Test connection" to probe live header transmission.',
+						'shaped-kit'
+					) }
+				/>
 			</div>
 		</div>
 	);
@@ -765,7 +642,7 @@ export const AppPasswordsCard = ( { support = {}, credentials } ) => {
 
 	const copy = async () => {
 		try {
-			await navigator.clipboard.writeText( created.password );
+			await window.navigator.clipboard.writeText( created.password );
 			setCopied( true );
 			setTimeout( () => setCopied( false ), 2000 );
 		} catch ( failure ) {
@@ -894,6 +771,168 @@ export const AppPasswordsCard = ( { support = {}, credentials } ) => {
 				</p>
 			) }
 		</section>
+	);
+};
+
+/**
+ * The four environment checks (environment type, HTTPS, application passwords, Authorization header),
+ * shared by the connect steps and the Diagnostics panel.
+ *
+ * @param {Object}      props             Props.
+ * @param {Object}      props.environment The overview's `environment`.
+ * @param {Object}      props.support     The overview's `app_password`.
+ * @param {Object|null} props.results     Connection test results, or null before a test.
+ * @param {string}      props.probeHint   What to click to run the header test.
+ * @return {Element} The grid.
+ */
+export const EnvironmentGrid = ( {
+	environment,
+	support,
+	results,
+	probeHint,
+} ) => {
+	const envType = environment?.type || 'production';
+	const isSsl = Boolean( environment?.is_ssl );
+	const appPasswordsAvailable = Boolean(
+		environment?.app_passwords_available ?? support?.available
+	);
+	const headerState = summariseHeader( results );
+	const authHeaderPassed = headerState === 'passed';
+	const authHeaderBlocked = headerState === 'blocked';
+	const authHeaderIntercepted = headerState === 'intercepted';
+
+	return (
+		<div className="shaped-kit-environment-grid">
+			<div className="shaped-kit-env-item">
+				<span className="shaped-kit-env-label">
+					{ __( 'Environment Type', 'shaped-kit' ) }
+				</span>
+				<span
+					className={ `shaped-kit-env-badge ${
+						envType === 'local'
+							? 'shaped-kit-env-badge-local'
+							: 'shaped-kit-env-badge-neutral'
+					}` }
+				>
+					{ envType }
+				</span>
+				<span className="shaped-kit-env-desc">
+					{ envType === 'local'
+						? __(
+								'Local environment active (WP_ENVIRONMENT_TYPE=local).',
+								'shaped-kit'
+						  )
+						: isSsl
+						? __(
+								'Non-local environment, served over HTTPS.',
+								'shaped-kit'
+						  )
+						: __(
+								'Non-local environment. Plain HTTP disables app passwords.',
+								'shaped-kit'
+						  ) }
+				</span>
+			</div>
+
+			<div className="shaped-kit-env-item">
+				<span className="shaped-kit-env-label">
+					{ __( 'SSL / HTTPS', 'shaped-kit' ) }
+				</span>
+				<span
+					className={ `shaped-kit-env-badge ${
+						isSsl
+							? 'shaped-kit-env-badge-good'
+							: 'shaped-kit-env-badge-warn'
+					}` }
+				>
+					{ isSsl
+						? __( 'Active (HTTPS)', 'shaped-kit' )
+						: __( 'Inactive (HTTP)', 'shaped-kit' ) }
+				</span>
+				<span className="shaped-kit-env-desc">
+					{ isSsl
+						? __(
+								'HTTPS is enabled for secure communication.',
+								'shaped-kit'
+						  )
+						: __(
+								'Plain HTTP. If behind an SSL proxy, forward X-Forwarded-Proto and configure wp-config.php.',
+								'shaped-kit'
+						  ) }
+				</span>
+			</div>
+
+			<div className="shaped-kit-env-item">
+				<span className="shaped-kit-env-label">
+					{ __( 'Application Passwords', 'shaped-kit' ) }
+				</span>
+				<span
+					className={ `shaped-kit-env-badge ${
+						appPasswordsAvailable
+							? 'shaped-kit-env-badge-good'
+							: 'shaped-kit-env-badge-bad'
+					}` }
+				>
+					{ appPasswordsAvailable
+						? __( 'Available', 'shaped-kit' )
+						: __( 'Disabled', 'shaped-kit' ) }
+				</span>
+				<span className="shaped-kit-env-desc">
+					{ appPasswordsAvailable
+						? __(
+								'Core application passwords are ready.',
+								'shaped-kit'
+						  )
+						: __(
+								'Disabled by WordPress. Requires HTTPS or WP_ENVIRONMENT_TYPE=local.',
+								'shaped-kit'
+						  ) }
+				</span>
+			</div>
+
+			<div className="shaped-kit-env-item">
+				<span className="shaped-kit-env-label">
+					{ __( 'Authorization Header', 'shaped-kit' ) }
+				</span>
+				<span
+					className={ `shaped-kit-env-badge ${
+						authHeaderPassed
+							? 'shaped-kit-env-badge-good'
+							: authHeaderBlocked
+							? 'shaped-kit-env-badge-bad'
+							: authHeaderIntercepted
+							? 'shaped-kit-env-badge-warn'
+							: 'shaped-kit-env-badge-neutral'
+					}` }
+				>
+					{ authHeaderPassed
+						? __( 'Passed to PHP', 'shaped-kit' )
+						: authHeaderBlocked
+						? __( 'Blocked by Host', 'shaped-kit' )
+						: authHeaderIntercepted
+						? __( 'Blocked Upstream', 'shaped-kit' )
+						: __( 'Probe via Doctor', 'shaped-kit' ) }
+				</span>
+				<span className="shaped-kit-env-desc">
+					{ authHeaderPassed
+						? __(
+								'Web server forwarded credentials to PHP successfully.',
+								'shaped-kit'
+						  )
+						: authHeaderBlocked
+						? __(
+								'Host stripped the header. Fix via .htaccess or nginx config.',
+								'shaped-kit'
+						  )
+						: authHeaderIntercepted
+						? __(
+								'Blocked before reaching WordPress (e.g. firewall or site-wide basic auth).',
+								'shaped-kit'
+						  )
+						: probeHint }
+				</span>
+			</div>
+		</div>
 	);
 };
 
