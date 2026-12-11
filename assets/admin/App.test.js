@@ -687,6 +687,7 @@ describe( 'the header bar and its tabs', () => {
 			await mount();
 
 			expect( storeLink() ).toBeUndefined();
+			expect( tabs() ).not.toContain( 'Products & Store' );
 			expect( current() ).toEqual( [ 'Dashboard' ] );
 			expect( title() ).toBe( 'Dashboard' );
 			expect(
@@ -695,27 +696,36 @@ describe( 'the header bar and its tabs', () => {
 		}
 	);
 
-	test( 'while the Store is on it opens inside Dashboard and Back returns', async () => {
+	test( 'while the Store is on it is the last tab, after Settings, and the Dashboard link opens it', async () => {
 		window.shapedKitAdmin = { storeLive: '1' };
 		fetchOverview.mockResolvedValue( site( true ) );
 		await mount();
 
-		expect( tabs() ).not.toContain( 'Products & Store' );
+		expect( tabs() ).toEqual( [
+			'Dashboard',
+			'Connections',
+			'Tools',
+			'Activity',
+			'Settings',
+			'Products & Store',
+		] );
 		await act( async () => storeLink().click() );
 		await settle();
 
 		expect( window.location.search ).toBe( '?tab=store' );
-		expect( current() ).toEqual( [ 'Dashboard' ] );
+		expect( current() ).toEqual( [ 'Products & Store' ] );
 		expect( title() ).toBe( 'Products & Store' );
 		expect(
 			container.querySelector( '[data-tab-panel="store"]' ).hidden
 		).toBe( false );
+		expect(
+			[ ...container.querySelectorAll( 'a' ) ].some( ( link ) =>
+				link.textContent.includes( 'Back to Dashboard' )
+			)
+		).toBe( false );
 
-		const back = [ ...container.querySelectorAll( 'a' ) ].find( ( link ) =>
-			link.textContent.includes( 'Back to Dashboard' )
-		);
-		await act( async () => back.click() );
-		expect( title() ).toBe( 'Dashboard' );
+		await act( async () => tab( 'Dashboard' ).click() );
+		expect( current() ).toEqual( [ 'Dashboard' ] );
 		expect(
 			container.querySelector( '[data-tab-panel="store"]' ).hidden
 		).toBe( true );

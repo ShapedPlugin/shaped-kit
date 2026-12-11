@@ -1,12 +1,9 @@
 /**
  * Step 1 of the connect wizard: pick the AI app, each tile saying how much work it takes (UI plan §5).
  */
-import { useRef, useState } from '@wordpress/element';
-import { __, _n, sprintf } from '@wordpress/i18n';
+import { useRef } from '@wordpress/element';
+import { __ } from '@wordpress/i18n';
 import { clients } from './snippets';
-
-/** Tiles shown before "Show all". */
-export const FEATURED = 8;
 
 /**
  * Whether a client can sign in on this site now: the same rule the connect panel applies.
@@ -67,7 +64,7 @@ export const badgeFor = ( client, oauth ) => {
 };
 
 /**
- * The app tiles with search and "Show all".
+ * The app tiles, every app shown at once.
  *
  * @param {Object}      props          Props.
  * @param {Object|null} props.oauth    OAuth settings from the server, null while loading.
@@ -76,18 +73,7 @@ export const badgeFor = ( client, oauth ) => {
  * @return {Element} The picker.
  */
 const ClientPicker = ( { oauth, selected, onSelect } ) => {
-	const [ query, setQuery ] = useState( '' );
-	const [ showAll, setShowAll ] = useState( false );
 	const grid = useRef( null );
-
-	const all = clients();
-	const needle = query.trim().toLowerCase();
-	const matches = needle
-		? all.filter( ( client ) =>
-				client.label.toLowerCase().includes( needle )
-		  )
-		: all;
-	const shown = needle || showAll ? matches : matches.slice( 0, FEATURED );
 
 	// Arrow keys move along the tiles in reading order; Tab still leaves the group.
 	const onKeyDown = ( event ) => {
@@ -123,22 +109,12 @@ const ClientPicker = ( { oauth, selected, onSelect } ) => {
 
 	return (
 		<div className="shaped-kit-client-picker">
-			<div className="shaped-kit-client-picker-bar">
-				<p className="shaped-kit-client-picker-hint">
-					{ __(
-						'Pick the app you use. The badge says how much work it takes.',
-						'shaped-kit'
-					) }
-				</p>
-				<label className="shaped-kit-client-search">
-					<span>{ __( 'Find an app', 'shaped-kit' ) }</span>
-					<input
-						type="search"
-						value={ query }
-						onChange={ ( event ) => setQuery( event.target.value ) }
-					/>
-				</label>
-			</div>
+			<p className="shaped-kit-client-picker-hint">
+				{ __(
+					'Pick the app you use. The badge says how much work it takes.',
+					'shaped-kit'
+				) }
+			</p>
 
 			<div
 				ref={ grid }
@@ -147,7 +123,7 @@ const ClientPicker = ( { oauth, selected, onSelect } ) => {
 				aria-label={ __( 'AI apps', 'shaped-kit' ) }
 				onKeyDown={ onKeyDown }
 			>
-				{ shown.map( ( client ) => {
+				{ clients().map( ( client ) => {
 					const badge = badgeFor( client, oauth );
 					return (
 						<button
@@ -171,34 +147,6 @@ const ClientPicker = ( { oauth, selected, onSelect } ) => {
 					);
 				} ) }
 			</div>
-
-			{ 0 === shown.length && (
-				<p className="shaped-kit-client-empty" role="status">
-					{ __(
-						'No app matches. Clear the search and pick Other for any app that takes a URL and a header.',
-						'shaped-kit'
-					) }
-				</p>
-			) }
-
-			{ ! needle && ! showAll && all.length > FEATURED && (
-				<button
-					type="button"
-					className="button-link"
-					onClick={ () => setShowAll( true ) }
-				>
-					{ sprintf(
-						/* translators: %d: number of AI apps. */
-						_n(
-							'Show all %d app',
-							'Show all %d apps',
-							all.length,
-							'shaped-kit'
-						),
-						all.length
-					) }
-				</button>
-			) }
 		</div>
 	);
 };

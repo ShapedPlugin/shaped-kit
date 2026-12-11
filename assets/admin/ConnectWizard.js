@@ -9,6 +9,7 @@ import { __, sprintf } from '@wordpress/i18n';
 import { describeError, fetchOauthSettings } from './api';
 import ClientPicker, { signInReady } from './ClientPicker';
 import ConfirmStep from './ConfirmStep';
+import { latestLogId } from './firstCall';
 import { HostedSetup } from './HostedSetup';
 import PasswordSetup, { useCredentials } from './PasswordSetup';
 import { clients } from './snippets';
@@ -49,6 +50,7 @@ const ConnectWizard = ( { overview, productSlug, onNavigateTab } ) => {
 			: new Set()
 	);
 	const [ showPassword, setShowPassword ] = useState( false );
+	const [ baselines, setBaselines ] = useState( {} );
 	const [ oauth, setOauth ] = useState( null );
 	const [ oauthError, setOauthError ] = useState( '' );
 	const credentials = useCredentials( support );
@@ -77,6 +79,15 @@ const ConnectWizard = ( { overview, productSlug, onNavigateTab } ) => {
 	const choose = ( key ) => {
 		setClient( key );
 		setShowPassword( false );
+		// Capture each enabled product's newest log id when setup starts, so step 3 still sees calls made during step 2.
+		setBaselines(
+			Object.fromEntries(
+				enabled.map( ( product ) => [
+					product.slug,
+					latestLogId( product.slug ),
+				] )
+			)
+		);
 		setStep( 2 );
 	};
 
@@ -146,16 +157,32 @@ const ConnectWizard = ( { overview, productSlug, onNavigateTab } ) => {
 				<>
 					{ true === oauth?.enabled &&
 						'open-registration' === current.signIn && (
-							<p className="shaped-kit-card-note">
-								{ sprintf(
-									/* translators: %s: AI client name. */
-									__(
-										'Sign-in for %s needs open registration. Turn it on in the OAuth tab, or use the application password below.',
-										'shaped-kit'
-									),
-									current.label
+							<div
+								className="shaped-kit-notice shaped-kit-hosted-notice"
+								role="note"
+							>
+								<span>
+									{ sprintf(
+										/* translators: %s: AI client name. */
+										__(
+											'%s needs one more setting before it can connect in one click. Click Turn it on, then tick “Allow open registration (older apps)”. Or connect with an application password below.',
+											'shaped-kit'
+										),
+										current.label
+									) }
+								</span>
+								{ onNavigateTab && (
+									<button
+										type="button"
+										className="button"
+										onClick={ () =>
+											onNavigateTab( 'oauth' )
+										}
+									>
+										{ __( 'Turn it on', 'shaped-kit' ) }
+									</button>
 								) }
-							</p>
+							</div>
 						) }
 					{ passwordSetup }
 				</>
@@ -219,16 +246,15 @@ const ConnectWizard = ( { overview, productSlug, onNavigateTab } ) => {
 
 			{ 2 === step && current && (
 				<div className="shaped-kit-wizard-step">
-					<button
-						type="button"
-						className="button-link shaped-kit-wizard-back"
-						onClick={ () => setStep( 1 ) }
-					>
-						{ __( '← Back', 'shaped-kit' ) }
-					</button>
-					<h3>{ current.label }</h3>
+					<h3>
+						{ sprintf(
+							/* translators: %s: AI client name. */
+							__( 'Add this site to %s', 'shaped-kit' ),
+							current.label
+						) }
+					</h3>
 
-					{ enabled.length > 0 && (
+					{ enabled.length > 1 && (
 						<fieldset className="shaped-kit-wizard-products">
 							<legend>{ __( 'Products', 'shaped-kit' ) }</legend>
 							{ enabled.map( ( product ) => (
@@ -251,24 +277,34 @@ const ConnectWizard = ( { overview, productSlug, onNavigateTab } ) => {
 						</fieldset>
 					) }
 
-					<p className="shaped-kit-card-note">
-						{ ( hosted || ( ready && ! showPassword ) ) &&
-						current.signInNote
-							? current.signInNote
-							: current.note }
-					</p>
+					{ /* The sign-in view carries its own steps; only the password view needs the note. */ }
+					{ ! hosted && ! ( ready && ! showPassword ) && (
+						<p className="shaped-kit-card-note">{ current.note }</p>
+					) }
 
 					{ setup() }
 
-					{ products.length > 0 && (
+					<div className="shaped-kit-wizard-actions">
 						<button
 							type="button"
-							className="button button-primary shaped-kit-wizard-next"
-							onClick={ () => setStep( 3 ) }
+							className="button"
+							onClick={ () => setStep( 1 ) }
 						>
-							{ __( 'Next: confirm it works', 'shaped-kit' ) }
+							{ __( 'Back', 'shaped-kit' ) }
 						</button>
-					) }
+						{ products.length > 0 && (
+							<button
+								type="button"
+								className="button button-primary shaped-kit-wizard-next"
+								onClick={ () => setStep( 3 ) }
+							>
+								{ __(
+									'I’ve done this — check the connection',
+									'shaped-kit'
+								) }
+							</button>
+						) }
+					</div>
 				</div>
 			) }
 
@@ -284,6 +320,7 @@ const ConnectWizard = ( { overview, productSlug, onNavigateTab } ) => {
 					<h3>{ current.label }</h3>
 					<ConfirmStep
 						products={ products }
+						baselines={ baselines }
 						onBack={ () => setStep( 2 ) }
 						onNavigateTab={ onNavigateTab }
 					/>

@@ -1,13 +1,143 @@
 /**
- * Setup for an AI app that signs in with OAuth, with the sign-in trace and the host message.
+ * Setup for an AI app that signs in with OAuth: a one-click button where the app takes one, numbered
+ * steps with the URL, and the troubleshooting tools folded under "Connection failing?".
  */
-import { useState } from '@wordpress/element';
-import { __ } from '@wordpress/i18n';
+import { useEffect, useState } from '@wordpress/element';
+import { __, sprintf } from '@wordpress/i18n';
 import { describeError } from './api';
 import { guidance, runDiscovery } from './discoveryTest';
-import { FirstCallCheck } from './FirstCallCheck';
 import { hostMessage, isPrivateHost } from './hostCheck';
-import { buildSignIn, clients } from './snippets';
+import { buildSignIn, clients, deepLink } from './snippets';
+
+const CHATGPT_PLUGINS = 'https://chatgpt.com/plugins';
+const CLAUDE_CONNECTORS = 'https://claude.ai/new#customize/connectors';
+
+/**
+ * The one-click button's label per app.
+ *
+ * @return {Object<string, string>} Labels by client key.
+ */
+const buttonLabels = () => ( {
+	'claude-web': __( 'Connect to Claude (1-click)', 'shaped-kit' ),
+	cursor: __( 'Add to Cursor (1-click)', 'shaped-kit' ),
+	copilot: __( 'Install in VS Code (1-click)', 'shaped-kit' ),
+} );
+
+/**
+ * Numbered steps per app; `url` marks the step that shows the URLs to copy, `command` the one with the command.
+ *
+ * @param {string} client Client key.
+ * @return {Array<{text: string, url?: boolean, command?: boolean}>} Steps, empty for an app the button adds by itself.
+ */
+const stepsFor = ( client ) => {
+	const approve = __(
+		'Click Continue (if shown), then Add. This site’s approval page opens: click Approve. No password needed.',
+		'shaped-kit'
+	);
+	const paste = __(
+		'Paste the MCP endpoint URL (below) as the server URL',
+		'shaped-kit'
+	);
+
+	if ( 'claude-web' === client ) {
+		return [
+			{ text: __( 'Go to Customize > Connectors', 'shaped-kit' ) },
+			{
+				text: __(
+					'Click + Add, then Add custom connector',
+					'shaped-kit'
+				),
+			},
+			{ text: paste, url: true },
+			{ text: approve },
+		];
+	}
+
+	if ( 'claude-desktop' === client ) {
+		return [
+			{
+				text: __(
+					'In Claude Desktop, go to Customize > Connectors',
+					'shaped-kit'
+				),
+			},
+			{
+				text: __(
+					'Click + Add, then Add custom connector',
+					'shaped-kit'
+				),
+			},
+			{ text: paste, url: true },
+			{ text: approve },
+		];
+	}
+
+	if ( 'chatgpt' === client ) {
+		return [
+			{ text: __( 'Click Connect to ChatGPT above', 'shaped-kit' ) },
+			{
+				text: __(
+					'On the Plugins page, click Add (top right), then Add custom MCP server',
+					'shaped-kit'
+				),
+			},
+			{
+				text: __(
+					'Enter a name (e.g. "WordPress") and paste the MCP endpoint URL (below) as the Server URL',
+					'shaped-kit'
+				),
+				url: true,
+			},
+			{
+				text: __( 'Leave Authentication set to OAuth', 'shaped-kit' ),
+			},
+			{
+				text: __(
+					'Tick "I understand and want to continue", then click Create as a plugin',
+					'shaped-kit'
+				),
+			},
+			{
+				text: __(
+					'This site’s approval page opens: click Approve, and you are returned to ChatGPT. No password needed.',
+					'shaped-kit'
+				),
+			},
+			{
+				text: __(
+					'If the tools are not listed yet, open the plugin from the Plugins page and click Refresh',
+					'shaped-kit'
+				),
+			},
+		];
+	}
+
+	if ( 'claude-code' === client ) {
+		return [
+			{
+				text: __(
+					'Run the command below in a terminal. It adds the server with no password.',
+					'shaped-kit'
+				),
+				command: true,
+			},
+			{
+				text: __(
+					'In Claude Code, run /mcp, select the server, and choose Authenticate',
+					'shaped-kit'
+				),
+			},
+			{
+				text: __(
+					'Approve the sign-in on this site’s page in your browser. No password needed.',
+					'shaped-kit'
+				),
+			},
+		];
+	}
+
+	return [];
+};
 
 /**
  * The steps of a hosted sign-in, in order, as the server's attempt trace names them (PRD E354).
@@ -32,18 +162,32 @@ const traceSteps = () => [
 ];
 
 /**
- * Setup for a client that signs in with OAuth: the text to paste, the browser discovery test, the first-call
- * check, and what the test cannot see.
+ * Copy text to the clipboard; true when it worked.
+ *
+ * @param {string} text Text.
+ * @return {Promise<boolean>} Whether the copy worked.
+ */
+const copyText = async ( text ) => {
+	try {
+		await navigator.clipboard.writeText( text );
+		return true;
+	} catch ( failure ) {
+		return false;
+	}
+};
+
+/**
+ * Setup for a client that signs in with OAuth.
  *
  * The URL is only the server's canonical one (OAuth settings route): a token is bound to that exact address,
  * so the product's own URL, which can differ (site vs home address, plain permalinks), is never offered.
  *
- * @param {Object}   props                Props.
- * @param {string}   props.client         Client key.
- * @param {Object[]} props.products       Products in scope.
- * @param {Object}   [props.oauth]        OAuth settings from the server, null while loading.
- * @param {string}   [props.loadError]    Why the settings could not be read.
- * @param {Function} props.onCheckAgain   Reads the settings again; returns a promise.
+ * @param {Object}   props                 Props.
+ * @param {string}   props.client          Client key.
+ * @param {Object[]} props.products        Products in scope.
+ * @param {Object}   [props.oauth]         OAuth settings from the server, null while loading.
+ * @param {string}   [props.loadError]     Why the settings could not be read.
+ * @param {Function} props.onCheckAgain    Reads the settings again; returns a promise.
  * @param {Function} [props.onNavigateTab] Tab navigation callback.
  * @param {Function} [props.onPickClient]  Selects another client tab by key: the fallback when a host blocks the hosted client's servers.
  * @return {Element} The sign-in setup.
@@ -57,12 +201,12 @@ export const HostedSetup = ( {
 	onNavigateTab,
 	onPickClient,
 } ) => {
-	const [ copied, setCopied ] = useState( false );
+	const [ copied, setCopied ] = useState( '' );
 	const [ testing, setTesting ] = useState( false );
 	const [ outcome, setOutcome ] = useState( null );
 	const [ testError, setTestError ] = useState( '' );
-	const [ hostCopied, setHostCopied ] = useState( false );
 	const [ checking, setChecking ] = useState( false );
+	const [ helpOpen, setHelpOpen ] = useState( false );
 	const hosted =
 		'signin' === clients().find( ( item ) => item.key === client )?.kind;
 
@@ -77,20 +221,26 @@ export const HostedSetup = ( {
 	const unreachable =
 		hosted &&
 		canonical.some( ( product ) => isPrivateHost( product.endpoint_url ) );
-	const snippet = buildSignIn( client, {
-		products: canonical,
+	const state = {
+		enabled: true === oauth?.enabled,
 		openRegistration: true === oauth?.open_registration,
-	} );
-
-	const copy = async () => {
-		try {
-			await navigator.clipboard.writeText( snippet );
-			setCopied( true );
-			setTimeout( () => setCopied( false ), 2000 );
-		} catch ( failure ) {
-			setCopied( false );
-		}
 	};
+	const links = unreachable
+		? []
+		: canonical
+				.map( ( product ) => ( {
+					product,
+					href: deepLink( client, product, state ),
+				} ) )
+				.filter( ( item ) => item.href );
+	const steps = stepsFor( client );
+	const command =
+		'claude-code' === client
+			? buildSignIn( client, {
+					products: canonical,
+					openRegistration: state.openRegistration,
+			  } )
+			: '';
 
 	const trace =
 		'claude-web' === client && oauth?.enabled ? oauth.claude_trace : null;
@@ -109,19 +259,23 @@ export const HostedSetup = ( {
 	}
 	const message = stop ? hostMessage( siteHost, stop, trace.since ) : '';
 
+	// A failure the server saw opens the troubleshooting by itself; nothing else does.
+	useEffect( () => {
+		if ( stop ) {
+			setHelpOpen( true );
+		}
+	}, [ stop ] );
+
+	const copy = async ( key, text ) => {
+		if ( await copyText( text ) ) {
+			setCopied( key );
+			setTimeout( () => setCopied( '' ), 2000 );
+		}
+	};
+
 	const checkAgain = () => {
 		setChecking( true );
 		onCheckAgain().finally( () => setChecking( false ) );
-	};
-
-	const copyMessage = async () => {
-		try {
-			await navigator.clipboard.writeText( message );
-			setHostCopied( true );
-			setTimeout( () => setHostCopied( false ), 2000 );
-		} catch ( failure ) {
-			setHostCopied( false );
-		}
 	};
 
 	const test = () => {
@@ -134,17 +288,47 @@ export const HostedSetup = ( {
 			.finally( () => setTesting( false ) );
 	};
 
-	const discoveryButton = (
-		<button
-			type="button"
-			className="button"
-			onClick={ test }
-			disabled={ testing }
-		>
-			{ testing
-				? __( 'Testing discovery…', 'shaped-kit' )
-				: __( 'Test discovery', 'shaped-kit' ) }
-		</button>
+	const many = canonical.length > 1;
+
+	const urlRows = (
+		<div className="shaped-kit-hosted-urls">
+			{ canonical.map( ( product ) => (
+				<div key={ product.slug } className="shaped-kit-snippet">
+					{ many && <strong>{ product.name }</strong> }
+					<pre>
+						<code>{ product.endpoint_url }</code>
+					</pre>
+					<button
+						type="button"
+						className="button"
+						onClick={ () =>
+							copy( product.slug, product.endpoint_url )
+						}
+					>
+						{ copied === product.slug
+							? __( 'Copied', 'shaped-kit' )
+							: __( 'Copy URL', 'shaped-kit' ) }
+					</button>
+				</div>
+			) ) }
+		</div>
+	);
+
+	const commandBlock = command && (
+		<div className="shaped-kit-snippet">
+			<pre>
+				<code>{ command }</code>
+			</pre>
+			<button
+				type="button"
+				className="button"
+				onClick={ () => copy( 'command', command ) }
+			>
+				{ 'command' === copied
+					? __( 'Copied', 'shaped-kit' )
+					: __( 'Copy', 'shaped-kit' ) }
+			</button>
+		</div>
 	);
 
 	return (
@@ -172,7 +356,7 @@ export const HostedSetup = ( {
 				>
 					<span>
 						{ __(
-							'OAuth is off. Turn it on in the OAuth tab before you connect. You can run the discovery test first.',
+							'Sign-in is off on this site. Turn it on before you connect.',
 							'shaped-kit'
 						) }
 					</span>
@@ -182,207 +366,281 @@ export const HostedSetup = ( {
 							className="button"
 							onClick={ () => onNavigateTab( 'oauth' ) }
 						>
-							{ __( 'Open OAuth settings', 'shaped-kit' ) }
+							{ __( 'Open sign-in settings', 'shaped-kit' ) }
 						</button>
 					) }
 				</div>
 			) }
-			{ snippet ? (
-				<div className="shaped-kit-snippet">
-					<pre>
-						<code>{ snippet }</code>
-					</pre>
+
+			{ links.length > 0 && (
+				<div className="shaped-kit-one-click">
+					{ links.map( ( { product, href } ) => {
+						// A custom-scheme link opens the desktop app; only a web link needs a new tab.
+						const web = /^https:/.test( href );
+						return (
+							<a
+								key={ product.slug }
+								href={ href }
+								className="button button-primary"
+								target={ web ? '_blank' : undefined }
+								rel={ web ? 'noopener noreferrer' : undefined }
+							>
+								{ many
+									? sprintf(
+											/* translators: 1: button label, 2: product name. */
+											__( '%1$s: %2$s', 'shaped-kit' ),
+											buttonLabels()[ client ],
+											product.name
+									  )
+									: buttonLabels()[ client ] }
+							</a>
+						);
+					} ) }
+					<p className="shaped-kit-card-note">
+						{ __(
+							'Opens the app with this site filled in. Confirm to add it, then approve the sign-in on this site. No password needed.',
+							'shaped-kit'
+						) }
+					</p>
+				</div>
+			) }
+
+			{ 'chatgpt' === client && ! unreachable && (
+				<div className="shaped-kit-one-click">
+					<a
+						href={ CHATGPT_PLUGINS }
+						className="button button-primary"
+						target="_blank"
+						rel="noopener noreferrer"
+					>
+						{ __( 'Connect to ChatGPT', 'shaped-kit' ) }
+					</a>
+					<p className="shaped-kit-card-note">
+						{ __(
+							'Opens ChatGPT’s Plugins page. ChatGPT does not accept a filled-in server, so add it with the steps below.',
+							'shaped-kit'
+						) }
+					</p>
+				</div>
+			) }
+
+			{ steps.length > 0 && (
+				<ol className="shaped-kit-connect-steps">
+					{ steps.map( ( step, index ) => (
+						<li key={ step.text }>
+							<span>{ step.text }</span>
+							{ step.url && urlRows }
+							{ step.command && commandBlock }
+							{ 'claude-web' === client &&
+								index === steps.length - 1 &&
+								! unreachable && (
+									<a
+										href={ CLAUDE_CONNECTORS }
+										className="button"
+										target="_blank"
+										rel="noopener noreferrer"
+									>
+										{ __( 'Open Settings', 'shaped-kit' ) }
+									</a>
+								) }
+						</li>
+					) ) }
+				</ol>
+			) }
+
+			<button
+				type="button"
+				className="button-link shaped-kit-mode-switch"
+				aria-expanded={ helpOpen }
+				onClick={ () => setHelpOpen( ! helpOpen ) }
+			>
+				{ __( 'Connection failing?', 'shaped-kit' ) }
+			</button>
+
+			{ helpOpen && (
+				<div className="shaped-kit-connect-help">
+					{ trace && (
+						<div className="shaped-kit-hosted-results">
+							<div className="shaped-kit-hosted-notice">
+								<strong>
+									{ __(
+										'Last Claude sign-in attempt',
+										'shaped-kit'
+									) }
+								</strong>
+								<button
+									type="button"
+									className="button"
+									onClick={ checkAgain }
+									disabled={ checking }
+								>
+									{ checking
+										? __( 'Checking…', 'shaped-kit' )
+										: __( 'Check again', 'shaped-kit' ) }
+								</button>
+							</div>
+							{ seen.length === 0 ? (
+								<p className="shaped-kit-card-note">
+									{ __(
+										'No Claude sign-in reached this site in the last 24 hours. Add the URL in Claude, then check again.',
+										'shaped-kit'
+									) }
+								</p>
+							) : (
+								<ul
+									className="shaped-kit-results"
+									role="status"
+								>
+									{ traceSteps().map( ( step ) => {
+										const time = trace.steps?.[ step.key ];
+										let tone = 'off';
+										if ( time ) {
+											tone = 'good';
+										} else if ( step.key === stop ) {
+											tone = 'bad';
+										}
+										return (
+											<li
+												key={ step.key }
+												className={ `shaped-kit-result shaped-kit-result-${ tone }` }
+											>
+												<div className="shaped-kit-result-header">
+													<span className="shaped-kit-result-message">
+														{ step.label }
+													</span>
+													<span className="shaped-kit-result-badge">
+														{ time
+															? new Date(
+																	time * 1000
+															  ).toLocaleTimeString()
+															: __(
+																	'Not seen',
+																	'shaped-kit'
+															  ) }
+													</span>
+												</div>
+											</li>
+										);
+									} ) }
+								</ul>
+							) }
+							{ stop && (
+								<div
+									className="shaped-kit-notice shaped-kit-notice-warn"
+									role="alert"
+								>
+									{ 'server' === stop
+										? __(
+												'Claude stopped before reading the sign-in settings. This site serves them under /wp-json/, so your host is probably blocking Claude’s sign-in requests (user agent “python-httpx”) on /wp-json/ before they reach WordPress. Send your host the message below.',
+												'shaped-kit'
+										  )
+										: __(
+												'Claude signed in, but its tool calls never reached WordPress. Your host is probably blocking Claude’s tool calls (user agent “Claude-User”). Send your host the message below.',
+												'shaped-kit'
+										  ) }
+								</div>
+							) }
+							{ message && (
+								<div className="shaped-kit-snippet">
+									<strong>
+										{ __(
+											'Message for your host',
+											'shaped-kit'
+										) }
+									</strong>
+									<pre>
+										<code>{ message }</code>
+									</pre>
+									<div className="shaped-kit-snippet-actions">
+										<button
+											type="button"
+											className="button"
+											onClick={ () =>
+												copy( 'message', message )
+											}
+										>
+											{ 'message' === copied
+												? __( 'Copied', 'shaped-kit' )
+												: __(
+														'Copy message',
+														'shaped-kit'
+												  ) }
+										</button>
+									</div>
+								</div>
+							) }
+						</div>
+					) }
+
 					<div className="shaped-kit-snippet-actions">
 						<button
 							type="button"
 							className="button"
-							onClick={ copy }
+							onClick={ test }
+							disabled={ testing }
 						>
-							{ copied && __( 'Copied', 'shaped-kit' ) }
-							{ ! copied &&
-								( hosted
-									? __( 'Copy URL', 'shaped-kit' )
-									: __( 'Copy', 'shaped-kit' ) ) }
+							{ testing
+								? __( 'Testing discovery…', 'shaped-kit' )
+								: __( 'Test discovery', 'shaped-kit' ) }
 						</button>
-						{ discoveryButton }
 					</div>
-					{ oauth?.enabled && canonical[ 0 ] && (
-						<FirstCallCheck product={ canonical[ 0 ] } />
-					) }
-				</div>
-			) : (
-				<div className="shaped-kit-snippet-actions">
-					{ discoveryButton }
-				</div>
-			) }
-			{ testError && (
-				<div
-					className="shaped-kit-notice shaped-kit-notice-bad"
-					role="alert"
-				>
-					{ testError }
-				</div>
-			) }
-			{ outcome?.guidanceKey && (
-				<div
-					className="shaped-kit-notice shaped-kit-notice-warn"
-					role="alert"
-				>
-					{ guidance[ outcome.guidanceKey ] }
-				</div>
-			) }
-			{ outcome?.results?.length > 0 && (
-				<div className="shaped-kit-hosted-results">
-					{ outcome.results.map( ( result ) => (
-						<div key={ result.slug }>
-							<strong>{ result.name }</strong>
-							<ul className="shaped-kit-results" role="status">
-								{ result.steps.map( ( item ) => (
-									<li
-										key={ item.key }
-										className={ `shaped-kit-result shaped-kit-result-${
-											item.ok ? 'good' : 'bad'
-										}` }
-									>
-										{ item.message }
-									</li>
-								) ) }
-							</ul>
+					{ testError && (
+						<div
+							className="shaped-kit-notice shaped-kit-notice-bad"
+							role="alert"
+						>
+							{ testError }
 						</div>
-					) ) }
-				</div>
-			) }
-			{ outcome?.passed && (
-				<div
-					className="shaped-kit-notice shaped-kit-notice-good"
-					role="status"
-				>
-					{ __(
-						'Discovery passed. If the OAuth tab is waiting for this test, return to it within two minutes.',
-						'shaped-kit'
 					) }
-				</div>
-			) }
-			{ trace && (
-				<div className="shaped-kit-hosted-results">
-					<div className="shaped-kit-hosted-notice">
-						<strong>
-							{ __(
-								'Last Claude sign-in attempt',
-								'shaped-kit'
-							) }
-						</strong>
-						<button
-							type="button"
-							className="button"
-							onClick={ checkAgain }
-							disabled={ checking }
-						>
-							{ checking
-								? __( 'Checking…', 'shaped-kit' )
-								: __( 'Check again', 'shaped-kit' ) }
-						</button>
-					</div>
-					{ seen.length === 0 ? (
-						<p className="shaped-kit-card-note">
-							{ __(
-								'No Claude sign-in reached this site in the last 24 hours. Add the URL in Claude, then check again.',
-								'shaped-kit'
-							) }
-						</p>
-					) : (
-						<ul className="shaped-kit-results" role="status">
-							{ traceSteps().map( ( step ) => {
-								const time = trace.steps?.[ step.key ];
-								let tone = 'off';
-								if ( time ) {
-									tone = 'good';
-								} else if ( step.key === stop ) {
-									tone = 'bad';
-								}
-								return (
-									<li
-										key={ step.key }
-										className={ `shaped-kit-result shaped-kit-result-${ tone }` }
-									>
-										<div className="shaped-kit-result-header">
-											<span className="shaped-kit-result-message">
-												{ step.label }
-											</span>
-											<span className="shaped-kit-result-badge">
-												{ time
-													? new Date(
-															time * 1000
-													  ).toLocaleTimeString()
-													: __(
-															'Not seen',
-															'shaped-kit'
-													  ) }
-											</span>
-										</div>
-									</li>
-								);
-							} ) }
-						</ul>
-					) }
-					{ stop && (
+					{ outcome?.guidanceKey && (
 						<div
 							className="shaped-kit-notice shaped-kit-notice-warn"
 							role="alert"
 						>
-							{ 'server' === stop
-								? __(
-										'Claude stopped before reading the sign-in settings. This site serves them under /wp-json/, so your host is probably blocking Claude’s sign-in requests (user agent “python-httpx”) on /wp-json/ before they reach WordPress. Send your host the message below.',
-										'shaped-kit'
-								  )
-								: __(
-										'Claude signed in, but its tool calls never reached WordPress. Your host is probably blocking Claude’s tool calls (user agent “Claude-User”). Send your host the message below.',
-										'shaped-kit'
-								  ) }
+							{ guidance[ outcome.guidanceKey ] }
 						</div>
 					) }
-					{ message && (
-						<div className="shaped-kit-snippet">
-							<strong>
-								{ __( 'Message for your host', 'shaped-kit' ) }
-							</strong>
-							<pre>
-								<code>{ message }</code>
-							</pre>
-							<div className="shaped-kit-snippet-actions">
-								<button
-									type="button"
-									className="button"
-									onClick={ copyMessage }
-								>
-									{ hostCopied
-										? __( 'Copied', 'shaped-kit' )
-										: __( 'Copy message', 'shaped-kit' ) }
-								</button>
-							</div>
+					{ outcome?.results?.length > 0 && (
+						<div className="shaped-kit-hosted-results">
+							{ outcome.results.map( ( result ) => (
+								<div key={ result.slug }>
+									<strong>{ result.name }</strong>
+									<ul
+										className="shaped-kit-results"
+										role="status"
+									>
+										{ result.steps.map( ( item ) => (
+											<li
+												key={ item.key }
+												className={ `shaped-kit-result shaped-kit-result-${
+													item.ok ? 'good' : 'bad'
+												}` }
+											>
+												{ item.message }
+											</li>
+										) ) }
+									</ul>
+								</div>
+							) ) }
 						</div>
 					) }
-				</div>
-			) }
-			<div className="shaped-kit-discovery-guidance" role="note">
-				<span className="dashicons dashicons-info" aria-hidden="true" />
-				<div className="shaped-kit-discovery-guidance-body">
-					<strong>
-						{ __( 'Proxy & firewall requirements', 'shaped-kit' ) }
-					</strong>
-					<ul>
+					{ outcome?.passed && (
+						<div
+							className="shaped-kit-notice shaped-kit-notice-good"
+							role="status"
+						>
+							{ __(
+								'Discovery passed. If the OAuth tab is waiting for this test, return to it within two minutes.',
+								'shaped-kit'
+							) }
+						</div>
+					) }
+
+					<ul className="shaped-kit-connect-help-notes">
 						{ client === 'claude-web' && (
 							<li>
 								{ __(
-									'Claude connects from the address range 160.79.104.0/21. A firewall or security plugin must allow it.',
-									'shaped-kit'
-								) }
-							</li>
-						) }
-						{ client === 'claude-web' && (
-							<li>
-								{ __(
-									'Claude signs in from its servers with the user agent “python-httpx” and calls tools with “Claude-User”. If your host or CDN blocks either one, Claude shows “Couldn’t register with … sign-in service” or “Couldn’t connect”, even though ChatGPT connects. Only your host can lift this: ask them to allow both user agents for /wp-json/.',
+									'Claude connects from the address range 160.79.104.0/21 with the user agents “python-httpx” (sign-in) and “Claude-User” (tools). A firewall, security plugin or CDN must allow both for /wp-json/.',
 									'shaped-kit'
 								) }
 							</li>
@@ -393,39 +651,37 @@ export const HostedSetup = ( {
 								'shaped-kit'
 							) }
 						</li>
-						{ client !== 'claude-web' && (
-							<li>
-								{ __(
-									'If your CDN blocks AI bots, allow the client’s user agent or turn the blocking off for /wp-json/. Sign-in can then succeed while every later call fails before WordPress runs.',
-									'shaped-kit'
-								) }
-							</li>
-						) }
 						<li>{ guidance.ai_bot_limitation }</li>
 					</ul>
-				</div>
-			</div>
-			{ client === 'claude-web' && onPickClient && (
-				<div
-					className="shaped-kit-notice shaped-kit-hosted-notice"
-					role="note"
-				>
-					<span>
-						<strong>
-							{ __( 'Claude can’t connect?', 'shaped-kit' ) }
-						</strong>{ ' ' }
-						{ __(
-							'Claude Desktop connects from your own computer with an Application Password, so a host that blocks Claude’s servers does not stop it.',
-							'shaped-kit'
-						) }
-					</span>
-					<button
-						type="button"
-						className="button"
-						onClick={ () => onPickClient( 'claude-desktop' ) }
-					>
-						{ __( 'Set up Claude Desktop', 'shaped-kit' ) }
-					</button>
+
+					{ client === 'claude-web' && onPickClient && (
+						<div
+							className="shaped-kit-notice shaped-kit-hosted-notice"
+							role="note"
+						>
+							<span>
+								<strong>
+									{ __(
+										'Claude can’t connect?',
+										'shaped-kit'
+									) }
+								</strong>{ ' ' }
+								{ __(
+									'Claude Desktop connects from your own computer with an Application Password, so a host that blocks Claude’s servers does not stop it.',
+									'shaped-kit'
+								) }
+							</span>
+							<button
+								type="button"
+								className="button"
+								onClick={ () =>
+									onPickClient( 'claude-desktop' )
+								}
+							>
+								{ __( 'Set up Claude Desktop', 'shaped-kit' ) }
+							</button>
+						</div>
+					) }
 				</div>
 			) }
 		</div>

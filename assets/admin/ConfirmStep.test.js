@@ -202,3 +202,21 @@ test( 'help appears after a minute while a product is silent, not before, not on
 	expect( card().className ).toContain( 'is-connected' );
 	expect( container.textContent ).not.toContain( 'Nothing after a minute?' );
 } );
+
+test( 'a call already logged after the Step-2 baseline turns the card green at once', async () => {
+	logsFor(
+		REVIEWS.slug,
+		[ row( 12, REVIEWS.slug, { app_password_name: 'OAuth: Claude' } ) ]
+	);
+	await render( {
+		products: [ REVIEWS ],
+		baselines: { [ REVIEWS.slug ]: Promise.resolve( 11 ) },
+	} );
+	await tick( 0 );
+
+	expect( card().className ).toContain( 'is-connected' );
+	expect( card().textContent ).toBe(
+		'Real Testimonials received its first call: real-testimonials/get-context (ok) from OAuth: Claude.'
+	);
+	expect( mockSuccess ).toHaveBeenCalledTimes( 1 );
+} );

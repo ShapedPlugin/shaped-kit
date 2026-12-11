@@ -2,12 +2,12 @@
  * Tests for the app picker, mounted for real.
  *
  * Risks covered: a tile promising sign-in where the site cannot do it (the owner pastes a URL that never
- * connects), an app with no other way in shown as if a password would do, an app the search or the
- * featured cut hides for good, and tiles a keyboard cannot reach or choose.
+ * connects), an app with no other way in shown as if a password would do, an app left off the grid,
+ * and tiles a keyboard cannot reach or choose.
  */
 import { createRoot } from '@wordpress/element';
 import { act } from 'react';
-import ClientPicker, { FEATURED, badgeFor } from './ClientPicker';
+import ClientPicker, { badgeFor } from './ClientPicker';
 import * as snippets from './snippets';
 import { clients } from './snippets';
 
@@ -49,17 +49,6 @@ const badgeOf = ( name ) =>
 				name
 		)
 		.querySelector( '.shaped-kit-client-badge' );
-const search = async ( text ) => {
-	const input = container.querySelector( 'input[type="search"]' );
-	const setter = Object.getOwnPropertyDescriptor(
-		window.HTMLInputElement.prototype,
-		'value'
-	).set;
-	await act( async () => {
-		setter.call( input, text );
-		input.dispatchEvent( new Event( 'input', { bubbles: true } ) );
-	} );
-};
 const key = ( el, name ) =>
 	act( () =>
 		el.dispatchEvent(
@@ -123,53 +112,17 @@ describe( 'badgeFor', () => {
 	} );
 } );
 
-test( 'it shows the featured apps first and every app after Show all', async () => {
+test( 'every app shows at once, with no search box and no Show all', async () => {
 	await render( { oauth: ON } );
 
-	const all = clients().map( ( client ) => client.label );
-	expect( FEATURED ).toBe( 8 );
-	expect( names() ).toEqual( all.slice( 0, FEATURED ) );
-
-	const more = [ ...container.querySelectorAll( 'button' ) ].find(
-		( button ) => button.textContent === `Show all ${ all.length } apps`
-	);
-	await act( async () => more.click() );
-
-	expect( names() ).toEqual( all );
+	expect( names() ).toEqual( clients().map( ( client ) => client.label ) );
+	expect( names() ).toContain( 'Other' );
+	expect( container.querySelector( 'input' ) ).toBeNull();
 	expect(
-		[ ...container.querySelectorAll( 'button' ) ].some( ( button ) =>
-			button.textContent.startsWith( 'Show all' )
+		[ ...container.querySelectorAll( 'button' ) ].every( ( button ) =>
+			button.classList.contains( 'shaped-kit-client-tile' )
 		)
-	).toBe( false );
-} );
-
-test( 'search finds any app, ignoring case and spaces, even one beyond the featured cut', async () => {
-	await render();
-
-	await search( '  oTHer ' );
-	expect( names() ).toEqual( [ 'Other' ] );
-
-	await search( 'claude' );
-	expect( names() ).toEqual( [
-		'Claude Code',
-		'Claude (web and mobile)',
-		'Claude Desktop',
-	] );
-
-	await search( '' );
-	expect( names() ).toHaveLength( FEATURED );
-} );
-
-test( 'a search with no match says what to do instead', async () => {
-	await render();
-
-	await search( '<b>nothing</b>' );
-
-	expect( tiles() ).toHaveLength( 0 );
-	const note = container.querySelector( '.shaped-kit-client-empty' );
-	expect( note.getAttribute( 'role' ) ).toBe( 'status' );
-	expect( note.textContent ).toContain( 'pick Other' );
-	expect( container.querySelector( 'b' ) ).toBeNull();
+	).toBe( true );
 } );
 
 test( 'tiles show the site state: sign-in apps warn while sign-in is off', async () => {
@@ -244,8 +197,8 @@ test( 'other keys are left alone', async () => {
 	expect( document.activeElement ).toBe( first );
 } );
 
-test( 'a search shows every match, even more than the featured number', async () => {
-	const many = Array.from( { length: FEATURED + 3 }, ( _, i ) => ( {
+test( 'a longer app list is never cut short', async () => {
+	const many = Array.from( { length: 12 }, ( _, i ) => ( {
 		key: `app-${ i }`,
 		kind: 'config',
 		label: `Agent ${ i }`,
@@ -254,9 +207,7 @@ test( 'a search shows every match, even more than the featured number', async ()
 	const spy = jest.spyOn( snippets, 'clients' ).mockReturnValue( many );
 
 	await render();
-	expect( names() ).toHaveLength( FEATURED );
-	await search( 'agent' );
-	expect( names() ).toHaveLength( FEATURED + 3 );
+	expect( names() ).toHaveLength( 12 );
 
 	spy.mockRestore();
 } );

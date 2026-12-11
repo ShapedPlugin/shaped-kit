@@ -68,7 +68,7 @@ export const OLD_TABS = {
 
 /**
  * A tab key as the dashboard knows it: an old key mapped, then checked against the fixed list. The Store is
- * a view inside Dashboard, not a tab, and exists only while the Store is on.
+ * the last tab and exists only while the Store is on.
  *
  * @param {string}  tab       Requested key.
  * @param {boolean} storeLive Whether the Store is on.
@@ -145,24 +145,49 @@ const plainClick = ( event ) =>
 	! event.shiftKey &&
 	! event.altKey;
 
+// The Dashboard tab's own frame (main column and sidebar), so the loaded page replaces it without a jump.
 const DashboardSkeleton = () => (
-	<div className="shaped-kit-dashboard-skeleton" aria-busy="true">
-		<span className="screen-reader-text">{ __( 'Loading…', 'shaped-kit' ) }</span>
-		<div className="shaped-kit-skeleton-tabs" aria-hidden="true">
-			<span />
-			<span />
-			<span />
-			<span />
-		</div>
-		<div className="shaped-kit-skeleton-card">
-			<span className="shaped-kit-skeleton-line is-title" />
-			<span className="shaped-kit-skeleton-line is-wide" />
-			<span className="shaped-kit-skeleton-line is-medium" />
-			<div className="shaped-kit-skeleton-grid">
+	<div
+		className="shaped-kit-dashboard-frame shaped-kit-dashboard-skeleton"
+		aria-busy="true"
+	>
+		<span className="screen-reader-text">
+			{ __( 'Loading…', 'shaped-kit' ) }
+		</span>
+		<div className="shaped-kit-dashboard-main" aria-hidden="true">
+			<div className="shaped-kit-skeleton-tiles">
 				<span />
 				<span />
 				<span />
 			</div>
+			<span className="shaped-kit-skeleton-bar" />
+			<div className="shaped-kit-card">
+				<span className="shaped-kit-skeleton-line is-title" />
+				<span className="shaped-kit-skeleton-line is-wide" />
+				<span className="shaped-kit-skeleton-line is-medium" />
+			</div>
+			<div className="shaped-kit-card shaped-kit-skeleton-next">
+				<span className="shaped-kit-skeleton-line is-title" />
+				<span className="shaped-kit-skeleton-line is-wide" />
+				<div className="shaped-kit-skeleton-chips">
+					<span />
+					<span />
+					<span />
+					<span />
+				</div>
+			</div>
+		</div>
+		<div className="shaped-kit-sidebar" aria-hidden="true">
+			{ [ 1, 2 ].map( ( card ) => (
+				<div
+					key={ card }
+					className="shaped-kit-card shaped-kit-sidebar-card"
+				>
+					<span className="shaped-kit-skeleton-line is-medium" />
+					<span className="shaped-kit-skeleton-line is-wide" />
+					<span className="shaped-kit-skeleton-line is-short" />
+				</div>
+			) ) }
 		</div>
 	</div>
 );
@@ -335,13 +360,12 @@ const Hub = () => {
 		[ 'tools', __( 'Tools', 'shaped-kit' ) ],
 		[ 'activity', __( 'Activity', 'shaped-kit' ) ],
 		[ 'settings', __( 'Settings', 'shaped-kit' ) ],
+		// Last, after Settings: an occasional destination, kept out of the setup path.
+		...( storeLive
+			? [ [ 'store', __( 'Products & Store', 'shaped-kit' ) ] ]
+			: [] ),
 	];
-	const titles = {
-		...Object.fromEntries( tabList ),
-		store: __( 'Products & Store', 'shaped-kit' ),
-	};
-	// The Store view belongs to Dashboard, so Dashboard stays the current tab there.
-	const currentTab = 'store' === activeTab ? 'dashboard' : activeTab;
+	const titles = Object.fromEntries( tabList );
 	const version =
 		'string' === typeof window.shapedKitAdmin?.version
 			? window.shapedKitAdmin.version
@@ -455,7 +479,7 @@ const Hub = () => {
 		}
 	}, [ overview ] );
 
-	const productCards = overview && (
+	const productCards = ( withTools ) => overview && (
 		<>
 			<ProductSelectorBar
 				products={ overview.products || [] }
@@ -477,6 +501,7 @@ const Hub = () => {
 							product={ product }
 							busy={ Boolean( busy[ product.slug ] ) }
 							onSwitch={ handleSwitch }
+							withTools={ withTools }
 						/>
 					) ) }
 			</div>
@@ -511,9 +536,9 @@ const Hub = () => {
 						<a
 							key={ key }
 							className={ `shaped-kit-appbar-tab${
-								key === currentTab ? ' is-active' : ''
+								key === activeTab ? ' is-active' : ''
 							}` }
-							aria-current={ key === currentTab ? 'page' : undefined }
+							aria-current={ key === activeTab ? 'page' : undefined }
 							{ ...tabLink( key ) }
 						>
 							{ label }
@@ -601,16 +626,8 @@ const Hub = () => {
 							<div className="shaped-kit-dashboard-main">
 								<OverviewStrip overview={ overview } />
 
-								{ storeLive && (
-									<p className="shaped-kit-store-link">
-										<a { ...tabLink( 'store' ) }>
-											{ __( 'Get more products', 'shaped-kit' ) }
-										</a>
-									</p>
-								) }
-
 								{ /* One set of cards at a time: their switch ids must stay unique (Tools shows them too). */ }
-								{ activeTab === 'dashboard' && productCards }
+								{ activeTab === 'dashboard' && productCards( false ) }
 
 								<div ref={ connectRef }>
 									<ConnectWizard
@@ -624,6 +641,15 @@ const Hub = () => {
 									overview={ overview }
 									onNavigateTab={ navigate }
 								/>
+
+								{ /* After the setup path, so it never pushes setup down the page. */ }
+								{ storeLive && (
+									<p className="shaped-kit-store-link">
+										<a { ...tabLink( 'store' ) }>
+											{ __( 'Get more products', 'shaped-kit' ) }
+										</a>
+									</p>
+								) }
 							</div>
 							<DashboardSidebar
 								products={ overview.products || [] }
@@ -635,18 +661,13 @@ const Hub = () => {
 					{ activeTab === 'tools' && (
 						<ToolsView
 							overview={ overview }
-							cards={ productCards }
+							cards={ productCards( true ) }
 							selectedProductSlug={ selectedProductSlug }
 						/>
 					) }
 
 					{ storeLive && visitedTabs.has( 'store' ) && (
 						<div hidden={ activeTab !== 'store' } data-tab-panel="store">
-							<p>
-								<a { ...tabLink( 'dashboard' ) }>
-									{ __( '← Back to Dashboard', 'shaped-kit' ) }
-								</a>
-							</p>
 							<StorePanel />
 						</div>
 					) }

@@ -9,9 +9,10 @@ import { getProductTools } from './toolsCatalog';
  * @param {Object}   props          Component props.
  * @param {Object}   props.product  One cleaned product from the overview.
  * @param {boolean}  props.busy     Whether a switch for this product is in flight.
- * @param {Function} props.onSwitch Called with the slug and the state asked for.
+ * @param {Function} props.onSwitch  Called with the slug and the state asked for.
+ * @param {boolean}  props.withTools Whether to show the Tools row (the Dashboard leaves it to the Tools tab).
  */
-const ProductCard = ( { product, busy = false, onSwitch } ) => {
+const ProductCard = ( { product, busy = false, onSwitch, withTools = true } ) => {
 	const [ copied, setCopied ] = useState( false );
 	const [ showTools, setShowTools ] = useState( false );
 	const [ copiedPrompt, setCopiedPrompt ] = useState( '' );
@@ -134,24 +135,26 @@ const ProductCard = ( { product, busy = false, onSwitch } ) => {
 						</dd>
 					</div>
 				) }
-				<div className="shaped-kit-detail">
-					<dt>{ __( 'Tools', 'shaped-kit' ) }</dt>
-					<dd className="shaped-kit-tools-count-wrapper">
-						<span className="shaped-kit-tools-number">{ product.tools_count }</span>
-						{ tools.length > 0 && (
-							<button
-								type="button"
-								className="shaped-kit-tools-toggle"
-								onClick={ () => setShowTools( ! showTools ) }
-								aria-expanded={ showTools }
-							>
-								{ showTools
-									? __( 'Hide tools list', 'shaped-kit' )
-									: __( 'View tools & sample prompts', 'shaped-kit' ) }
-							</button>
-						) }
-					</dd>
-				</div>
+				{ withTools && (
+					<div className="shaped-kit-detail">
+						<dt>{ __( 'Tools', 'shaped-kit' ) }</dt>
+						<dd className="shaped-kit-tools-count-wrapper">
+							<span className="shaped-kit-tools-number">{ product.tools_count }</span>
+							{ tools.length > 0 && (
+								<button
+									type="button"
+									className="shaped-kit-tools-toggle"
+									onClick={ () => setShowTools( ! showTools ) }
+									aria-expanded={ showTools }
+								>
+									{ showTools
+										? __( 'Hide tools list', 'shaped-kit' )
+										: __( 'View tools & sample prompts', 'shaped-kit' ) }
+								</button>
+							) }
+						</dd>
+					</div>
+				) }
 			</dl>
 
 			{ showTools && tools.length > 0 && (

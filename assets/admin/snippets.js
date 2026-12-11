@@ -289,6 +289,61 @@ export const buildSignIn = (
 };
 
 /**
+ * A link that opens the client with this product's server filled in, for the clients whose link was
+ * proven in a live run (one_click_connect_plan §7): Claude.ai, Cursor and VS Code.
+ *
+ * The link holds only the name and the canonical URL, never a credential: the client signs in itself.
+ * It follows the same rule as the sign-in setup (ClientPicker `signInReady()`), so a link never installs
+ * a server that cannot sign in.
+ *
+ * @param {string}  client                   A key from `clients()`.
+ * @param {Object}  product                  Product with `name`, `slug` and the canonical `endpoint_url`.
+ * @param {Object}  options                  Sign-in state.
+ * @param {boolean} options.enabled          Whether OAuth is on.
+ * @param {boolean} options.openRegistration Whether open registration is on.
+ * @return {string|null} The link, or null when this client has none here.
+ */
+export const deepLink = ( client, product, { enabled, openRegistration } ) => {
+	const item = clients().find( ( entry ) => entry.key === client );
+	const allowed =
+		true === enabled &&
+		( 'yes' === item?.signIn ||
+			( 'open-registration' === item?.signIn &&
+				true === openRegistration ) );
+	const url = product?.endpoint_url || '';
+
+	if ( ! allowed || ! /^https?:\/\//i.test( url ) ) {
+		return null;
+	}
+
+	const name = product.name || product.slug;
+	const encode = encodeURIComponent;
+
+	if ( 'claude-web' === client ) {
+		return `https://claude.ai/customize/connectors?modal=add-custom-connector&connectorName=${ encode(
+			name
+		) }&connectorUrl=${ encode( url ) }`;
+	}
+
+	if ( 'cursor' === client ) {
+		return `cursor://anysphere.cursor-deeplink/mcp/install?name=${ encode(
+			name
+		) }&config=${ encode( toBase64( JSON.stringify( { url } ) ) ) }`;
+	}
+
+	if ( 'copilot' === client ) {
+		const install = `vscode:mcp/install?${ encode(
+			JSON.stringify( { name, type: 'http', url } )
+		) }`;
+		return `https://insiders.vscode.dev/redirect?url=${ encode(
+			install
+		) }`;
+	}
+
+	return null;
+};
+
+/**
  * Build the text for one client.
  *
  * @param {string}  client                  A key from `clients()`.

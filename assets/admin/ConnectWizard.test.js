@@ -8,7 +8,7 @@
 import { createRoot } from '@wordpress/element';
 import { act } from 'react';
 import ConnectWizard from './ConnectWizard';
-import { fetchOauthSettings } from './api';
+import { fetchLogs, fetchOauthSettings } from './api';
 
 global.IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -16,6 +16,7 @@ jest.mock( './api', () => ( {
 	describeError: jest.fn( ( error ) => `described: ${ error.message }` ),
 	createAppPassword: jest.fn(),
 	revokeAppPasswords: jest.fn(),
+	fetchLogs: jest.fn( () => Promise.resolve( { items: [] } ) ),
 	fetchOauthSettings: jest.fn(),
 } ) );
 
@@ -30,13 +31,15 @@ jest.mock( './firstCall', () => ( {
 } ) );
 
 // Step 3 has its own tests; here it only has to get the right products and a way back.
+let lastConfirmProps = null;
 jest.mock( './ConfirmStep', () => {
 	const { createElement } = require( 'react' );
 
 	return {
 		__esModule: true,
-		default: ( props ) =>
-			createElement(
+		default: ( props ) => {
+			lastConfirmProps = props;
+			return createElement(
 				'button',
 				{
 					type: 'button',
@@ -47,7 +50,8 @@ jest.mock( './ConfirmStep', () => {
 					onClick: props.onBack,
 				},
 				'confirm stub back'
-			),
+			);
+		},
 	};
 } );
 
@@ -112,6 +116,9 @@ const boxes = () => [
 
 beforeEach( () => {
 	window.localStorage.clear();
+	lastConfirmProps = null;
+	fetchLogs.mockReset();
+	fetchLogs.mockResolvedValue( { items: [] } );
 	fetchOauthSettings.mockReset();
 } );
 
@@ -127,7 +134,9 @@ test( 'picking an app moves to step 2, and Back returns with the app still chose
 	expect( current() ).toBe( 'Choose an app' );
 	await pick( 'Cursor' );
 	expect( current() ).toBe( 'Add this site' );
-	expect( container.querySelector( 'h3' ).textContent ).toBe( 'Cursor' );
+	expect( container.querySelector( 'h3' ).textContent ).toBe(
+		'Add this site to Cursor'
+	);
 
 	await act( async () => button( /Back/ ).click() );
 	expect( current() ).toBe( 'Choose an app' );
@@ -182,15 +191,63 @@ test( 'with OAuth off, or its settings unreadable, a password app goes straight 
 	expect( passwordFields() ).not.toBeNull();
 } );
 
-test( 'Cursor while open registration is off says why and offers the password', async () => {
+test( 'Cursor while open registration is off says what to turn on, links there, and offers the password', async () => {
 	fetchOauthSettings.mockResolvedValue(
 		settings( true, { open_registration: false } )
+	);
+	const onNavigateTab = jest.fn();
+	await render( overview( [ product( 'weather' ) ] ), { onNavigateTab } );
+	await pick( 'Cursor' );
+
+	expect( container.textContent ).toContain(
+		'Allow open registration (older apps)'
+	);
+	expect( passwordFields() ).not.toBeNull();
+	await act( async () => button( /^Turn it on$/ ).click() );
+	expect( onNavigateTab ).toHaveBeenCalledWith( 'oauth' );
+} );
+
+test( 'Cursor with open registration on gets the one-click button, not the password', async () => {
+	fetchOauthSettings.mockResolvedValue(
+		settings( true, { open_registration: true } )
 	);
 	await render( overview( [ product( 'weather' ) ] ) );
 	await pick( 'Cursor' );
 
-	expect( container.textContent ).toContain( 'needs open registration' );
-	expect( passwordFields() ).not.toBeNull();
+	expect(
+		[ ...container.querySelectorAll( 'a' ) ].some(
+			( a ) => 'Add to Cursor (1-click)' === a.textContent
+		)
+	).toBe( true );
+	expect( passwordFields() ).toBeNull();
+	expect( container.textContent ).not.toContain( 'Paste this JSON' );
+} );
+
+test( 'the sign-in view shows no extra note; the password view keeps its note', async () => {
+	fetchOauthSettings.mockResolvedValue( settings( true ) );
+	await render( overview( [ product( 'weather' ) ] ) );
+	await pick( 'Claude (web and mobile)' );
+	expect( container.textContent ).not.toContain(
+		'Add custom connector, paste'
+	);
+
+	act( () => root.unmount() );
+	container.remove();
+
+	fetchOauthSettings.mockResolvedValue( settings( false ) );
+	await render( overview( [ product( 'weather' ) ] ) );
+	await pick( 'Cursor' );
+	expect( container.textContent ).toContain(
+		'Paste this JSON into Cursor → Settings → MCP, then restart Cursor.'
+	);
+} );
+
+test( 'one switched-on product shows no product checkbox', async () => {
+	fetchOauthSettings.mockResolvedValue( settings( true ) );
+	await render( overview( [ product( 'weather' ) ] ) );
+	await pick( 'Claude (web and mobile)' );
+
+	expect( boxes() ).toHaveLength( 0 );
 } );
 
 test( 'only switched-on products are listed, all ticked, and an unticked one leaves the text', async () => {
@@ -275,7 +332,7 @@ test( 'an app with no sign-in gets the password without the open-registration no
 	await pick( 'Codex' );
 
 	expect( passwordFields() ).not.toBeNull();
-	expect( container.textContent ).not.toContain( 'needs open registration' );
+	expect( container.textContent ).not.toContain( 'Allow open registration' );
 } );
 
 const confirmStep = () =>
@@ -292,7 +349,9 @@ test( 'Next opens step 3 for the ticked products only, and the stepper follows',
 	expect( stepStates() ).toEqual( [ 'is-done', 'is-current', 'is-next' ] );
 
 	await act( async () => boxes()[ 0 ].click() );
-	await act( async () => button( /Next: confirm it works/ ).click() );
+	await act( async () =>
+		button( /I’ve done this — check the connection/ ).click()
+	);
 
 	expect( current() ).toBe( 'Confirm it works' );
 	expect( stepStates() ).toEqual( [ 'is-done', 'is-done', 'is-current' ] );
@@ -300,20 +359,53 @@ test( 'Next opens step 3 for the ticked products only, and the stepper follows',
 	expect( passwordFields() ).toBeNull();
 } );
 
+test( 'entering step 2 captures log baselines for enabled products and keeps them across step 3 back/next', async () => {
+	fetchOauthSettings.mockResolvedValue( settings( true ) );
+	fetchLogs.mockResolvedValueOnce( { items: [ { id: 17 } ] } );
+	await render(
+		overview( [
+			product( 'weather' ),
+			product( 'carousel', { enabled: false } ),
+		] )
+	);
+
+	await pick( 'Claude (web and mobile)' );
+	expect( fetchLogs ).toHaveBeenCalledTimes( 1 );
+	expect( fetchLogs ).toHaveBeenCalledWith( {
+		product: 'weather',
+		per_page: 1,
+	} );
+
+	await act( async () =>
+		button( /I’ve done this — check the connection/ ).click()
+	);
+	const firstBaselines = lastConfirmProps.baselines;
+	expect( await firstBaselines.weather ).toBe( 17 );
+	expect( firstBaselines.carousel ).toBeUndefined();
+
+	await act( async () => button( /← Back/ ).click() );
+	await act( async () =>
+		button( /I’ve done this — check the connection/ ).click()
+	);
+	expect( lastConfirmProps.baselines ).toBe( firstBaselines );
+	expect( fetchLogs ).toHaveBeenCalledTimes( 1 );
+} );
+
 test( 'no Next while there is nothing to confirm', async () => {
 	fetchOauthSettings.mockResolvedValue( settings( false ) );
-	await render( overview( [ product( 'weather' ) ] ) );
+	await render( overview( [ product( 'weather' ), product( 'reviews' ) ] ) );
 	await pick( 'Cursor' );
 
 	await act( async () => boxes()[ 0 ].click() );
-	expect( button( /Next: confirm it works/ ) ).toBeUndefined();
+	await act( async () => boxes()[ 1 ].click() );
+	expect( button( /I’ve done this — check the connection/ ) ).toBeUndefined();
 
 	act( () => root.unmount() );
 	container.remove();
 
 	await render( overview( [ product( 'weather', { enabled: false } ) ] ) );
 	await pick( 'Cursor' );
-	expect( button( /Next: confirm it works/ ) ).toBeUndefined();
+	expect( button( /I’ve done this — check the connection/ ) ).toBeUndefined();
 } );
 
 test( 'both ways back from step 3 return to step 2 with the ticks and the typed password kept', async () => {
@@ -333,7 +425,9 @@ test( 'both ways back from step 3 return to step 2 with the ticks and the typed 
 	} );
 
 	for ( const back of [ () => button( /← Back/ ), confirmStep ] ) {
-		await act( async () => button( /Next: confirm it works/ ).click() );
+		await act( async () =>
+			button( /I’ve done this — check the connection/ ).click()
+		);
 		expect( current() ).toBe( 'Confirm it works' );
 
 		await act( async () => back().click() );

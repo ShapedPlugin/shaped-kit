@@ -6,7 +6,13 @@
  * poll, and a test prompt that names a tool the product does not have.
  */
 import { fetchLogs } from './api';
-import { LIMIT_MS, POLL_MS, testPrompt, watchFirstCall } from './firstCall';
+import {
+	latestLogId,
+	LIMIT_MS,
+	POLL_MS,
+	testPrompt,
+	watchFirstCall,
+} from './firstCall';
 import { productToolsCatalog } from './toolsCatalog';
 
 jest.mock( './api', () => ( {
@@ -208,5 +214,80 @@ describe( 'watchFirstCall', () => {
 		await jest.advanceTimersByTimeAsync( POLL_MS * 3 );
 
 		expect( fetchLogs ).not.toHaveBeenCalled();
+	} );
+
+	test( 'a pre-captured baseline id connects immediately when a call already arrived', async () => {
+		fetchLogs.mockReturnValueOnce( answer( row( 42 ) ) );
+		stop = watchFirstCall( 'real-testimonials', onChange, 41 );
+		await jest.advanceTimersByTimeAsync( 0 );
+
+		expect( fetchLogs ).toHaveBeenCalledTimes( 1 );
+		expect( onChange ).toHaveBeenCalledWith( {
+			state: 'connected',
+			row: row( 42 ),
+		} );
+	} );
+
+	test( 'a pre-captured baseline promise waits once, handles rejection, and stops cleanly on unmount', async () => {
+		let resolveBaseline;
+		const pending = new Promise( ( resolve ) => {
+			resolveBaseline = resolve;
+		} );
+		fetchLogs.mockReturnValueOnce( answer( row( 10 ) ) );
+		stop = watchFirstCall( 'real-testimonials', onChange, pending );
+		await jest.advanceTimersByTimeAsync( 0 );
+		expect( fetchLogs ).not.toHaveBeenCalled();
+
+		resolveBaseline( 9 );
+		await jest.advanceTimersByTimeAsync( 0 );
+		expect( onChange ).toHaveBeenCalledWith( {
+			state: 'connected',
+			row: row( 10 ),
+		} );
+
+		// Stopping before a pending baseline resolves skips polling altogether.
+		fetchLogs.mockReset();
+		onChange.mockReset();
+		let resolveSecond;
+		const second = new Promise( ( resolve ) => {
+			resolveSecond = resolve;
+		} );
+		stop = watchFirstCall( 'real-testimonials', onChange, second );
+		stop();
+		resolveSecond( 5 );
+		await jest.advanceTimersByTimeAsync( POLL_MS );
+		expect( fetchLogs ).not.toHaveBeenCalled();
+		expect( onChange ).not.toHaveBeenCalled();
+
+		// A rejected baseline falls back safely to taking the baseline on the first poll.
+		fetchLogs.mockReturnValueOnce( answer( row( 20 ) ) );
+		stop = watchFirstCall(
+			'real-testimonials',
+			onChange,
+			Promise.reject( new Error( 'failed' ) )
+		);
+		await jest.advanceTimersByTimeAsync( 0 );
+		expect( fetchLogs ).toHaveBeenCalledTimes( 1 );
+		expect( onChange ).not.toHaveBeenCalled();
+	} );
+} );
+
+describe( 'latestLogId', () => {
+	beforeEach( () => {
+		fetchLogs.mockReset();
+	} );
+
+	test( 'returns the newest id, 0 when empty, and null on failure or missing slug', async () => {
+		expect( await latestLogId( '' ) ).toBeNull();
+		expect( fetchLogs ).not.toHaveBeenCalled();
+
+		fetchLogs.mockResolvedValueOnce( { items: [ row( 15 ) ] } );
+		expect( await latestLogId( 'real-testimonials' ) ).toBe( 15 );
+
+		fetchLogs.mockResolvedValueOnce( { items: [] } );
+		expect( await latestLogId( 'real-testimonials' ) ).toBe( 0 );
+
+		fetchLogs.mockRejectedValueOnce( new Error( 'offline' ) );
+		expect( await latestLogId( 'real-testimonials' ) ).toBeNull();
 	} );
 } );

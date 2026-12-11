@@ -13,6 +13,7 @@ import {
 	clientConfigFile,
 	clients,
 	credentials,
+	deepLink,
 } from './snippets';
 
 const weather = {
@@ -543,6 +544,166 @@ describe( 'buildSignIn', () => {
 			expect(
 				buildSnippet( key, { products: [ weather ], ...login } )
 			).toMatch( new RegExp( `${ expected }|abcdefghijklmnopqrstuvwx` ) );
+		} );
+	} );
+} );
+
+describe( 'deepLink', () => {
+	const on = { enabled: true, openRegistration: true };
+	const hostile = {
+		slug: 'real-testimonials',
+		name: `A&B #"José'<x>`,
+		endpoint_url:
+			'https://site.test/?rest_route=/real-testimonials/mcp&x=1#frag',
+	};
+
+	// Reads the server back out of a link the way each client would.
+	const readBack = ( client, link ) => {
+		const query = new URL( link ).searchParams;
+		if ( 'claude-web' === client ) {
+			return {
+				name: query.get( 'connectorName' ),
+				url: query.get( 'connectorUrl' ),
+			};
+		}
+		if ( 'cursor' === client ) {
+			const config = JSON.parse(
+				decodeURIComponent(
+					Array.from(
+						window.atob( query.get( 'config' ) ),
+						( c ) =>
+							`%${ c
+								.charCodeAt( 0 )
+								.toString( 16 )
+								.padStart( 2, '0' ) }`
+					).join( '' )
+				)
+			);
+			return { name: query.get( 'name' ), config };
+		}
+		const install = query.get( 'url' );
+		expect( install.startsWith( 'vscode:mcp/install?' ) ).toBe( true );
+		return JSON.parse(
+			decodeURIComponent( install.slice( 'vscode:mcp/install?'.length ) )
+		);
+	};
+
+	test( 'Claude.ai opens the add-connector form with the name and URL', () => {
+		const link = deepLink( 'claude-web', testimonials, on );
+
+		expect(
+			link.startsWith( 'https://claude.ai/customize/connectors?' )
+		).toBe( true );
+		expect( new URL( link ).searchParams.get( 'modal' ) ).toBe(
+			'add-custom-connector'
+		);
+		expect( readBack( 'claude-web', link ) ).toEqual( {
+			name: 'Real Testimonials',
+			url: testimonials.endpoint_url,
+		} );
+	} );
+
+	test( 'Cursor gets an install link whose config holds only the URL', () => {
+		const link = deepLink( 'cursor', testimonials, on );
+
+		expect(
+			link.startsWith( 'cursor://anysphere.cursor-deeplink/mcp/install?' )
+		).toBe( true );
+		expect( readBack( 'cursor', link ) ).toEqual( {
+			name: 'Real Testimonials',
+			config: { url: testimonials.endpoint_url },
+		} );
+	} );
+
+	test( 'VS Code gets the redirect to its install link with an http server', () => {
+		const link = deepLink( 'copilot', testimonials, on );
+
+		// Encoded twice, as in the link proven in the live run: the redirect page decodes once.
+		expect(
+			link.startsWith(
+				'https://insiders.vscode.dev/redirect?url=vscode%3Amcp%2Finstall%3F%257B%2522name%2522'
+			)
+		).toBe( true );
+		expect( readBack( 'copilot', link ) ).toEqual( {
+			name: 'Real Testimonials',
+			type: 'http',
+			url: testimonials.endpoint_url,
+		} );
+	} );
+
+	test.each( [ 'claude-web', 'cursor', 'copilot' ] )(
+		'%s: a hostile name or URL comes back exactly, in one parameter',
+		( client ) => {
+			const back = readBack( client, deepLink( client, hostile, on ) );
+
+			expect( back.name ).toBe( hostile.name );
+			expect( back.url || back.config.url ).toBe( hostile.endpoint_url );
+		}
+	);
+
+	test( 'Cursor has no link while open registration is off: it could not sign in', () => {
+		expect(
+			deepLink( 'cursor', testimonials, {
+				enabled: true,
+				openRegistration: false,
+			} )
+		).toBeNull();
+		expect(
+			deepLink( 'claude-web', testimonials, {
+				enabled: true,
+				openRegistration: false,
+			} )
+		).not.toBeNull();
+	} );
+
+	test.each( [ 'claude-web', 'cursor', 'copilot' ] )(
+		'%s: no link while OAuth is off or its state is unknown',
+		( client ) => {
+			expect(
+				deepLink( client, testimonials, {
+					enabled: false,
+					openRegistration: true,
+				} )
+			).toBeNull();
+			expect( deepLink( client, testimonials, {} ) ).toBeNull();
+		}
+	);
+
+	test( 'clients without a proven link get none', () => {
+		clients()
+			.map( ( item ) => item.key )
+			.filter(
+				( key ) =>
+					! [ 'claude-web', 'cursor', 'copilot' ].includes( key )
+			)
+			.forEach( ( key ) => {
+				expect( deepLink( key, testimonials, on ) ).toBeNull();
+			} );
+	} );
+
+	test.each( [
+		[ 'no URL', { slug: 'x', name: 'X' } ],
+		[
+			'a script URL',
+			{ ...testimonials, endpoint_url: 'javascript:alert(1)' },
+		],
+		[ 'a data URL', { ...testimonials, endpoint_url: 'data:text/html,x' } ],
+		[ 'no product', null ],
+	] )( 'no link for %s', ( label, product ) => {
+		[ 'claude-web', 'cursor', 'copilot' ].forEach( ( client ) => {
+			expect( deepLink( client, product, on ) ).toBeNull();
+		} );
+	} );
+
+	test( 'a link never carries a credential', () => {
+		[ 'claude-web', 'cursor', 'copilot' ].forEach( ( client ) => {
+			const back = JSON.stringify(
+				readBack( client, deepLink( client, testimonials, on ) )
+			);
+
+			expect( back ).not.toMatch(
+				/Authorization|Basic|headers|password|WP_API/i
+			);
 		} );
 	} );
 } );

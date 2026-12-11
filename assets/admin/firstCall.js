@@ -39,21 +39,42 @@ export const testPrompt = ( product ) => {
 };
 
 /**
- * Watch the activity log until the product records a call newer than the moment the watch began.
+ * Read the newest audit-log id for a product so a watch started later still notices calls made after
+ * this moment. Returns `null` when the log cannot be read so the watcher falls back to its own first poll.
  *
- * The first answer sets the baseline, so rows from before the watch never count. One request at a
- * time: the next poll is scheduled only after the previous answer. A failed request is reported once
- * per watch and polling goes on, so a passing network fault neither floods the screen nor ends the
- * watch. A missing log table answers like an empty one, so it ends in `timeout`.
+ * @param {string} slug Product slug.
+ * @return {Promise<number|null>} Latest row id (0 when empty), or null on failure/missing slug.
+ */
+export const latestLogId = ( slug ) => {
+	if ( ! slug ) {
+		return Promise.resolve( null );
+	}
+
+	return fetchLogs( { product: slug, per_page: 1 } )
+		.then( ( answer ) => Number( answer?.items?.[ 0 ]?.id ) || 0 )
+		.catch( () => null );
+};
+
+const validBaseline = ( value ) =>
+	Number.isInteger( value ) && value >= 0 ? value : null;
+
+/**
+ * Watch the activity log until the product records a call newer than the baseline.
  *
- * @param {string}   slug     Product slug.
- * @param {Function} onChange Called with `{state: 'connected', row}`, `{state: 'timeout'}` or `{state: 'error', message}`.
+ * When no `initialBaseline` is given, the first answer sets the baseline so rows from before the watch
+ * never count. One request at a time: the next poll is scheduled only after the previous answer. A failed
+ * request is reported once per watch and polling goes on, so a passing network fault neither floods the
+ * screen nor ends the watch. A missing log table answers like an empty one, so it ends in `timeout`.
+ *
+ * @param {string}                   slug              Product slug.
+ * @param {Function}                 onChange          Called with `{state: 'connected', row}`, `{state: 'timeout'}` or `{state: 'error', message}`.
+ * @param {number|Promise|null}      [initialBaseline] Optional log id (or promise resolving to one) captured earlier.
  * @return {Function} Stops the watch; call it on unmount.
  */
-export const watchFirstCall = ( slug, onChange ) => {
+export const watchFirstCall = ( slug, onChange, initialBaseline = null ) => {
 	let stopped = false;
 	let timer = null;
-	let baseline = null;
+	let baseline = validBaseline( initialBaseline );
 	let reported = false;
 	const started = Date.now();
 
@@ -111,7 +132,24 @@ export const watchFirstCall = ( slug, onChange ) => {
 			} );
 
 	if ( slug ) {
-		poll();
+		if ( null === baseline && 'function' === typeof initialBaseline?.then ) {
+			Promise.resolve( initialBaseline )
+				.then(
+					( resolved ) => {
+						baseline = validBaseline( resolved );
+					},
+					() => {
+						baseline = null;
+					}
+				)
+				.then( () => {
+					if ( ! stopped ) {
+						poll();
+					}
+				} );
+		} else {
+			poll();
+		}
 	}
 
 	return stop;

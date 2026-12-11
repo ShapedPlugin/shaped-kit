@@ -1,9 +1,8 @@
 /**
  * Tests for the Dashboard sidebar.
  *
- * Risks covered: an endpoint shown for a product that is off, a long list that hides products for good,
- * an activity read that keeps polling, and a failed read that
- * looks like "no calls".
+ * Risks covered: an activity read that keeps polling, a server list that floods the sidebar, and a
+ * failed read that looks like "no calls".
  */
 import { createRoot } from '@wordpress/element';
 import { act } from 'react';
@@ -24,7 +23,6 @@ const product = ( slug, overrides = {} ) => ( {
 	slug,
 	name: `Name ${ slug }`,
 	enabled: true,
-	endpoint_url: `https://site.test/wp-json/${ slug }/mcp`,
 	...overrides,
 } );
 
@@ -41,10 +39,6 @@ const button = ( pattern ) =>
 	[ ...container.querySelectorAll( 'button' ) ].find( ( b ) =>
 		pattern.test( b.textContent )
 	);
-const endpoints = () =>
-	[
-		...container.querySelectorAll( '.shaped-kit-sidebar-endpoint code' ),
-	].map( ( node ) => node.textContent );
 const activity = () =>
 	[ ...container.querySelectorAll( '.shaped-kit-sidebar-activity li' ) ].map(
 		( node ) => node.textContent
@@ -61,61 +55,6 @@ afterEach( () => {
 		container.remove();
 		root = null;
 	}
-} );
-
-test( 'lists endpoints of switched-on products only, and Copy copies the exact URL', async () => {
-	const writeText = jest.fn().mockResolvedValue();
-	Object.assign( navigator, { clipboard: { writeText } } );
-	await render( {
-		products: [
-			product( 'weather' ),
-			product( 'off', { enabled: false } ),
-			product( 'nourl', { endpoint_url: '' } ),
-		],
-	} );
-
-	expect( endpoints() ).toEqual( [
-		'https://site.test/wp-json/weather/mcp',
-	] );
-	await act( async () => button( /^Copy$/ ).click() );
-	expect( writeText ).toHaveBeenCalledWith(
-		'https://site.test/wp-json/weather/mcp'
-	);
-	expect( button( /^Copy$/ ) ).toBeUndefined();
-	expect(
-		container
-			.querySelector( '.shaped-kit-sidebar-endpoint button' )
-			.getAttribute( 'aria-label' )
-	).toBe( 'Copy the Name weather endpoint' );
-} );
-
-test( 'with no product on it says so', async () => {
-	await render( { products: [ product( 'off', { enabled: false } ) ] } );
-
-	expect( endpoints() ).toEqual( [] );
-	expect( container.textContent ).toContain( 'No product is on yet.' );
-} );
-
-test( 'shows the first few endpoints, and Show all reveals the rest', async () => {
-	const many = Array.from( { length: SHOWN + 2 }, ( _, i ) =>
-		product( `p${ i }` )
-	);
-	await render( { products: many } );
-
-	expect( endpoints() ).toHaveLength( SHOWN );
-	await act( async () => button( /Show all 7 products/ ).click() );
-	expect( endpoints() ).toHaveLength( SHOWN + 2 );
-	expect( button( /Show all/ ) ).toBeUndefined();
-} );
-
-test( 'no Show all when everything already fits', async () => {
-	await render( {
-		products: Array.from( { length: SHOWN }, ( _, i ) =>
-			product( `p${ i }` )
-		),
-	} );
-
-	expect( button( /Show all/ ) ).toBeUndefined();
 } );
 
 test( 'reads the last calls once, with product names, and never polls', async () => {

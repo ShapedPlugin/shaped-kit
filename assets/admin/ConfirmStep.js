@@ -14,12 +14,13 @@ export const HELP_AFTER_MS = 60 * 1000;
 /**
  * One product: its prompt with Copy, and the first-call card.
  *
- * @param {Object}   props             Props.
- * @param {Object}   props.product     Product (`slug`, `name`).
- * @param {Function} props.onConnected Called once with the product when its first call arrives.
+ * @param {Object}              props             Props.
+ * @param {Object}              props.product     Product (`slug`, `name`).
+ * @param {number|Promise|null} [props.baseline]  Optional pre-captured log id baseline.
+ * @param {Function}            props.onConnected Called once with the product when its first call arrives.
  * @return {Element} The product's card.
  */
-const ProductCheck = ( { product, onConnected } ) => {
+const ProductCheck = ( { product, baseline = null, onConnected } ) => {
 	const [ state, setState ] = useState( 'waiting' );
 	const [ row, setRow ] = useState( null );
 	const [ error, setError ] = useState( '' );
@@ -31,17 +32,22 @@ const ProductCheck = ( { product, onConnected } ) => {
 	useEffect( () => {
 		setState( 'waiting' );
 		setError( '' );
-		return watchFirstCall( product.slug, ( change ) => {
-			if ( 'error' === change.state ) {
-				setError( change.message );
-				return;
-			}
-			if ( 'connected' === change.state ) {
-				setRow( change.row );
-				onConnected( product );
-			}
-			setState( change.state );
-		} );
+		return watchFirstCall(
+			product.slug,
+			( change ) => {
+				if ( 'error' === change.state ) {
+					setError( change.message );
+					return;
+				}
+				if ( 'connected' === change.state ) {
+					setRow( change.row );
+					onConnected( product );
+				}
+				setState( change.state );
+			},
+			// "Wait again" after a timeout starts a fresh watch from now rather than reusing the Step-2 baseline.
+			round > 0 ? null : baseline
+		);
 		// `onConnected` is read when the call arrives; a new function must not restart the watch.
 	}, [ product.slug, round ] );
 
@@ -135,11 +141,17 @@ const ProductCheck = ( { product, onConnected } ) => {
 /**
  * @param {Object}   props                 Props.
  * @param {Object[]} props.products        Products the app was set up for.
+ * @param {Object}   [props.baselines]     Optional map of product slug to Step-2 baseline log id/promise.
  * @param {Function} props.onBack          Back to step 2, where Test connection is.
  * @param {Function} [props.onNavigateTab] Tab navigation callback.
  * @return {Element} The step.
  */
-const ConfirmStep = ( { products, onBack, onNavigateTab } ) => {
+const ConfirmStep = ( {
+	products,
+	baselines = {},
+	onBack,
+	onNavigateTab,
+} ) => {
 	const { toast } = useToast();
 	const [ connected, setConnected ] = useState( () => new Set() );
 	const [ late, setLate ] = useState( false );
@@ -177,6 +189,7 @@ const ConfirmStep = ( { products, onBack, onNavigateTab } ) => {
 					<ProductCheck
 						key={ product.slug }
 						product={ product }
+						baseline={ baselines?.[ product.slug ] ?? null }
 						onConnected={ onConnected }
 					/>
 				) ) }
