@@ -13,6 +13,11 @@ Thumbs.db
 /vendor/
 /build/
 
+# VitePress documentation dependencies and generated site
+/documentation/node_modules/
+/documentation/.vitepress/cache/
+/documentation/.vitepress/dist/
+
 # The release package made by `npm run package`
 /shaped-kit.zip
 
