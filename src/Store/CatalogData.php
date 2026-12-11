@@ -71,253 +71,128 @@ class CatalogData {
 			'expires_at' => '2027-01-01T00:00:00Z',
 			'products'   => array(
 				array(
-					'slug'           => 'location-weather',
-					'name'           => 'Location Weather',
-					'edition'        => 'free',
-					'product_family' => 'location-weather',
-					'item_id'        => null,
-					'description'    => 'Customizable weather forecast widgets and blocks.',
-					'settings_path'  => 'edit.php?post_type=location_weather&page=splw_admin_dashboard',
-					'priority'       => 80,
-					'stable_version' => '3.0.7',
-					'stable_sha256'  => '3abe08d6da50505910fd694a915bcbe7bfdcc48ab8e6f7bab38ba7ab580af7df',
-					'beta_version'   => '3.1.0-beta1',
-					'beta_url'       => self::API_BASE . '/betas/location-weather/3.1.0-beta1.zip',
-					'beta_sha256'    => 'ca978112ca1bbdcafac231b39a23dc4da786eff8147c4e72b9807785afee48bb',
-					'requires_wp'    => '5.9',
-					'requires_php'   => '7.4',
-				),
-				array(
-					'slug'                  => 'location-weather-pro',
-					'name'                  => 'Location Weather Pro',
-					'edition'               => 'pro',
-					'product_family'        => 'location-weather',
-					'item_id'               => 481,
-					'license_option'        => 'location_weather_settings',
-					'license_key_field'     => 'license_key',
-					'license_status_option' => 'location_weather_license_key_status',
-					'store_url'             => 'https://shapedplugin.com',
-					'description'           => 'Advanced weather maps, hourly tables, and Styble Cloud weather intelligence.',
-					'settings_path'         => 'edit.php?post_type=location_weather&page=splw_admin_dashboard',
-					'priority'              => 80,
-					'stable_version'        => '2.8.0',
-					'stable_sha256'         => 'd4735e3a265e16eee03f59718b9b5d03019c07d8b6c51f90da3a666eec13ab35',
-					'beta_version'          => null,
-					'beta_url'              => null,
-					'beta_sha256'           => null,
-					'requires_wp'           => '5.0',
-					'requires_php'          => '7.4',
-				),
-				array(
-					'slug'           => 'testimonial-free',
-					'name'           => 'Real Testimonials',
-					'edition'        => 'free',
-					'product_family' => 'real-testimonials',
-					'item_id'        => null,
-					'description'    => 'Showcase customer reviews and testimonials with responsive layouts.',
-					'settings_path'  => 'edit.php?post_type=spt_testimonial&page=rtp_dashboard',
-					'priority'       => 30,
-					'stable_version' => '4.0.0',
-					'stable_sha256'  => '8adaf6624e8c1dc7b5ad83c74da0d7c2760e42491e45740be49cb2656d6641f1',
-					'beta_version'   => null,
-					'beta_url'       => null,
-					'beta_sha256'    => null,
-					'requires_wp'    => '6.3',
-					'requires_php'   => '7.4',
-				),
-				array(
-					'slug'                  => 'testimonial-pro',
-					'name'                  => 'Real Testimonials Pro',
-					'edition'               => 'pro',
-					'product_family'        => 'real-testimonials',
-					'item_id'               => 268,
-					'license_option'        => 'sp_testimonial_pro_options',
-					'license_key_field'     => 'license_key',
-					'license_status_option' => 'testimonial_pro_license_key_status',
-					'store_url'             => 'https://shapedplugin.com',
-					'description'           => 'Frontend submission forms, video testimonials, and rich schema markup.',
-					'settings_path'         => 'edit.php?post_type=spt_testimonial&page=rtp_dashboard',
-					'priority'              => 30,
-					'stable_version'        => '3.1.5',
-					'stable_sha256'         => 'c812d44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852a901',
-					'beta_version'          => null,
-					'beta_url'              => null,
-					'beta_sha256'           => null,
-					'requires_wp'           => '6.3',
-					'requires_php'          => '7.4',
-				),
-				array(
 					'slug'           => 'easy-accordion-free',
 					'name'           => 'Easy Accordion',
 					'edition'        => 'free',
 					'product_family' => 'easy-accordion-free',
-					'item_id'        => null,
 					'description'    => 'AI-Powered FAQ Generator. Gutenberg FAQ & Accordion Blocks, Image Accordion, Accordion Slider, WooCommerce Product FAQ – Elementor & Shortcode Ready.',
 					'settings_path'  => 'edit.php?post_type=sp_easy_accordion&page=eap_dashboard',
 					'priority'       => 10,
-					'stable_version' => '3.1.11',
-					'stable_sha256'  => 'daa63b3f791b4f818f088de6e6ff916a049e8c34092715de1da62992ae04f1d4',
-					'beta_version'   => null,
-					'beta_url'       => null,
-					'beta_sha256'    => null,
-					'requires_wp'    => '5.9',
-					'requires_php'   => '7.4',
 				),
 				array(
 					'slug'           => 'wp-carousel-free',
 					'name'           => 'WP Carousel',
 					'edition'        => 'free',
 					'product_family' => 'wp-carousel',
-					'item_id'        => null,
 					'description'    => 'Carousel, Slider, and Photo Gallery with Lightbox plugin. Create Image Carousel, Video Slider, Post Carousel, Post Grid, Product Carousel, and more.',
 					'settings_path'  => 'edit.php?post_type=sp_wp_carousel&page=wpcpf_dashboard',
 					'pro_slug'       => 'wp-carousel-pro',
 					'priority'       => 20,
-					'stable_version' => '4.0.1',
-					'stable_sha256'  => '81da7514565d7432ea52dcf66ca5af6ea2d605028069ceb6b866c65b3f0c0936',
-					'beta_version'   => null,
-					'beta_url'       => null,
-					'beta_sha256'    => null,
-					'requires_wp'    => '5.0',
-					'requires_php'   => '7.4',
 				),
 				array(
-					'slug'             => 'gallery-slider-for-woocommerce',
-					'name'             => 'Reno Product Gallery',
-					'edition'          => 'free',
-					'product_family'   => 'gallery-slider-for-woocommerce',
-					'item_id'          => null,
-					'description'      => 'All-in-One WooCommerce Product Image and Video Gallery Solution to Enhance Your Customers\' Shopping Experience and Boost Sales Instantly!',
-					'settings_path'    => 'admin.php?page=wpgs-settings',
-					'priority'         => 40,
-					'stable_version'   => '3.2.1',
-					'stable_sha256'    => 'cad02bfd4b33fafd0adf3c9cbdb1f34673aeb3ef8b6c08bb9e226bc328c2b3ed',
-					'beta_version'     => null,
-					'beta_url'         => null,
-					'beta_sha256'      => null,
-					'requires_wp'      => '5.3',
-					'requires_php'     => '7.0',
-					'requires_plugins' => array( 'woocommerce' ),
+					'slug'           => 'testimonial-free',
+					'name'           => 'Real Testimonials',
+					'edition'        => 'free',
+					'product_family' => 'real-testimonials',
+					'description'    => 'Showcase customer reviews and testimonials with responsive layouts.',
+					'settings_path'  => 'edit.php?post_type=spt_testimonial&page=rtp_dashboard',
+					'pro_slug'       => 'testimonial-pro',
+					'priority'       => 30,
 				),
 				array(
 					'slug'           => 'logo-carousel-free',
 					'name'           => 'Logo Carousel',
 					'edition'        => 'free',
 					'product_family' => 'logo-carousel-free',
-					'item_id'        => null,
 					'description'    => 'Add, display, and manage clients, partners, sponsors, and brand logos with multiple slideshows on your site. Customizable – No coding required!',
 					'settings_path'  => 'edit.php?post_type=sp_logo_carousel&page=lc_help',
 					'pro_slug'       => 'logo-carousel-pro',
-					'priority'       => 50,
-					'stable_version' => '3.6.14',
-					'stable_sha256'  => '2350e8461b5656bc3466774fabd1f0b30108103b51bacebf702874e2e1f52b02',
-					'beta_version'   => null,
-					'beta_url'       => null,
-					'beta_sha256'    => null,
-					'requires_wp'    => '5.0',
-					'requires_php'   => '7.0',
+					'priority'       => 40,
 				),
 				array(
-					'slug'           => 'post-carousel',
-					'name'           => 'Smart Post Show',
-					'edition'        => 'free',
-					'product_family' => 'post-carousel',
-					'item_id'        => null,
-					'description'    => 'Display posts in Grid, Carousel, Slider, Timeline, List & Live Filter layouts with Gutenberg Blocks & Ready Patterns - Elementor, Divi, & Shortcodes.',
-					'settings_path'  => 'edit.php?post_type=sp_post_carousel&page=pcp_settings',
-					'priority'       => 60,
-					'stable_version' => '4.0.8',
-					'stable_sha256'  => 'a7d12c8bd8affc3017b13bcab53528e9f4aa7958d2b89f4ebecc774a8d2a2861',
-					'beta_version'   => null,
-					'beta_url'       => null,
-					'beta_sha256'    => null,
-					'requires_wp'    => '5.9',
+					'slug'             => 'gallery-slider-for-woocommerce',
+					'name'             => 'Reno Product Gallery',
+					'edition'          => 'free',
+					'product_family'   => 'gallery-slider-for-woocommerce',
+					'description'      => 'All-in-One WooCommerce Product Image and Video Gallery Solution to Enhance Your Customers\' Shopping Experience and Boost Sales Instantly!',
+					'settings_path'    => 'admin.php?page=wpgs-settings',
+					'priority'         => 50,
+					'requires_plugins' => array( 'woocommerce' ),
 				),
 				array(
 					'slug'             => 'woo-product-slider',
 					'name'             => 'Reno Product Slider',
 					'edition'          => 'free',
 					'product_family'   => 'woo-product-slider',
-					'item_id'          => null,
 					'description'      => 'Display your WooCommerce products in a responsive Product Slider, Product Carousel, or Product Grid Gallery with easy customization.',
 					'settings_path'    => 'edit.php?post_type=sp_wps_shortcodes&page=wps_help',
 					'pro_slug'         => 'woo-product-slider-pro',
-					'priority'         => 70,
-					'stable_version'   => '2.9.0',
-					'stable_sha256'    => 'fc881ecf2498969e29d1f27b153a6982e585dd776fb2dfafb875106653ba1265',
-					'beta_version'     => null,
-					'beta_url'         => null,
-					'beta_sha256'      => null,
-					'requires_wp'      => '5.0',
-					'requires_php'     => '7.0',
+					'priority'         => 60,
 					'requires_plugins' => array( 'woocommerce' ),
+				),
+				array(
+					'slug'           => 'post-carousel',
+					'name'           => 'Smart Post Show',
+					'edition'        => 'free',
+					'product_family' => 'post-carousel',
+					'description'    => 'Display posts in Grid, Carousel, Slider, Timeline, List & Live Filter layouts with Gutenberg Blocks & Ready Patterns - Elementor, Divi, & Shortcodes.',
+					'settings_path'  => 'edit.php?post_type=sp_post_carousel&page=pcp_settings',
+					'priority'       => 70,
 				),
 				array(
 					'slug'           => 'wp-expand-tabs-free',
 					'name'           => 'Smart Tabs',
 					'edition'        => 'free',
 					'product_family' => 'wp-expand-tabs-free',
-					'item_id'        => null,
 					'description'    => 'A customizable plugin to create and manage WooCommerce product tabs and WordPress tabs to organize content.',
 					'settings_path'  => 'edit.php?post_type=sp_wp_tabs&page=tabs_settings',
+					'priority'       => 80,
+				),
+				array(
+					'slug'           => 'location-weather',
+					'name'           => 'Location Weather',
+					'edition'        => 'free',
+					'product_family' => 'location-weather',
+					'description'    => 'Customizable weather forecast widgets and blocks.',
+					'settings_path'  => 'edit.php?post_type=location_weather&page=splw_admin_dashboard',
+					'pro_slug'       => 'location-weather-pro',
 					'priority'       => 90,
-					'stable_version' => '3.1.7',
-					'stable_sha256'  => '6c8bbba790c737c815545308c39e6be16691d78f8d29edc8466e049ca6037b77',
-					'beta_version'   => null,
-					'beta_url'       => null,
-					'beta_sha256'    => null,
-					'requires_wp'    => '5.0',
-					'requires_php'   => '7.2',
 				),
 				array(
 					'slug'             => 'woo-category-slider-grid',
 					'name'             => 'Reno Product Category',
 					'edition'          => 'free',
 					'product_family'   => 'woo-category-slider-grid',
-					'item_id'          => null,
 					'description'      => 'Display product categories in responsive sliders or grids to showcase them effectively on your WooCommerce store and improve shoppers\' navigation.',
 					'settings_path'    => 'edit.php?post_type=sp_wcslider&page=wcsp_help',
 					'priority'         => 100,
-					'stable_version'   => '1.7.2',
-					'stable_sha256'    => 'b0ade5e269dbbd669274dcfe0cfa47b459568c8223dd5c00144bd45055fd06d2',
-					'beta_version'     => null,
-					'beta_url'         => null,
-					'beta_sha256'      => null,
-					'requires_wp'      => '5.0',
-					'requires_php'     => '7.0',
 					'requires_plugins' => array( 'woocommerce' ),
+				),
+				array(
+					'slug'           => 'latest-posts',
+					'name'           => 'Latest Posts',
+					'edition'        => 'free',
+					'product_family' => 'latest-posts',
+					'description'    => 'Latest posts widget to display recent posts from category.',
+					'priority'       => 110,
 				),
 				array(
 					'slug'           => 'team-free',
 					'name'           => 'Smart Team',
 					'edition'        => 'free',
 					'product_family' => 'team-free',
-					'item_id'        => null,
 					'description'    => 'A WordPress plugin to display team members in Carousel, Grid, or List layouts. Customizable.',
 					'settings_path'  => 'edit.php?post_type=sptp_member&page=team_settings',
-					'priority'       => 110,
-					'stable_version' => '3.0.15',
-					'stable_sha256'  => 'fb88b1b16598541824d07b66eceac908aea345bd8f002d31763b482f72a5d7f8',
-					'beta_version'   => null,
-					'beta_url'       => null,
-					'beta_sha256'    => null,
-					'requires_wp'    => '5.0',
+					'priority'       => 120,
 				),
 				array(
 					'slug'             => 'woo-quickview',
 					'name'             => 'Reno Quick View',
 					'edition'          => 'free',
 					'product_family'   => 'woo-quickview',
-					'item_id'          => null,
 					'description'      => 'Add a quick view button in the product loop so visitors can quickly view product information in a nice modal without opening the product page.',
 					'settings_path'    => 'admin.php?page=wqv_settings',
-					'priority'         => 120,
-					'stable_version'   => '2.3.0',
-					'stable_sha256'    => '2804b3dc2529e17e144030ee38cc811892a9ef7df8d982b0f349eba457e64f05',
-					'beta_version'     => null,
-					'beta_url'         => null,
-					'beta_sha256'      => null,
-					'requires_wp'      => '4.8',
+					'priority'         => 130,
 					'requires_plugins' => array( 'woocommerce' ),
 				),
 				array(
@@ -325,33 +200,34 @@ class CatalogData {
 					'name'           => 'ShapedGallery',
 					'edition'        => 'free',
 					'product_family' => 'easy-lightbox-wp',
-					'item_id'        => null,
 					'description'    => 'Create responsive image, photo and video galleries with justified, grid and masonry layouts, one-click Ready Patterns and a built-in lightbox.',
 					'settings_path'  => 'admin.php?page=shaped-gallery-settings',
-					'priority'       => 130,
-					'stable_version' => '1.2.1',
-					'stable_sha256'  => 'ef30b388b930a36fa5c90a60bdb4e35dd17cc1ea7204eedb295e62b09e0467dc',
-					'beta_version'   => null,
-					'beta_url'       => null,
-					'beta_sha256'    => null,
-					'requires_wp'    => '6.8',
-					'requires_php'   => '8.1',
+					'priority'       => 140,
+				),
+				array(
+					'slug'           => 'widget-post-slider',
+					'name'           => 'Widget Post Slider',
+					'edition'        => 'free',
+					'product_family' => 'widget-post-slider',
+					'description'    => 'Widget Post Slider to display post images in a slider from one or more categories.',
+					'priority'       => 150,
+				),
+				array(
+					'slug'           => 'aitasi-coming-soon',
+					'name'           => 'Aitasi Coming Soon',
+					'edition'        => 'free',
+					'product_family' => 'aitasi-coming-soon',
+					'description'    => 'A fully responsive coming soon landing page, installed on your WordPress site quickly and easily.',
+					'priority'       => 160,
 				),
 				array(
 					'slug'             => 'smart-swatches',
 					'name'             => 'Smart Swatches',
 					'edition'          => 'free',
 					'product_family'   => 'smart-swatches',
-					'item_id'          => null,
 					'description'      => 'Create beautiful color, image & button variation swatches that boost your store\'s appeal and help customers select variations with ease.',
 					'settings_path'    => 'admin.php?page=ssp_settings',
-					'priority'         => 140,
-					'stable_version'   => '1.0.12',
-					'stable_sha256'    => '53bda295c8e51145d4af905b1007ab8598d28aa246b122179ad39365eebd39ac',
-					'beta_version'     => null,
-					'beta_url'         => null,
-					'beta_sha256'      => null,
-					'requires_wp'      => '5.3',
+					'priority'         => 170,
 					'requires_plugins' => array( 'woocommerce' ),
 				),
 				array(
@@ -359,17 +235,19 @@ class CatalogData {
 					'name'             => 'Smart Brands for WooCommerce',
 					'edition'          => 'free',
 					'product_family'   => 'smart-brands-for-woocommerce',
-					'item_id'          => null,
 					'description'      => 'Create unlimited brands to assign to your products, highlight the brands of the products you sell, and boost sales instantly!',
 					'settings_path'    => 'edit.php?post_type=smart_brand_sc&page=smart-brands-settings',
-					'priority'         => 150,
-					'stable_version'   => '2.0.8',
-					'stable_sha256'    => 'a3ff14b135c8d11fdcb095839d358ad8886fc1ff3a599ebd7d7ba70cc88d14e2',
-					'beta_version'     => null,
-					'beta_url'         => null,
-					'beta_sha256'      => null,
-					'requires_wp'      => '5.9',
-					'requires_php'     => '7.2',
+					'priority'         => 180,
+					'requires_plugins' => array( 'woocommerce' ),
+				),
+				array(
+					'slug'             => 'reno-cart',
+					'name'             => 'ShapedCart',
+					'edition'          => 'free',
+					'product_family'   => 'reno-cart',
+					'description'      => 'A fast WooCommerce side cart plugin that makes shopping faster and easier. Side cart, mini cart, popup cart, floating cart, and menu cart, all in one.',
+					'settings_path'    => 'admin.php?page=shaped-cart',
+					'priority'         => 190,
 					'requires_plugins' => array( 'woocommerce' ),
 				),
 				array(
@@ -377,51 +255,26 @@ class CatalogData {
 					'name'           => 'Styble',
 					'edition'        => 'free',
 					'product_family' => 'styble',
-					'item_id'        => null,
 					'description'    => 'Styble enhances your Gutenberg editor with powerful and easy-to-use blocks that let you build innovative and engaging websites faster and easier.',
-					'priority'       => 160,
-					'stable_version' => '1.3.8',
-					'stable_sha256'  => '21c6edf52f04cc75293aeb55f78c6f591c7d624c9006fc389a99473902b43de1',
-					'beta_version'   => null,
-					'beta_url'       => null,
-					'beta_sha256'    => null,
-					'requires_wp'    => '5.2',
-					'requires_php'   => '7.0',
-				),
-				array(
-					'slug'             => 'reno-cart',
-					'name'             => 'ShapedCart',
-					'edition'          => 'free',
-					'product_family'   => 'reno-cart',
-					'item_id'          => null,
-					'description'      => 'A fast WooCommerce side cart plugin that makes shopping faster and easier. Side cart, mini cart, popup cart, floating cart, and menu cart, all in one.',
-					'settings_path'    => 'admin.php?page=shaped-cart',
-					'priority'         => 170,
-					'stable_version'   => '0.3.0',
-					'stable_sha256'    => '3c25a97663d7efd9c181fec8807d8be6fdb748985c66c4c2eb7f062f15b74a51',
-					'beta_version'     => null,
-					'beta_url'         => null,
-					'beta_sha256'      => null,
-					'requires_wp'      => '6.0',
-					'requires_php'     => '7.4',
-					'requires_plugins' => array( 'woocommerce' ),
+					'priority'       => 200,
 				),
 				array(
 					'slug'             => 'shaped-recommend',
 					'name'             => 'ShapedRecommend',
 					'edition'          => 'free',
 					'product_family'   => 'shaped-recommend',
-					'item_id'          => null,
 					'description'      => 'Boost order value with related products, upsells, cross-sells and Frequently Bought Together on WooCommerce product, category, cart pages and more.',
 					'settings_path'    => 'admin.php?page=shaped-recommend-settings',
-					'priority'         => 180,
-					'stable_version'   => '1.0.0',
-					'stable_sha256'    => 'e6ce31109b1f5ff270fdc73c2ad9c44b3f9558c763c4eae439ce86bbb456d9f1',
-					'beta_version'     => null,
-					'beta_url'         => null,
-					'beta_sha256'      => null,
-					'requires_wp'      => '6.6',
-					'requires_php'     => '7.4',
+					'priority'         => 210,
+					'requires_plugins' => array( 'woocommerce' ),
+				),
+				array(
+					'slug'             => 'shaped-recover',
+					'name'             => 'ShapedRecover',
+					'edition'          => 'free',
+					'product_family'   => 'shaped-recover',
+					'description'      => 'Turn abandoned carts into orders automatically with live cart tracking, timed recovery emails, unique coupons and recovered revenue reports.',
+					'priority'         => 220,
 					'requires_plugins' => array( 'woocommerce' ),
 				),
 				array(
@@ -429,24 +282,15 @@ class CatalogData {
 					'name'           => 'Smart Product Gallery for FluentCart',
 					'edition'        => 'free',
 					'product_family' => 'smart-product-gallery-for-fluentcart',
-					'item_id'        => null,
 					'description'    => 'Upgrade your FluentCart product pages with a responsive gallery slider, flexible thumbnails, image zoom, and variation images.',
 					'settings_path'  => 'admin.php?page=smart-product-gallery',
-					'priority'       => 190,
-					'stable_version' => '1.0.7',
-					'stable_sha256'  => 'edb7fefb3c03610583a1e5795252ebd6e0921b99e666e3e22aab5efbe51b68d6',
-					'beta_version'   => null,
-					'beta_url'       => null,
-					'beta_sha256'    => null,
-					'requires_wp'    => '6.0',
-					'requires_php'   => '7.4',
+					'priority'       => 230,
 				),
 				array(
 					'slug'           => 'shaped-kit',
 					'name'           => 'Shaped Kit',
 					'edition'        => 'free',
 					'product_family' => 'shaped-kit',
-					'item_id'        => null,
 					'description'    => 'Official ShapedPlugin companion for AI agent orchestration and MCP dashboards.',
 					'settings_path'  => 'admin.php?page=shaped-kit',
 					'priority'       => 900,
@@ -528,19 +372,29 @@ class CatalogData {
 	}
 
 	/**
-	 * HTTPS store URL on an allowlisted ShapedPlugin host, or null.
+	 * The Store's plugins: the wordpress.org plugins this release ships with, then the given catalog's entries. An
+	 * entry the catalog also lists is replaced by the catalog's (a signed one may add a beta); its other entries, such
+	 * as the Kit's own, are added. The plugin list ships in code, so the signed feed only has to carry what needs a
+	 * signature: the Kit's package and betas.
 	 *
-	 * @param mixed $value Candidate URL.
-	 * @return string|null Trailing-slash URL, or null when refused.
+	 * @param array $catalog Catalog with `products`, as `CatalogClient::get_catalog()` returns it.
+	 * @return array[] Normalised entries.
 	 */
-	public static function clean_store_url( $value ) {
-		// HTTPS only; allowlisted ShapedPlugin hosts; path/query/fragment optional. No userinfo/port.
-		// Dependency-free so unit tests (no WordPress) can validate catalog entries.
-		if ( ! is_string( $value ) || 1 !== preg_match( '/^https:\/\/(?:shapedplugin\.com|www\.shapedplugin\.com|account\.shapedplugin\.com)(?:[\/?#][A-Za-z0-9._~%\/#?=&+,;-]*)?$/i', $value ) ) {
-			return null;
+	public static function store_products( array $catalog ) {
+		$by_slug = array();
+		foreach ( self::get_bundled_catalog()['products'] as $entry ) {
+			$entry = self::validate_product_entry( $entry );
+			if ( null !== $entry && null === $entry['package_url'] ) {
+				$by_slug[ $entry['slug'] ] = $entry;
+			}
+		}
+		foreach ( isset( $catalog['products'] ) && is_array( $catalog['products'] ) ? $catalog['products'] : array() as $entry ) {
+			if ( isset( $entry['slug'] ) ) {
+				$by_slug[ $entry['slug'] ] = $entry;
+			}
 		}
 
-		return rtrim( $value, '/' );
+		return array_values( $by_slug );
 	}
 
 	/**
@@ -639,7 +493,8 @@ class CatalogData {
 			return null;
 		}
 
-		if ( ! isset( $entry['edition'] ) || ! in_array( $entry['edition'], array( 'free', 'pro' ), true ) ) {
+		// The Store offers free plugins only; a paid edition is never listed, installed or licensed here.
+		if ( ! isset( $entry['edition'] ) || 'free' !== $entry['edition'] ) {
 			return null;
 		}
 
@@ -647,19 +502,19 @@ class CatalogData {
 			return null;
 		}
 
+		// A wordpress.org plugin gets its version live (WpOrgVersions). Only a self-hosted package, the Kit's own, is
+		// pinned here, so only an entry with `package_url` must carry a version and a 64-hex SHA-256.
 		$stable_version = self::clean_version( isset( $entry['stable_version'] ) ? $entry['stable_version'] : null );
-		if ( null === $stable_version ) {
+		$stable_sha256  = isset( $entry['stable_sha256'] ) && is_string( $entry['stable_sha256'] ) && 1 === preg_match( '/^[a-f0-9]{64}$/', $entry['stable_sha256'] )
+			? $entry['stable_sha256']
+			: null;
+		if ( ! empty( $entry['package_url'] ) && ( null === $stable_version || null === $stable_sha256 ) ) {
 			return null;
 		}
 
-		// Enforce 64-hex lowercase SHA-256 hash.
-		if ( empty( $entry['stable_sha256'] ) || ! preg_match( '/^[a-f0-9]{64}$/', (string) $entry['stable_sha256'] ) ) {
-			return null;
-		}
-
-		// The plugin folder of this Free's Pro edition, when the Pro is not a catalog entry of its own. Only used to
-		// recognise a Pro the site already has; never to install anything. Free entries only, and never the entry itself.
-		$pro_slug = 'free' === $entry['edition'] ? self::clean_slug( isset( $entry['pro_slug'] ) ? $entry['pro_slug'] : null ) : null;
+		// The plugin folder of this plugin's paid edition. Only used to recognise one the site already has, so the
+		// free plugin is not offered beside it; never to install anything. Never the entry itself.
+		$pro_slug = self::clean_slug( isset( $entry['pro_slug'] ) ? $entry['pro_slug'] : null );
 		if ( $pro_slug === (string) $entry['slug'] ) {
 			$pro_slug = null;
 		}
@@ -681,10 +536,9 @@ class CatalogData {
 			'name'             => (string) $entry['name'],
 			'edition'          => (string) $entry['edition'],
 			'product_family'   => (string) $entry['product_family'],
-			'item_id'          => isset( $entry['item_id'] ) && is_numeric( $entry['item_id'] ) ? (int) $entry['item_id'] : null,
 			'description'      => isset( $entry['description'] ) ? (string) $entry['description'] : '',
 			'stable_version'   => $stable_version,
-			'stable_sha256'    => strtolower( (string) $entry['stable_sha256'] ),
+			'stable_sha256'    => $stable_sha256,
 			'package_url'      => ! empty( $entry['package_url'] ) ? (string) $entry['package_url'] : null,
 			'beta_version'     => $beta_version,
 			'beta_url'         => ( null !== $beta_version && ! empty( $entry['beta_url'] ) ) ? (string) $entry['beta_url'] : null,
@@ -699,18 +553,6 @@ class CatalogData {
 			'settings_path'    => self::clean_admin_path( isset( $entry['settings_path'] ) ? $entry['settings_path'] : null ),
 			'pro_slug'         => $pro_slug,
 		);
-
-		// Pro-specific fields.
-		if ( 'pro' === $normalized['edition'] ) {
-			$normalized['license_option']        = isset( $entry['license_option'] ) ? (string) $entry['license_option'] : '';
-			$normalized['license_key_field']     = isset( $entry['license_key_field'] ) ? (string) $entry['license_key_field'] : 'license_key';
-			$normalized['license_status_option'] = isset( $entry['license_status_option'] ) ? (string) $entry['license_status_option'] : '';
-			$store_url                           = self::clean_store_url( isset( $entry['store_url'] ) ? $entry['store_url'] : 'https://shapedplugin.com' );
-			if ( null === $store_url ) {
-				return null;
-			}
-			$normalized['store_url'] = $store_url;
-		}
 
 		return $normalized;
 	}

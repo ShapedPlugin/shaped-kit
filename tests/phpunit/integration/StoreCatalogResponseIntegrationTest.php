@@ -3,7 +3,7 @@
  * Integration tests for what `GET /shaped-kit/v1/store/catalog` tells the Products & Store tab.
  *
  * Verifies (hub PRD H1):
- * - A Pro's license key never leaves the server, not even masked. Only whether a license exists and its status do.
+ * - No license is read or sent, and no paid-install route exists: the Store offers free plugins only.
  * - "Update available" is read from WordPress's own `update_plugins` list, by the plugin's real file (HE13: the main
  *   file is often not `{slug}.php`).
  * - The AI tools state comes from the `shaped_kit/products` registry, matched by product family.
@@ -17,6 +17,8 @@ namespace ShapedKit\Tests\Integration;
 
 use ShapedKit\Rest\StoreController;
 use ShapedKit\Store\CatalogClient;
+use ShapedKit\Store\WpOrgVersions;
+use WP_Error;
 use WP_REST_Request;
 use WP_UnitTestCase;
 
@@ -64,6 +66,7 @@ class StoreCatalogResponseIntegrationTest extends WP_UnitTestCase {
 		delete_transient( CatalogClient::TRANSIENT_CATALOG_CACHE );
 		delete_transient( CatalogClient::TRANSIENT_FETCHED_AT );
 		delete_transient( CatalogClient::TRANSIENT_THROTTLE );
+		delete_transient( WpOrgVersions::TRANSIENT );
 		delete_site_transient( 'update_plugins' );
 		delete_option( 'location_weather_settings' );
 		delete_option( 'location_weather_license_key_status' );
@@ -121,6 +124,39 @@ class StoreCatalogResponseIntegrationTest extends WP_UnitTestCase {
 			'stable_sha256'  => str_repeat( '0', 64 ),
 			'beta_version'   => null,
 			'beta_sha256'    => null,
+			'priority'       => null,
+		);
+	}
+
+	/**
+	 * Make wordpress.org name these versions.
+	 *
+	 * @param array<string,string> $versions Version by slug.
+	 */
+	private function wporg( array $versions ) {
+		add_filter(
+			'pre_http_request',
+			function ( $pre, $args, $url ) use ( $versions ) {
+				if ( 0 !== strpos( $url, WpOrgVersions::ENDPOINT ) ) {
+					return $pre;
+				}
+				$plugins = array();
+				foreach ( $versions as $slug => $version ) {
+					$plugins[ $slug . '/' . $slug . '.php' ] = array(
+						'slug'        => $slug,
+						'new_version' => $version,
+						'package'     => 'https://downloads.wordpress.org/plugin/' . $slug . '.' . $version . '.zip',
+						'icons'       => array( '1x' => 'https://ps.w.org/' . $slug . '/assets/icon-128x128.png' ),
+						'requires'    => '6.0',
+					);
+				}
+				return array(
+					'response' => array( 'code' => 200 ),
+					'body'     => wp_json_encode( array( 'plugins' => $plugins ) ),
+				);
+			},
+			10,
+			3
 		);
 	}
 
@@ -162,14 +198,15 @@ class StoreCatalogResponseIntegrationTest extends WP_UnitTestCase {
 	}
 
 	/**
-	 * The license key, masked or not, does not reach the browser. Whether a license exists, and its status, do.
+	 * No license is read for any entry, so no key, status or mask reaches the browser, and the paid-install route is gone.
 	 */
-	public function test_the_license_key_never_leaves_the_server() {
+	public function test_no_license_is_read_and_no_paid_install_route_exists() {
 		update_option( 'location_weather_settings', array( 'license_key' => self::KEY ) );
 		update_option( 'location_weather_license_key_status', 'valid' );
+		$this->install_plugin( 'location-weather-pro', 'main.php', '3.5.0' );
 		$this->catalog(
 			array(
-				$this->entry( 'location-weather', 'free' ),
+				$this->entry( 'location-weather', 'free', array( 'pro_slug' => 'location-weather-pro' ) ),
 				$this->entry(
 					'location-weather-pro',
 					'pro',
@@ -186,12 +223,18 @@ class StoreCatalogResponseIntegrationTest extends WP_UnitTestCase {
 		$json     = (string) wp_json_encode( $response->get_data() );
 		$pro      = $this->answer()['location-weather-pro'];
 
-		$this->assertTrue( $pro['has_license'] );
-		$this->assertSame( 'valid', $pro['license_status'] );
+		$this->assertArrayNotHasKey( 'has_license', $pro );
+		$this->assertArrayNotHasKey( 'license_status', $pro );
 		$this->assertArrayNotHasKey( 'masked_license', $pro );
+		$this->assertStringNotContainsString( 'valid', $json );
 		$this->assertStringNotContainsString( self::KEY, $json );
 		$this->assertStringNotContainsString( '0d2b', $json, 'Not even the last characters.' );
 		$this->assertStringNotContainsString( '••••', $json );
+
+		$routes = rest_get_server()->get_routes();
+		$this->assertArrayNotHasKey( '/shaped-kit/v1/store/install-pro', $routes );
+		$this->assertArrayHasKey( '/shaped-kit/v1/store/install-beta', $routes );
+		$this->assertArrayNotHasKey( 'license_key', $routes['/shaped-kit/v1/store/install-beta'][0]['args'] );
 	}
 
 	/**
@@ -321,20 +364,20 @@ class StoreCatalogResponseIntegrationTest extends WP_UnitTestCase {
 	 */
 	public function test_a_plugin_the_catalog_does_not_name_is_not_taken_for_a_pro() {
 		$this->install_plugin( 'wp-carousel-pro', 'wp-carousel-pro.php', '5.0.1' );
-		$this->install_plugin( 'logo-carousel-pro', 'logo-carousel-pro.php', '4.1.5' );
+		$this->install_plugin( 'slider-extra-pro', 'slider-extra-pro.php', '4.1.5' );
 		$this->catalog( array( $this->free_naming_a_pro() ) );
 
 		$answer = $this->answer();
 
 		$this->assertArrayHasKey( 'wp-carousel-pro', $answer );
-		$this->assertArrayNotHasKey( 'logo-carousel-pro', $answer );
+		$this->assertArrayNotHasKey( 'slider-extra-pro', $answer );
 	}
 
 	/**
-	 * When the catalog lists the Pro as its own entry, that entry is the row. No second, detected one is added, and the
-	 * license is read as usual.
+	 * A paid entry an older cached catalog still lists is not the row: the installed edition is found from the free
+	 * plugin's `pro_slug` instead, once, and no license is read.
 	 */
-	public function test_a_pro_with_its_own_catalog_entry_is_not_detected_again() {
+	public function test_a_paid_catalog_entry_is_replaced_by_the_detected_edition() {
 		$this->install_plugin( 'wp-carousel-pro', 'wp-carousel-pro.php', '5.0.1' );
 		$this->catalog(
 			array(
@@ -354,8 +397,8 @@ class StoreCatalogResponseIntegrationTest extends WP_UnitTestCase {
 		);
 
 		$this->assertCount( 1, $rows );
-		$this->assertArrayNotHasKey( 'detected', $rows[0] );
-		$this->assertArrayHasKey( 'has_license', $rows[0] );
+		$this->assertTrue( $rows[0]['detected'] );
+		$this->assertArrayNotHasKey( 'has_license', $rows[0] );
 	}
 
 	/**
@@ -532,14 +575,12 @@ class StoreCatalogResponseIntegrationTest extends WP_UnitTestCase {
 	 */
 	public function test_a_beta_is_offered_only_when_it_is_newer_than_what_is_installed() {
 		$this->install_plugin( 'location-weather', 'main.php', '3.0.7' );
-		$this->install_plugin( 'location-weather-pro', 'main.php', '3.5.0' );
 		$this->install_plugin( 'testimonial-free', 'main.php', '3.1.0-beta1' );
 		$this->install_plugin( 'easy-accordion-free', 'plugin-main.php', '3.1.0' );
 		$beta = '3.1.0-beta1';
 		$this->catalog(
 			array(
 				$this->entry( 'location-weather', 'free', array( 'beta_version' => $beta ) ),
-				$this->entry( 'location-weather-pro', 'pro', array( 'beta_version' => $beta ) ),
 				$this->entry(
 					'testimonial-free',
 					'free',
@@ -571,7 +612,6 @@ class StoreCatalogResponseIntegrationTest extends WP_UnitTestCase {
 		$answer = $this->answer();
 
 		$this->assertTrue( $answer['location-weather']['beta_newer'], 'Installed 3.0.7 is below 3.1.0-beta1.' );
-		$this->assertFalse( $answer['location-weather-pro']['beta_newer'], 'Installed 3.5.0 is above 3.1.0-beta1.' );
 		$this->assertFalse( $answer['testimonial-free']['beta_newer'], 'The same version is not newer.' );
 		$this->assertFalse( $answer['easy-accordion-free']['beta_newer'], '3.1.0 is above 3.1.0-beta1.' );
 		$this->assertTrue( $answer['woo-quickview']['beta_newer'], 'Nothing installed: any beta is newer.' );
@@ -827,6 +867,16 @@ class StoreCatalogResponseIntegrationTest extends WP_UnitTestCase {
 	public function test_ai_tools_the_catalog_promises_are_split_by_what_is_installed() {
 		$this->install_plugin( 'old-one', 'old-one.php', '4.0.0' );
 		$this->install_plugin( 'new-one', 'new-one.php', '4.1.5' );
+		// The version offered is wordpress.org's, read live.
+		$this->wporg(
+			array(
+				'fresh'     => '4.2.0',
+				'old-one'   => '4.2.0',
+				'new-one'   => '4.2.0',
+				'too-early' => '4.0.0',
+				'never'     => '4.2.0',
+			)
+		);
 		$this->catalog(
 			array(
 				$this->entry(
@@ -890,5 +940,127 @@ class StoreCatalogResponseIntegrationTest extends WP_UnitTestCase {
 		$this->assertFalse( $answer['too-early']['mcp_available'], 'The version offered has none yet.' );
 		$this->assertFalse( $answer['never']['mcp_available'], 'No promise in the catalog.' );
 		$this->assertFalse( $answer['never']['mcp_after_update'] );
+	}
+
+	/**
+	 * A wordpress.org plugin shows wordpress.org's version, requirements and icon, never a version the catalog pinned;
+	 * one wordpress.org did not answer for has no version; a self-hosted entry keeps its own.
+	 */
+	public function test_versions_come_live_from_wordpress_org() {
+		$this->wporg( array( 'location-weather' => '3.1.2' ) );
+		$this->catalog(
+			array(
+				$this->entry( 'location-weather', 'free', array( 'requires_wp' => '9.9' ) ),
+				$this->entry( 'styble', 'free', array( 'product_family' => 'styble' ) ),
+				$this->entry(
+					'shaped-kit',
+					'free',
+					array(
+						'product_family' => 'shaped-kit',
+						'stable_version' => '1.0.3',
+						'package_url'    => 'https://mahbubs.thdevs.com/api/shaped-kit/v1/releases/shaped-kit.zip',
+					)
+				),
+			)
+		);
+
+		$response = rest_do_request( new WP_REST_Request( 'GET', '/shaped-kit/v1/store/catalog' ) );
+		$answer   = $this->answer();
+
+		$this->assertTrue( $response->get_data()['versions_live'] );
+		$this->assertSame( '3.1.2', $answer['location-weather']['stable_version'], 'Not the 3.0.7 the catalog carried.' );
+		$this->assertSame( '6.0', $answer['location-weather']['requires_wp'], 'wordpress.org\'s requirement wins.' );
+		$this->assertNull( $answer['location-weather']['needs_wp'] );
+		$this->assertSame( 'https://ps.w.org/location-weather/assets/icon-128x128.png', $answer['location-weather']['icon'] );
+
+		$this->assertNull( $answer['styble']['stable_version'], 'No answer means no version, not an old pin.' );
+		$this->assertSame( '', $answer['styble']['icon'] );
+
+		$this->assertSame( '1.0.3', $answer['shaped-kit']['stable_version'], 'The self-hosted Kit keeps its pin.' );
+	}
+
+	/**
+	 * A catalog cached by an older release may still list a paid edition: the Store answer leaves it out.
+	 */
+	public function test_a_catalog_cached_by_an_older_release_loses_its_paid_entries() {
+		$this->wporg( array( 'location-weather' => '3.1.2' ) );
+		$this->catalog(
+			array(
+				$this->entry( 'location-weather', 'free' ),
+				$this->entry(
+					'weather-extra-pro',
+					'pro',
+					array( 'product_family' => 'weather-extra' )
+				),
+			)
+		);
+
+		$answer = $this->answer();
+
+		$this->assertArrayHasKey( 'location-weather', $answer );
+		$this->assertArrayNotHasKey( 'weather-extra-pro', $answer );
+	}
+
+	/**
+	 * The screen is told when wordpress.org gave nothing, so it can say why no version shows, and only then.
+	 */
+	public function test_versions_live_says_whether_wordpress_org_answered() {
+		$down = true;
+		add_filter(
+			'pre_http_request',
+			function ( $pre, $args, $url ) use ( &$down ) {
+				if ( $down && 0 === strpos( $url, WpOrgVersions::ENDPOINT ) ) {
+					return new WP_Error( 'http_request_failed', 'down' );
+				}
+				return $pre;
+			},
+			5,
+			3
+		);
+		$this->catalog( array( $this->entry( 'location-weather', 'free' ) ) );
+
+		$response = rest_do_request( new WP_REST_Request( 'GET', '/shaped-kit/v1/store/catalog' ) );
+		$this->assertFalse( $response->get_data()['versions_live'] );
+
+		$down = false;
+		$this->wporg( array( 'location-weather' => '3.1.2' ) );
+		delete_transient( WpOrgVersions::TRANSIENT );
+		$response = rest_do_request( new WP_REST_Request( 'GET', '/shaped-kit/v1/store/catalog' ) );
+		$this->assertTrue( $response->get_data()['versions_live'] );
+	}
+
+	/**
+	 * A feed catalog that lists only the Kit still gives the Store every shipped plugin, and a plugin the signed
+	 * catalog lists too takes the catalog's entry, so its beta is offered.
+	 */
+	public function test_the_shipped_plugins_show_whatever_the_feed_lists() {
+		$this->wporg( array( 'location-weather' => '3.1.2' ) );
+		$this->catalog(
+			array(
+				$this->entry(
+					'shaped-kit',
+					'free',
+					array(
+						'product_family' => 'shaped-kit',
+						'package_url'    => 'https://mahbubs.thdevs.com/api/shaped-kit/v1/releases/shaped-kit.zip',
+					)
+				),
+				$this->entry(
+					'styble',
+					'free',
+					array(
+						'product_family' => 'styble',
+						'beta_version'   => '9.0.0-beta1',
+					)
+				),
+			)
+		);
+
+		$answer = $this->answer();
+
+		$this->assertCount( 24, $answer, 'The 23 shipped plugins and the Kit.' );
+		$this->assertSame( '3.1.2', $answer['location-weather']['stable_version'] );
+		$this->assertTrue( $answer['styble']['beta_newer'], 'The signed entry, with its beta, replaced the shipped one.' );
+		$this->assertSame( 1, count( array_keys( array_column( $answer, 'slug' ), 'shaped-kit', true ) ) );
 	}
 }

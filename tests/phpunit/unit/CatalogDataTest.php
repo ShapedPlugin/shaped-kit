@@ -35,14 +35,13 @@ class CatalogDataTest extends TestCase {
 
 		$validated = CatalogData::validate_catalog( $catalog );
 		$this->assertNotNull( $validated );
-		$this->assertCount( 22, $validated['products'] );
+		$this->assertCount( 24, $validated['products'] );
 
 		$slugs = array_column( $validated['products'], 'slug' );
 		$this->assertContains( 'location-weather', $slugs );
-		$this->assertContains( 'location-weather-pro', $slugs );
 		$this->assertContains( 'testimonial-free', $slugs );
-		$this->assertContains( 'testimonial-pro', $slugs );
 		$this->assertContains( 'shaped-kit', $slugs );
+		$this->assertSame( array( 'free' ), array_values( array_unique( array_column( $validated['products'], 'edition' ) ) ), 'No paid edition.' );
 	}
 
 	/**
@@ -60,7 +59,7 @@ class CatalogDataTest extends TestCase {
 		);
 		$this->assertNull( CatalogData::validate_product_entry( $bad_slug ) );
 
-		// Invalid SHA-256 length.
+		// A self-hosted package with a bad SHA-256, or none, or no version, is refused.
 		$bad_hash = array(
 			'slug'           => 'valid-slug',
 			'name'           => 'Test',
@@ -68,8 +67,40 @@ class CatalogDataTest extends TestCase {
 			'product_family' => 'test',
 			'stable_version' => '1.0.0',
 			'stable_sha256'  => 'short_hash',
+			'package_url'    => CatalogData::API_BASE . '/releases/valid-slug.zip',
 		);
 		$this->assertNull( CatalogData::validate_product_entry( $bad_hash ) );
+		$this->assertNull( CatalogData::validate_product_entry( array_merge( $bad_hash, array( 'stable_sha256' => str_repeat( 'A', 64 ) ) ) ), 'Upper-case hex is not the hash format.' );
+		$this->assertNull( CatalogData::validate_product_entry( array_diff_key( $bad_hash, array( 'stable_sha256' => 1 ) ) ) );
+		$this->assertNull(
+			CatalogData::validate_product_entry(
+				array_merge(
+					$bad_hash,
+					array(
+						'stable_sha256'  => str_repeat( 'a', 64 ),
+						'stable_version' => 'latest',
+					)
+				)
+			)
+		);
+
+		// A wordpress.org plugin needs neither: its version comes live. A bad hash there costs the field only.
+		$wporg = CatalogData::validate_product_entry( array_diff_key( $bad_hash, array( 'package_url' => 1 ) ) );
+		$this->assertNotNull( $wporg );
+		$this->assertNull( $wporg['stable_sha256'] );
+		$this->assertNotNull(
+			CatalogData::validate_product_entry(
+				array(
+					'slug'           => 'valid-slug',
+					'name'           => 'Test',
+					'edition'        => 'free',
+					'product_family' => 'test',
+				)
+			)
+		);
+
+		// A paid edition is never an entry.
+		$this->assertNull( CatalogData::validate_product_entry( array_merge( $wporg, array( 'edition' => 'pro' ) ) ) );
 
 		// Invalid edition.
 		$bad_edition = array(
@@ -101,8 +132,9 @@ class CatalogDataTest extends TestCase {
 		$this->assertTrue( $valid, 'Signature must verify against unchanged payload' );
 
 		// Tampered payload verification failure (SE03).
-		$tampered = str_replace( '3.0.7', '3.0.8', $catalog_json );
-		$invalid  = shaped_kit_verify_catalog_signature( $tampered, $signature, $keys['public'] );
+		$tampered = str_replace( 'location-weather', 'location-weathr', $catalog_json );
+		$this->assertNotSame( $catalog_json, $tampered, 'The payload really changed.' );
+		$invalid = shaped_kit_verify_catalog_signature( $tampered, $signature, $keys['public'] );
 		$this->assertFalse( $invalid, 'Signature verification must fail on tampered payload' );
 	}
 
@@ -241,9 +273,7 @@ class CatalogDataTest extends TestCase {
 		$paths   = array_column( $catalog['products'], 'settings_path', 'slug' );
 
 		$this->assertSame( 'edit.php?post_type=location_weather&page=splw_admin_dashboard', $paths['location-weather'] );
-		$this->assertSame( 'edit.php?post_type=location_weather&page=splw_admin_dashboard', $paths['location-weather-pro'] );
 		$this->assertSame( 'edit.php?post_type=spt_testimonial&page=rtp_dashboard', $paths['testimonial-free'] );
-		$this->assertSame( 'edit.php?post_type=spt_testimonial&page=rtp_dashboard', $paths['testimonial-pro'] );
 		$this->assertSame( 'admin.php?page=shaped-kit', $paths['shaped-kit'] );
 	}
 
@@ -279,37 +309,6 @@ class CatalogDataTest extends TestCase {
 	 */
 	public function test_a_version_is_kept_only_if_it_looks_like_one( $value, $expected ) {
 		$this->assertSame( $expected, CatalogData::clean_version( $value ) );
-	}
-
-	/**
-	 * Store URLs are restricted to the HTTPS licensing hosts used by the catalog.
-	 *
-	 * @return array<string, array{0: mixed, 1: string|null}>
-	 */
-	public function store_urls() {
-		return array(
-			'the main host'     => array( 'https://shapedplugin.com', 'https://shapedplugin.com' ),
-			'the www host'      => array( 'https://www.shapedplugin.com/edd', 'https://www.shapedplugin.com/edd' ),
-			'the account host'  => array( 'https://account.shapedplugin.com/', 'https://account.shapedplugin.com' ),
-			'plain http'        => array( 'http://shapedplugin.com', null ),
-			'another host'      => array( 'https://evil.example/edd', null ),
-			'a look-alike host' => array( 'https://shapedplugin.com.evil.example/edd', null ),
-			'user info'         => array( 'https://shapedplugin.com@evil.example/edd', null ),
-			'a port'            => array( 'https://shapedplugin.com:8443/edd', null ),
-			'not a string'      => array( array( 'https://shapedplugin.com' ), null ),
-		);
-	}
-
-	/**
-	 * A catalog store URL is kept only when it is an allowlisted HTTPS host.
-	 *
-	 * @dataProvider store_urls
-	 *
-	 * @param mixed       $value    Candidate URL.
-	 * @param string|null $expected Normalized URL, or null.
-	 */
-	public function test_a_store_url_is_kept_only_on_an_allowlisted_https_host( $value, $expected ) {
-		$this->assertSame( $expected, CatalogData::clean_store_url( $value ) );
 	}
 
 	/**
@@ -382,18 +381,6 @@ class CatalogDataTest extends TestCase {
 		}
 
 		$this->assertNull( CatalogData::validate_product_entry( $base + array( 'pro_slug' => 'wp-carousel-free' ) )['pro_slug'], 'Never the entry itself.' );
-
-		$pro = CatalogData::validate_product_entry(
-			array_merge(
-				$base,
-				array(
-					'slug'     => 'wp-carousel-pro',
-					'edition'  => 'pro',
-					'pro_slug' => 'other-pro',
-				)
-			)
-		);
-		$this->assertNull( $pro['pro_slug'], 'A Pro entry has no Pro of its own.' );
 	}
 
 	/**
@@ -450,9 +437,10 @@ class CatalogDataTest extends TestCase {
 	}
 
 	/**
-	 * The built-in list holds all 19 free plugins of the wordpress.org profile, plus the Pro editions and the Kit.
+	 * The built-in list holds every free plugin of the wordpress.org profile, ordered by active installs, then the Kit.
+	 * It pins no version or hash for them: those come live from wordpress.org.
 	 */
-	public function test_the_built_in_list_holds_the_nineteen_free_plugins() {
+	public function test_the_built_in_list_holds_the_twenty_three_free_plugins() {
 		$catalog = CatalogData::validate_catalog( CatalogData::get_bundled_catalog() );
 		$by_slug = array();
 		foreach ( $catalog['products'] as $product ) {
@@ -464,45 +452,80 @@ class CatalogDataTest extends TestCase {
 			'wp-carousel-free',
 			'testimonial-free',
 			'logo-carousel-free',
+			'gallery-slider-for-woocommerce',
+			'woo-product-slider',
 			'post-carousel',
 			'wp-expand-tabs-free',
 			'location-weather',
-			'team-free',
-			'easy-lightbox-wp',
-			'styble',
-			'smart-product-gallery-for-fluentcart',
-			'woo-product-slider',
-			'gallery-slider-for-woocommerce',
 			'woo-category-slider-grid',
+			'latest-posts',
+			'team-free',
 			'woo-quickview',
+			'easy-lightbox-wp',
+			'widget-post-slider',
+			'aitasi-coming-soon',
 			'smart-swatches',
 			'smart-brands-for-woocommerce',
 			'reno-cart',
+			'styble',
 			'shaped-recommend',
+			'shaped-recover',
+			'smart-product-gallery-for-fluentcart',
 		);
-		foreach ( $free as $slug ) {
-			$this->assertArrayHasKey( $slug, $by_slug, "$slug is in the list." );
-			$this->assertSame( 'free', $by_slug[ $slug ]['edition'] );
-			$this->assertNotNull( $by_slug[ $slug ]['priority'], "$slug has a position." );
-			$this->assertNotSame(
-				'e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855',
-				$by_slug[ $slug ]['stable_sha256'],
-				"$slug carries a real hash, not the hash of an empty file."
-			);
-		}
-		$this->assertCount( 19, $free );
-		$this->assertCount( 19, array_unique( array_column( array_intersect_key( $by_slug, array_flip( $free ) ), 'stable_sha256' ) ), 'Every hash is different.' );
+		$this->assertSame( array_merge( $free, array( 'shaped-kit' ) ), array_column( $catalog['products'], 'slug' ) );
 
-		// The eight plugins that declare an e-commerce plugin as a requirement on wordpress.org.
-		$woo = array( 'woo-product-slider', 'gallery-slider-for-woocommerce', 'woo-category-slider-grid', 'woo-quickview', 'smart-swatches', 'smart-brands-for-woocommerce', 'reno-cart', 'shaped-recommend' );
+		$priorities = array();
+		foreach ( $free as $slug ) {
+			$this->assertNull( $by_slug[ $slug ]['stable_version'], "$slug pins no version." );
+			$this->assertNull( $by_slug[ $slug ]['stable_sha256'], "$slug pins no hash." );
+			$this->assertNull( $by_slug[ $slug ]['package_url'], "$slug is not self-hosted." );
+			$this->assertNull( $by_slug[ $slug ]['beta_version'], "$slug offers no beta from the unsigned list." );
+			$priorities[] = $by_slug[ $slug ]['priority'];
+		}
+		$sorted = $priorities;
+		sort( $sorted );
+		$this->assertSame( $sorted, $priorities, 'Positions follow the order above.' );
+		$this->assertCount( 23, array_unique( $priorities ) );
+
+		// The nine plugins that declare an e-commerce plugin as a requirement on wordpress.org.
+		$woo = array( 'woo-product-slider', 'gallery-slider-for-woocommerce', 'woo-category-slider-grid', 'woo-quickview', 'smart-swatches', 'smart-brands-for-woocommerce', 'reno-cart', 'shaped-recommend', 'shaped-recover' );
 		foreach ( $free as $slug ) {
 			$this->assertSame( in_array( $slug, $woo, true ) ? array( 'woocommerce' ) : array(), $by_slug[ $slug ]['requires_plugins'], $slug );
 		}
 
-		$this->assertSame( '8.1', $by_slug['easy-lightbox-wp']['requires_php'] );
-		$this->assertSame( '6.8', $by_slug['easy-lightbox-wp']['requires_wp'] );
-		$this->assertSame( '5.9', $by_slug['location-weather']['requires_wp'], 'The plugin\'s own requirement, not the Kit\'s 6.9.' );
+		$this->assertSame( 'location-weather-pro', $by_slug['location-weather']['pro_slug'] );
+		$this->assertSame( 'testimonial-pro', $by_slug['testimonial-free']['pro_slug'] );
 		$this->assertSame( '6.9', $by_slug['shaped-kit']['requires_wp'], 'The Kit itself does need 6.9.' );
 		$this->assertSame( 900, $by_slug['shaped-kit']['priority'] );
+		$this->assertNotNull( $by_slug['shaped-kit']['stable_sha256'], 'The self-hosted Kit keeps its pin.' );
+	}
+
+	/**
+	 * The Store's list is the shipped wordpress.org plugins plus the given catalog's entries; a catalog entry replaces
+	 * the shipped one of the same slug, and the shipped Kit entry is never one of them.
+	 */
+	public function test_store_products_merges_the_shipped_list_with_the_catalog() {
+		$kit = array(
+			'slug'        => 'shaped-kit',
+			'edition'     => 'free',
+			'package_url' => CatalogData::API_BASE . '/releases/shaped-kit-1.0.3.zip',
+		);
+		$lw  = array(
+			'slug'         => 'location-weather',
+			'edition'      => 'free',
+			'beta_version' => '9.0.0-beta1',
+		);
+
+		$products = CatalogData::store_products( array( 'products' => array( $kit, $lw ) ) );
+		$by_slug  = array_column( $products, null, 'slug' );
+
+		$this->assertCount( 24, $products );
+		$this->assertSame( $kit, $by_slug['shaped-kit'], 'The catalog\'s Kit entry, not the shipped one.' );
+		$this->assertSame( $lw, $by_slug['location-weather'] );
+		$this->assertSame( 'Styble', $by_slug['styble']['name'] );
+
+		$alone = CatalogData::store_products( array( 'products' => array() ) );
+		$this->assertCount( 23, $alone );
+		$this->assertNotContains( 'shaped-kit', array_column( $alone, 'slug' ) );
 	}
 }

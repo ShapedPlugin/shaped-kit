@@ -221,31 +221,16 @@ export const activateProduct = ( slug ) =>
 	} );
 
 /**
- * Install and activate a Pro plugin with a license key.
+ * Install a beta version of a free plugin.
  *
- * @param {string} slug        Product slug.
- * @param {string} licenseKey User-supplied license key.
+ * @param {string} slug Product slug.
  * @return {Promise<Object>}
  */
-export const installProProduct = ( slug, licenseKey ) =>
-	apiFetch( {
-		url: routeUrl( storeBase(), 'install-pro' ),
-		method: 'POST',
-		data: { slug, license_key: licenseKey, activate: true },
-	} );
-
-/**
- * Install a beta version of a Free or Pro product.
- *
- * @param {string} slug         Product slug.
- * @param {string} [licenseKey] Optional license key for Pro betas.
- * @return {Promise<Object>}
- */
-export const installBetaProduct = ( slug, licenseKey = '' ) =>
+export const installBetaProduct = ( slug ) =>
 	apiFetch( {
 		url: routeUrl( storeBase(), 'install-beta' ),
 		method: 'POST',
-		data: { slug, license_key: licenseKey || undefined, activate: true },
+		data: { slug, activate: true },
 	} );
 
 /**

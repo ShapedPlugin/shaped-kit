@@ -3,7 +3,7 @@
  * Integration tests for the Store's install and catalog edge cases that the main Store test does not reach.
  *
  * Verifies, with real zips unpacked by core's `Plugin_Upgrader` into the test library's plugins folder:
- * - E47: a Pro package whose hash is not the catalog's, a catalog with no hash, and a package on another host are refused.
+ * - A free install takes the version and the download wordpress.org names, and nothing when wordpress.org does not answer.
  * - E48: an install never replaces a folder that is already there; a beta replaces only the product it belongs to.
  * - E49: a beta waits for the install lock.
  * - E50: a filesystem that wants credentials gives a clear refusal and writes nothing.
@@ -22,6 +22,7 @@ use ShapedKit\Store\BetaInstaller;
 use ShapedKit\Store\CatalogClient;
 use ShapedKit\Store\CatalogData;
 use ShapedKit\Store\Installer;
+use ShapedKit\Store\WpOrgVersions;
 use WP_UnitTestCase;
 use WP_Upgrader;
 
@@ -31,8 +32,6 @@ require_once dirname( __DIR__, 3 ) . '/tools/sign-catalog.php';
  * Class StoreInstallEdgeCasesIntegrationTest
  */
 class StoreInstallEdgeCasesIntegrationTest extends WP_UnitTestCase {
-
-	const KEY = 'ABCD1234-LICENSE-KEY-9f8e7d6c';
 
 	/**
 	 * Plugin folders and zips a test created, removed in tearDown.
@@ -47,6 +46,20 @@ class StoreInstallEdgeCasesIntegrationTest extends WP_UnitTestCase {
 	 * @var int
 	 */
 	private $downloads = 0;
+
+	/**
+	 * Addresses the stand-in served downloads for.
+	 *
+	 * @var string[]
+	 */
+	private $download_urls = array();
+
+	/**
+	 * Versions the stand-in wordpress.org names, by slug.
+	 *
+	 * @var array<string,string>
+	 */
+	private $wporg = array();
 
 	/**
 	 * Set up: an administrator, the Store on, the audit table present.
@@ -88,6 +101,7 @@ class StoreInstallEdgeCasesIntegrationTest extends WP_UnitTestCase {
 		remove_all_filters( 'pre_transient_shaped_kit_catalog_cache' );
 		remove_all_filters( 'pre_update_option_' . Installer::LOCK_NAME . '.lock' );
 		remove_all_filters( 'filesystem_method' );
+		delete_transient( WpOrgVersions::TRANSIENT );
 		require_once ABSPATH . 'wp-admin/includes/class-wp-upgrader.php'; // A test that stops before any install never loads it.
 		WP_Upgrader::release_lock( Installer::LOCK_NAME );
 
@@ -200,11 +214,19 @@ class StoreInstallEdgeCasesIntegrationTest extends WP_UnitTestCase {
 				 * core, plugin and theme update checks against api.wordpress.org. A real site answers them; so does this.
 				 */
 				if ( 'api.wordpress.org' === wp_parse_url( $url, PHP_URL_HOST ) ) {
+					$plugins = array();
+					foreach ( $this->wporg as $slug => $version ) {
+						$plugins[ $slug . '/' . $slug . '.php' ] = array(
+							'slug'        => $slug,
+							'new_version' => $version,
+							'package'     => 'https://downloads.wordpress.org/plugin/' . $slug . '.' . $version . '.zip',
+						);
+					}
 					return $ok + array(
 						'body' => (string) wp_json_encode(
 							array(
 								'offers'       => array(),
-								'plugins'      => array(),
+								'plugins'      => $plugins,
 								'themes'       => array(),
 								'translations' => array(),
 								'no_update'    => array(),
@@ -215,6 +237,7 @@ class StoreInstallEdgeCasesIntegrationTest extends WP_UnitTestCase {
 
 				if ( ! empty( $args['filename'] ) ) {
 					++$this->downloads;
+					$this->download_urls[] = $url;
 					if ( $zip ) {
 						copy( $zip, $args['filename'] );
 					}
@@ -266,47 +289,14 @@ class StoreInstallEdgeCasesIntegrationTest extends WP_UnitTestCase {
 	}
 
 	/**
-	 * A Pro catalog entry for Location Weather Pro.
-	 *
-	 * @param array $over Fields to change.
-	 * @return array
-	 */
-	private function pro_entry( array $over = array() ) {
-		return $over + array(
-			'slug'           => 'location-weather-pro',
-			'name'           => 'Location Weather Pro',
-			'edition'        => 'pro',
-			'item_id'        => 481,
-			'store_url'      => 'https://shapedplugin.com',
-			'stable_version' => '2.8.0',
-			'stable_sha256'  => str_repeat( '0', 64 ),
-			'beta_version'   => null,
-			'beta_url'       => null,
-			'beta_sha256'    => null,
-		);
-	}
-
-	/**
-	 * The store's answer for a valid license: a package on the allowed host.
-	 *
-	 * @param string $host Host the package is served from.
-	 * @return array
-	 */
-	private function store_accepts( $host = 'account.shapedplugin.com' ) {
-		return array(
-			'new_version' => '2.8.0',
-			'package'     => 'https://' . $host . '/edd-sl/package_download/abc123/location-weather-pro.zip',
-		);
-	}
-
-	/**
 	 * E48: a free install never replaces a folder that is already there. The folder and its files survive, the
 	 * answer is a 409 that names no server path, and the install lock is free again.
 	 */
 	public function test_a_free_install_never_replaces_a_folder_that_is_already_there() {
 		$dir = $this->make_plugin_dir( 'location-weather', array( 'keep-me.txt' => 'not ours to delete' ) );
 		$zip = $this->make_zip( 'location-weather', 'Location Weather', '3.0.7' );
-		$this->catalog( array( $this->free_entry( array( 'stable_sha256' => $zip['sha'] ) ) ) );
+		$this->catalog( array( $this->free_entry() ) );
+		$this->wporg = array( 'location-weather' => '3.0.7' );
 		$this->serve( $zip['path'] );
 
 		$result = Installer::install_free_plugin( 'location-weather', false );
@@ -329,7 +319,7 @@ class StoreInstallEdgeCasesIntegrationTest extends WP_UnitTestCase {
 		$this->catalog( array( $this->free_entry( array( 'beta_sha256' => $zip['sha'] ) ) ) );
 		$this->serve( $zip['path'] );
 
-		$result = BetaInstaller::install_beta( 'location-weather', null, false );
+		$result = BetaInstaller::install_beta( 'location-weather', false );
 
 		$this->assertWPError( $result );
 		$this->assertSame( 'destination_exists', $result->get_error_code(), $result->get_error_message() );
@@ -353,7 +343,7 @@ class StoreInstallEdgeCasesIntegrationTest extends WP_UnitTestCase {
 		$this->catalog( array( $this->free_entry( array( 'beta_sha256' => $zip['sha'] ) ) ) );
 		$this->serve( $zip['path'] );
 
-		$result = BetaInstaller::install_beta( 'location-weather', null, false );
+		$result = BetaInstaller::install_beta( 'location-weather', false );
 
 		$this->assertIsArray( $result );
 		$this->assertSame( 'installed_beta', $result['status'] );
@@ -382,7 +372,7 @@ class StoreInstallEdgeCasesIntegrationTest extends WP_UnitTestCase {
 			}
 		);
 
-		$result = BetaInstaller::install_beta( 'location-weather', null, false );
+		$result = BetaInstaller::install_beta( 'location-weather', false );
 
 		$this->assertWPError( $result );
 		$this->assertSame( 'downgrade_not_allowed', $result->get_error_code(), $result->get_error_message() );
@@ -402,7 +392,7 @@ class StoreInstallEdgeCasesIntegrationTest extends WP_UnitTestCase {
 		$this->serve( $zip['path'] );
 		$this->assertTrue( WP_Upgrader::create_lock( Installer::LOCK_NAME, 300 ) );
 
-		$result = BetaInstaller::install_beta( 'location-weather', null, false );
+		$result = BetaInstaller::install_beta( 'location-weather', false );
 
 		$this->assertWPError( $result );
 		$this->assertSame( 'install_in_progress', $result->get_error_code(), $result->get_error_message() );
@@ -411,63 +401,13 @@ class StoreInstallEdgeCasesIntegrationTest extends WP_UnitTestCase {
 	}
 
 	/**
-	 * E47: the licensing store serves a package that is not the one the catalog hashed (a newer build, or a swapped file). It is
-	 * refused, deleted and never unpacked.
-	 */
-	public function test_a_pro_install_refuses_a_package_whose_hash_is_not_the_catalogs() {
-		$served  = $this->make_zip( 'location-weather-pro', 'Location Weather Pro', '9.9.9' );
-		$catalog = $this->make_zip( 'location-weather-pro', 'Location Weather Pro', '2.8.0' );
-		$this->catalog( array( $this->pro_entry( array( 'stable_sha256' => $catalog['sha'] ) ) ) );
-		$this->serve( $served['path'], $this->store_accepts() );
-
-		$result = Installer::install_pro_plugin( 'location-weather-pro', self::KEY, false );
-
-		$this->assertWPError( $result );
-		$this->assertSame( 'checksum_mismatch', $result->get_error_code(), $result->get_error_message() );
-		$this->assertSame( 1, $this->downloads );
-		$this->assertDirectoryDoesNotExist( WP_PLUGIN_DIR . '/location-weather-pro', 'Nothing was unpacked.' );
-		$this->assertStringNotContainsString( self::KEY, $result->get_error_message() );
-		$this->assertTrue( WP_Upgrader::create_lock( Installer::LOCK_NAME, 60 ), 'The lock was released.' );
-	}
-
-	/**
-	 * E47: a catalog entry with no hash installs nothing, even for a valid license.
-	 */
-	public function test_a_pro_install_refuses_when_the_catalog_has_no_hash() {
-		$served = $this->make_zip( 'location-weather-pro', 'Location Weather Pro', '2.8.0' );
-		$this->catalog( array( $this->pro_entry( array( 'stable_sha256' => '' ) ) ) );
-		$this->serve( $served['path'], $this->store_accepts() );
-
-		$result = Installer::install_pro_plugin( 'location-weather-pro', self::KEY, false );
-
-		$this->assertWPError( $result );
-		$this->assertContains( $result->get_error_code(), array( 'checksum_mismatch', 'unverified_package' ) );
-		$this->assertDirectoryDoesNotExist( WP_PLUGIN_DIR . '/location-weather-pro' );
-	}
-
-	/**
-	 * E47 / E55: a package link on another host is refused before anything is downloaded.
-	 */
-	public function test_a_pro_install_refuses_a_package_on_another_host() {
-		$served = $this->make_zip( 'location-weather-pro', 'Location Weather Pro', '2.8.0' );
-		$this->catalog( array( $this->pro_entry( array( 'stable_sha256' => $served['sha'] ) ) ) );
-		$this->serve( $served['path'], $this->store_accepts( 'evil.example.net' ) );
-
-		$result = Installer::install_pro_plugin( 'location-weather-pro', self::KEY, false );
-
-		$this->assertWPError( $result );
-		$this->assertSame( 'unauthorized_download_host', $result->get_error_code(), $result->get_error_message() );
-		$this->assertSame( 0, $this->downloads );
-		$this->assertDirectoryDoesNotExist( WP_PLUGIN_DIR . '/location-weather-pro' );
-	}
-
-	/**
 	 * E50: a host whose filesystem wants FTP credentials. The install stops with an error, writes nothing, and
 	 * leaves the lock free.
 	 */
 	public function test_a_filesystem_that_needs_credentials_stops_the_install_cleanly() {
 		$zip = $this->make_zip( 'location-weather', 'Location Weather', '3.0.7' );
-		$this->catalog( array( $this->free_entry( array( 'stable_sha256' => $zip['sha'] ) ) ) );
+		$this->catalog( array( $this->free_entry() ) );
+		$this->wporg = array( 'location-weather' => '3.0.7' );
 		$this->serve( $zip['path'] );
 		add_filter(
 			'filesystem_method',
@@ -497,12 +437,15 @@ class StoreInstallEdgeCasesIntegrationTest extends WP_UnitTestCase {
 				$item['beta_version']   = '10.0.0-beta1';
 				$item['beta_sha256']    = str_repeat( 'b', 64 );
 			}
+			if ( in_array( $item['slug'], array( 'location-weather', 'testimonial-free' ), true ) ) {
+				$item['beta_version'] = '9.0.0-beta1';
+				$item['beta_url']     = CatalogData::API_BASE . '/betas/' . $item['slug'] . '/9.0.0-beta1.zip';
+				$item['beta_sha256']  = str_repeat( 'c', 64 );
+			}
 		}
 		unset( $item );
 
-		$betas = array_filter(
-			wp_list_pluck( $catalog['products'], 'beta_version', 'slug' )
-		);
+		$betas = array_filter( array_column( $catalog['products'], 'beta_version', 'slug' ) );
 		$this->assertGreaterThan( 1, count( $betas ), 'The catalog lists betas for several products.' );
 
 		$this->catalog( $catalog['products'] );
@@ -589,7 +532,7 @@ class StoreInstallEdgeCasesIntegrationTest extends WP_UnitTestCase {
 		$this->catalog( array( $this->free_entry( array( 'slug' => 'shaped-kit' ) ) ) );
 		$this->serve( null );
 
-		$result = BetaInstaller::install_beta( 'shaped-kit', null, false );
+		$result = BetaInstaller::install_beta( 'shaped-kit', false );
 
 		$this->assertWPError( $result );
 		$this->assertSame( 'kit_beta_forbidden', $result->get_error_code() );
@@ -597,48 +540,146 @@ class StoreInstallEdgeCasesIntegrationTest extends WP_UnitTestCase {
 	}
 
 	/**
-	 * When the remote catalog cannot be had, the bundled (unsigned) catalog is served for reading, but
-	 * no free, Pro or beta install runs from it, and nothing is downloaded.
+	 * When the remote catalog cannot be had, no beta installs from the bundled list: a beta's hash lives only in the signed
+	 * catalog. A free plugin still installs, because the bundled list only names it and wordpress.org gives the package.
 	 */
-	public function test_no_install_runs_from_the_bundled_catalog() {
+	public function test_the_bundled_catalog_installs_free_plugins_but_never_a_beta() {
 		delete_transient( CatalogClient::TRANSIENT_CATALOG_CACHE );
 		delete_transient( CatalogClient::TRANSIENT_THROTTLE );
-		$this->serve( null );
+		$zip         = $this->make_zip( 'location-weather', 'Location Weather', '3.1.2' );
+		$this->wporg = array( 'location-weather' => '3.1.2' );
+		$this->serve( $zip['path'] );
 
 		CatalogClient::get_catalog();
 		$this->assertSame( 'builtin', CatalogClient::sync_state()['source'] );
 
-		$free = Installer::install_free_plugin( 'location-weather', false );
-		$pro  = Installer::install_pro_plugin( 'location-weather-pro', self::KEY, false );
-		$beta = BetaInstaller::install_beta( 'location-weather', null, false );
+		$beta = BetaInstaller::install_beta( 'location-weather', false );
+		$this->assertWPError( $beta );
+		$this->assertSame( 'catalog_not_live', $beta->get_error_code(), $beta->get_error_message() );
+		$this->assertSame( 503, $beta->get_error_data()['status'] );
+		$this->assertSame( 0, $this->downloads );
 
-		foreach ( array( $free, $pro, $beta ) as $result ) {
-			$this->assertWPError( $result );
-			$this->assertSame( 'catalog_not_live', $result->get_error_code(), $result->get_error_message() );
-			$this->assertSame( 503, $result->get_error_data()['status'] );
-		}
+		$free = Installer::install_free_plugin( 'location-weather', false );
+		$this->assertNotWPError( $free );
+		$this->assertSame( '3.1.2', $free['version'] );
+	}
+
+	/**
+	 * A free install downloads exactly the version wordpress.org names, from wordpress.org, and says which version it put in.
+	 */
+	public function test_a_free_install_takes_the_version_wordpress_org_names() {
+		$zip = $this->make_zip( 'location-weather', 'Location Weather', '3.1.2' );
+		$this->catalog( array( $this->free_entry() ) );
+		$this->wporg = array( 'location-weather' => '3.1.2' );
+		$this->serve( $zip['path'] );
+
+		$result = Installer::install_free_plugin( 'location-weather', false );
+
+		$this->assertNotWPError( $result );
+		$this->assertSame( '3.1.2', $result['version'] );
+		$this->assertSame( array( 'https://downloads.wordpress.org/plugin/location-weather.3.1.2.zip' ), $this->download_urls );
+		$this->assertFileExists( WP_PLUGIN_DIR . '/location-weather/from-the-package.txt' );
+		$this->assertTrue( WP_Upgrader::create_lock( Installer::LOCK_NAME, 60 ), 'The lock was released.' );
+	}
+
+	/**
+	 * The plugin list ships with the Kit: a signed feed catalog that lists only the Kit still lets the Store install
+	 * a plugin of that list.
+	 */
+	public function test_a_shipped_plugin_installs_while_the_feed_lists_only_the_kit() {
+		$zip = $this->make_zip( 'location-weather', 'Location Weather', '3.1.2' );
+		$this->catalog(
+			array(
+				array(
+					'slug'           => 'shaped-kit',
+					'name'           => 'Shaped Kit',
+					'edition'        => 'free',
+					'product_family' => 'shaped-kit',
+					'stable_version' => '1.0.3',
+					'stable_sha256'  => str_repeat( 'a', 64 ),
+					'package_url'    => CatalogData::API_BASE . '/releases/shaped-kit-1.0.3.zip',
+				),
+			)
+		);
+		$this->wporg = array( 'location-weather' => '3.1.2' );
+		$this->serve( $zip['path'] );
+
+		$result = Installer::install_free_plugin( 'location-weather', false );
+
+		$this->assertNotWPError( $result );
+		$this->assertSame( array( 'https://downloads.wordpress.org/plugin/location-weather.3.1.2.zip' ), $this->download_urls );
+
+		$refused = Installer::install_free_plugin( 'not-a-shipped-plugin', false );
+		$this->assertSame( 'product_not_in_catalog', $refused->get_error_code(), 'A plugin outside both lists is still refused.' );
+	}
+
+	/**
+	 * When wordpress.org does not name a version, nothing is downloaded and the answer says to try again.
+	 */
+	public function test_no_version_from_wordpress_org_means_no_install() {
+		$zip = $this->make_zip( 'location-weather', 'Location Weather', '3.1.2' );
+		$this->catalog( array( $this->free_entry() ) );
+		$this->serve( $zip['path'] );
+
+		$result = Installer::install_free_plugin( 'location-weather', false );
+
+		$this->assertWPError( $result );
+		$this->assertSame( 'wporg_unavailable', $result->get_error_code() );
+		$this->assertSame( 503, $result->get_error_data()['status'] );
 		$this->assertSame( 0, $this->downloads );
 		$this->assertDirectoryDoesNotExist( WP_PLUGIN_DIR . '/location-weather' );
 	}
 
 	/**
-	 * The licensing store offers a release the signed catalog does not pin. The install stops before any
-	 * download, and the answer does not carry the licence key.
+	 * A beta is installed only for a free entry: a paid entry with a beta in the catalog gets nothing and downloads nothing.
 	 */
-	public function test_a_pro_install_refuses_a_store_release_the_catalog_does_not_pin() {
-		$served = $this->make_zip( 'location-weather-pro', 'Location Weather Pro', '2.9.0' );
-		$this->catalog( array( $this->pro_entry( array( 'stable_sha256' => $served['sha'] ) ) ) );
-		$this->serve( $served['path'], array( 'new_version' => '2.9.0' ) + $this->store_accepts() );
+	public function test_a_beta_of_a_paid_entry_is_never_installed() {
+		$zip = $this->make_zip( 'location-weather-pro', 'Location Weather Pro', '3.1.0-beta1' );
+		$this->catalog(
+			array(
+				$this->free_entry(
+					array(
+						'slug'        => 'location-weather-pro',
+						'edition'     => 'pro',
+						'beta_url'    => CatalogData::API_BASE . '/betas/location-weather-pro/3.1.0-beta1.zip',
+						'beta_sha256' => $zip['sha'],
+					)
+				),
+			)
+		);
+		$this->serve( $zip['path'] );
 
-		$result = Installer::install_pro_plugin( 'location-weather-pro', self::KEY, false );
+		$result = BetaInstaller::install_beta( 'location-weather-pro', false );
 
 		$this->assertWPError( $result );
-		$this->assertSame( 'catalog_version_mismatch', $result->get_error_code(), $result->get_error_message() );
-		$this->assertSame( 409, $result->get_error_data()['status'] );
+		$this->assertSame( 'no_beta_available', $result->get_error_code() );
 		$this->assertSame( 0, $this->downloads );
 		$this->assertDirectoryDoesNotExist( WP_PLUGIN_DIR . '/location-weather-pro' );
-		$this->assertStringNotContainsString( self::KEY, (string) wp_json_encode( $result->get_error_data() ) );
-		$this->assertStringNotContainsString( self::KEY, $result->get_error_message() );
+	}
+
+	/**
+	 * A paid entry that reached the catalog is not the Store's to install, even when wordpress.org knows the slug.
+	 */
+	public function test_a_paid_entry_is_never_installed() {
+		$zip = $this->make_zip( 'location-weather-pro', 'Location Weather Pro', '3.1.2' );
+		$this->catalog(
+			array(
+				$this->free_entry(
+					array(
+						'slug'    => 'location-weather-pro',
+						'edition' => 'pro',
+					)
+				),
+			)
+		);
+		$this->wporg = array( 'location-weather-pro' => '3.1.2' );
+		$this->serve( $zip['path'] );
+
+		$result = Installer::install_free_plugin( 'location-weather-pro', false );
+
+		$this->assertWPError( $result );
+		$this->assertSame( 'product_not_in_catalog', $result->get_error_code() );
+		$this->assertSame( 0, $this->downloads );
 	}
 
 	/**

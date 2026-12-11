@@ -9,7 +9,7 @@ msgstr ""
 "MIME-Version: 1.0\n"
 "Content-Type: text/plain; charset=UTF-8\n"
 "Content-Transfer-Encoding: 8bit\n"
-"POT-Creation-Date: 2026-12-10T10:49:30+00:00\n"
+"POT-Creation-Date: 2026-12-11T06:59:11+00:00\n"
 "PO-Revision-Date: YEAR-MO-DA HO:MI+ZONE\n"
 "X-Generator: WP-CLI 2.12.0\n"
 "X-Domain: shaped-kit\n"
@@ -53,6 +53,7 @@ msgstr ""
 
 #: src/Admin/DashboardPage.php:129
 #: src/Admin/DashboardPage.php:130
+#: assets/admin/StorePanel.js:525
 msgid "ShapedPlugin"
 msgstr ""
 
@@ -62,7 +63,7 @@ msgid "AI & MCP"
 msgstr ""
 
 #: src/Admin/DashboardPage.php:212
-#: assets/admin/App.js:503
+#: assets/admin/App.js:528
 msgid "AI & MCP Hub"
 msgstr ""
 
@@ -460,143 +461,107 @@ msgstr ""
 msgid "%1$s on %2$s"
 msgstr ""
 
-#: src/Store/BetaInstaller.php:48
+#: src/Store/BetaInstaller.php:47
 msgid "Shaped Kit cannot install a beta of itself. Update the Kit through the normal Store update path."
 msgstr ""
 
-#: src/Store/BetaInstaller.php:80
+#: src/Store/BetaInstaller.php:79
 msgid "There is no beta release available for this product in the catalog."
 msgstr ""
 
-#: src/Store/BetaInstaller.php:118
+#: src/Store/BetaInstaller.php:100
 msgid "Could not resolve beta package download URL."
 msgstr ""
 
-#: src/Store/BetaInstaller.php:128
+#: src/Store/BetaInstaller.php:110
 msgid "The beta package host is not allowed."
 msgstr ""
 
-#: src/Store/BetaInstaller.php:139
+#: src/Store/BetaInstaller.php:121
 msgid "Another installation or update is in progress. Please wait and try again."
 msgstr ""
 
 #. translators: %s: activation error message
-#: src/Store/BetaInstaller.php:201
+#: src/Store/BetaInstaller.php:183
 #, php-format
 msgid "Beta installed successfully, but activation failed: %s"
 msgstr ""
 
-#: src/Store/BetaInstaller.php:224
+#: src/Store/BetaInstaller.php:206
 msgid "The beta could not be installed because an unexpected error occurred."
 msgstr ""
 
 #. translators: 1: current version, 2: target beta version
-#: src/Store/BetaInstaller.php:256
+#: src/Store/BetaInstaller.php:238
 #, php-format
 msgid "Downgrades are not permitted. Installed version (%1$s) is greater than or equal to target beta version (%2$s)."
 msgstr ""
 
-#: src/Store/EddBridge.php:56
-#: src/Store/Installer.php:210
-msgid "A valid license key is required to download and install this Pro product."
-msgstr ""
-
-#: src/Store/EddBridge.php:67
-msgid "The license store URL is not allowlisted."
-msgstr ""
-
-#: src/Store/EddBridge.php:102
-msgid "The license store endpoint is currently unavailable."
-msgstr ""
-
-#: src/Store/EddBridge.php:111
-msgid "Received an invalid response from the licensing store."
-msgstr ""
-
-#: src/Store/EddBridge.php:118
-msgid "The provided license key is invalid or expired for this product."
-msgstr ""
-
-#: src/Store/EddBridge.php:120
-msgid "[license key]"
-msgstr ""
-
-#: src/Store/Installer.php:78
+#: src/Store/Installer.php:81
 msgid "The requested plugin is not available in the ShapedPlugin store catalog."
 msgstr ""
 
-#: src/Store/Installer.php:93
-#: src/Store/Installer.php:248
+#: src/Store/Installer.php:91
+msgid "WordPress.org did not say which version of this plugin to install. Try again in a minute."
+msgstr ""
+
+#: src/Store/Installer.php:103
 msgid "Another installation or update is already running. Please wait and try again."
 msgstr ""
 
-#: src/Store/Installer.php:107
+#: src/Store/Installer.php:115
 msgid "The download host is not allowed."
 msgstr ""
 
 #. translators: %s: activation error message
-#: src/Store/Installer.php:146
-#: src/Store/Installer.php:287
+#: src/Store/Installer.php:152
 #, php-format
 msgid "Plugin installed successfully, but activation failed: %s"
 msgstr ""
 
-#: src/Store/Installer.php:166
-#: src/Store/Installer.php:307
+#: src/Store/Installer.php:172
 msgid "The plugin could not be installed because an unexpected error occurred."
 msgstr ""
 
-#: src/Store/Installer.php:202
-msgid "The requested Pro plugin is not available in the store catalog."
-msgstr ""
-
-#: src/Store/Installer.php:238
-msgid "The package download host is not allowed."
-msgstr ""
-
-#: src/Store/Installer.php:323
+#: src/Store/Installer.php:188
 msgid "You do not have permission to activate plugins."
 msgstr ""
 
-#: src/Store/Installer.php:338
+#: src/Store/Installer.php:203
 msgid "The requested plugin is not an approved ShapedPlugin product."
 msgstr ""
 
-#: src/Store/Installer.php:347
+#: src/Store/Installer.php:212
 msgid "The requested plugin is not installed on this site."
 msgstr ""
 
-#: src/Store/Installer.php:374
+#: src/Store/Installer.php:239
 msgid "Installs require a verified remote catalog. The bundled catalog cannot be used to install packages."
 msgstr ""
 
-#: src/Store/Installer.php:396
-msgid "The store release version does not match the signed catalog. Publish an updated catalog before installing."
-msgstr ""
-
-#: src/Store/Installer.php:418
+#: src/Store/Installer.php:257
 msgid "File modifications are disabled on this WordPress installation."
 msgstr ""
 
-#: src/Store/Installer.php:427
+#: src/Store/Installer.php:266
 msgid "Plugin installations must be performed by a Network Administrator."
 msgstr ""
 
-#: src/Store/Installer.php:436
+#: src/Store/Installer.php:275
 msgid "You do not have permission to install plugins."
 msgstr ""
 
 #. translators: %s: plugin folder name
-#: src/Store/Installer.php:532
+#: src/Store/Installer.php:371
 #, php-format
 msgid "A folder named \"%s\" already exists in the plugins folder, so it was not replaced. Remove or rename it, then try again."
 msgstr ""
 
-#: src/Store/Installer.php:550
+#: src/Store/Installer.php:389
 msgid "WordPress cannot write to the plugins folder from here because the server asks for FTP or SSH credentials. Install the plugin from the Plugins screen, or upload it by hand."
 msgstr ""
 
-#: src/Store/Installer.php:555
+#: src/Store/Installer.php:394
 msgid "Installation failed."
 msgstr ""
 
@@ -699,7 +664,7 @@ msgid "%d events logged"
 msgstr ""
 
 #: assets/admin/ActivityLog.js:176
-#: assets/admin/App.js:586
+#: assets/admin/App.js:611
 msgid "Try again"
 msgstr ""
 
@@ -761,82 +726,78 @@ msgstr ""
 msgid "Audit records reflect tool actions reported by connected ShapedPlugin products. To ensure privacy, parameter keys are recorded while parameter values and sensitive payloads are never stored. Records are retained for 90 days."
 msgstr ""
 
-#: assets/admin/App.js:150
-#: assets/admin/DashboardSidebar.js:107
+#: assets/admin/App.js:155
+#: assets/admin/DashboardSidebar.js:58
 msgid "Loading…"
 msgstr ""
 
-#: assets/admin/App.js:208
+#: assets/admin/App.js:233
 msgid "Try a tool needs an application password. Make or paste one in the connect steps; this browser keeps it for a few hours."
 msgstr ""
 
-#: assets/admin/App.js:333
+#: assets/admin/App.js:358
 msgid "Dashboard"
 msgstr ""
 
-#: assets/admin/App.js:334
+#: assets/admin/App.js:359
 msgid "Connections"
 msgstr ""
 
-#: assets/admin/App.js:335
-#: assets/admin/ProductCard.js:138
+#: assets/admin/App.js:360
+#: assets/admin/ProductCard.js:140
 msgid "Tools"
 msgstr ""
 
-#: assets/admin/App.js:336
+#: assets/admin/App.js:361
 msgid "Activity"
 msgstr ""
 
-#: assets/admin/App.js:337
-#: assets/admin/StorePanel.js:866
+#: assets/admin/App.js:362
+#: assets/admin/StorePanel.js:735
 msgid "Settings"
 msgstr ""
 
-#: assets/admin/App.js:341
-#: assets/admin/StorePanel.js:574
+#: assets/admin/App.js:365
 msgid "Products & Store"
 msgstr ""
 
 #. translators: %s: product name.
-#: assets/admin/App.js:407
+#: assets/admin/App.js:431
 #, js-format
 msgid "%s is now available to AI apps."
 msgstr ""
 
 #. translators: %s: product name.
-#: assets/admin/App.js:409
+#: assets/admin/App.js:433
 #, js-format
 msgid "%s is no longer available to AI apps."
 msgstr ""
 
-#: assets/admin/App.js:508
+#: assets/admin/App.js:533
 msgid "AI & MCP Hub sections"
 msgstr ""
 
 #. translators: %d: number of AI apps signed in to this site.
-#: assets/admin/App.js:534
+#: assets/admin/App.js:559
 #, js-format
 msgid "%d app connected"
 msgid_plural "%d apps connected"
 msgstr[0] ""
 msgstr[1] ""
 
-#: assets/admin/App.js:551
+#: assets/admin/App.js:576
+#: assets/admin/StorePanel.js:546
 msgid "Refreshing…"
 msgstr ""
 
-#: assets/admin/App.js:552
-#: assets/admin/App.js:554
-#: assets/admin/StorePanel.js:587
+#: assets/admin/App.js:577
+#: assets/admin/App.js:579
+#: assets/admin/StorePanel.js:549
 msgid "Refresh"
 msgstr ""
 
-#: assets/admin/App.js:607
+#: assets/admin/App.js:649
 msgid "Get more products"
-msgstr ""
-
-#: assets/admin/App.js:647
-msgid "← Back to Dashboard"
 msgstr ""
 
 #: assets/admin/authorize/ConsentScreen.js:70
@@ -911,118 +872,102 @@ msgstr ""
 msgid "Allow"
 msgstr ""
 
-#: assets/admin/ClientPicker.js:36
+#: assets/admin/ClientPicker.js:33
 msgid "Sign in"
 msgstr ""
 
-#: assets/admin/ClientPicker.js:40
+#: assets/admin/ClientPicker.js:37
 msgid "Needs sign-in turned on"
 msgstr ""
 
-#: assets/admin/ClientPicker.js:48
+#: assets/admin/ClientPicker.js:45
 msgid "Paste a command, then sign in"
 msgstr ""
 
-#: assets/admin/ClientPicker.js:52
+#: assets/admin/ClientPicker.js:49
 msgid "Paste a command + password"
 msgstr ""
 
-#: assets/admin/ClientPicker.js:59
+#: assets/admin/ClientPicker.js:56
 msgid "Paste a config, then sign in"
 msgstr ""
 
-#: assets/admin/ClientPicker.js:64
+#: assets/admin/ClientPicker.js:61
 msgid "Paste a config + password"
 msgstr ""
 
-#: assets/admin/ClientPicker.js:128
+#: assets/admin/ClientPicker.js:113
 msgid "Pick the app you use. The badge says how much work it takes."
 msgstr ""
 
-#: assets/admin/ClientPicker.js:134
-msgid "Find an app"
-msgstr ""
-
-#: assets/admin/ClientPicker.js:147
+#: assets/admin/ClientPicker.js:123
 msgid "AI apps"
 msgstr ""
 
-#: assets/admin/ClientPicker.js:177
-msgid "No app matches. Clear the search and pick Other for any app that takes a URL and a header."
-msgstr ""
-
-#. translators: %d: number of AI apps.
-#: assets/admin/ClientPicker.js:192
-#, js-format
-msgid "Show all %d app"
-msgid_plural "Show all %d apps"
-msgstr[0] ""
-msgstr[1] ""
-
 #. translators: 1: product name, 2: tool name, 3: outcome, 4: app name.
-#: assets/admin/ConfirmStep.js:65
+#: assets/admin/ConfirmStep.js:71
 #, js-format
 msgid "%1$s received its first call: %2$s (%3$s) from %4$s."
 msgstr ""
 
 #. translators: 1: product name, 2: tool name, 3: outcome.
-#: assets/admin/ConfirmStep.js:76
+#: assets/admin/ConfirmStep.js:82
 #, js-format
 msgid "%1$s received its first call: %2$s (%3$s)."
 msgstr ""
 
-#: assets/admin/ConfirmStep.js:89
+#: assets/admin/ConfirmStep.js:95
 #: assets/admin/FirstCallCheck.js:96
 msgid "No call arrived in 10 minutes. Check that the app shows the server as connected, then wait again."
 msgstr ""
 
-#: assets/admin/ConfirmStep.js:98
+#: assets/admin/ConfirmStep.js:104
 msgid "Wait again"
 msgstr ""
 
-#: assets/admin/ConfirmStep.js:105
+#: assets/admin/ConfirmStep.js:111
 #: assets/admin/FirstCallCheck.js:71
 msgid "Waiting for the first call…"
 msgstr ""
 
-#: assets/admin/ConfirmStep.js:120
-#: assets/admin/DashboardSidebar.js:49
-#: assets/admin/HostedSetup.js:201
-#: assets/admin/HostedSetup.js:359
+#: assets/admin/ConfirmStep.js:126
+#: assets/admin/HostedSetup.js:309
+#: assets/admin/HostedSetup.js:328
+#: assets/admin/HostedSetup.js:563
 #: assets/admin/PasswordSetup.js:474
 #: assets/admin/PasswordSetup.js:885
-#: assets/admin/ProductCard.js:131
-#: assets/admin/ProductCard.js:213
-#: assets/admin/ProductCard.js:273
+#: assets/admin/ProductCard.js:132
+#: assets/admin/ProductCard.js:216
+#: assets/admin/ProductCard.js:276
 #: assets/admin/SharedProductSettingsTab.js:290
 #: assets/admin/SharedProductSettingsTab.js:467
 msgid "Copied"
 msgstr ""
 
-#: assets/admin/ConfirmStep.js:121
-#: assets/admin/ProductCard.js:209
+#: assets/admin/ConfirmStep.js:127
+#: assets/admin/ProductCard.js:212
 msgid "Copy prompt"
 msgstr ""
 
 #. translators: %s: product name.
-#: assets/admin/ConfirmStep.js:161
+#: assets/admin/ConfirmStep.js:173
 #, js-format
 msgid "%s is connected."
 msgstr ""
 
-#: assets/admin/ConfirmStep.js:170
+#: assets/admin/ConfirmStep.js:182
 msgid "Ask the app the prompt below. Each product turns green when its first call arrives."
 msgstr ""
 
-#: assets/admin/ConfirmStep.js:187
+#: assets/admin/ConfirmStep.js:200
 msgid "Nothing after a minute?"
 msgstr ""
 
-#: assets/admin/ConfirmStep.js:190
+#: assets/admin/ConfirmStep.js:203
 msgid "Back to Test connection"
 msgstr ""
 
-#: assets/admin/ConfirmStep.js:198
+#: assets/admin/ConfirmStep.js:211
 msgid "Open Diagnostics"
 msgstr ""
 
@@ -1172,120 +1117,102 @@ msgstr ""
 msgid "Check that your site is running and that the endpoint URL is accessible from your network."
 msgstr ""
 
-#: assets/admin/ConnectWizard.js:17
+#: assets/admin/ConnectWizard.js:18
 msgid "Choose an app"
 msgstr ""
 
-#: assets/admin/ConnectWizard.js:18
+#: assets/admin/ConnectWizard.js:19
 msgid "Add this site"
 msgstr ""
 
-#: assets/admin/ConnectWizard.js:19
+#: assets/admin/ConnectWizard.js:20
 msgid "Confirm it works"
 msgstr ""
 
-#: assets/admin/ConnectWizard.js:108
+#: assets/admin/ConnectWizard.js:119
 #: assets/admin/PasswordSetup.js:546
 msgid "Turn on a product above to get something to paste."
 msgstr ""
 
-#: assets/admin/ConnectWizard.js:119
+#: assets/admin/ConnectWizard.js:130
 msgid "Tick at least one product."
 msgstr ""
 
 #. translators: %s: AI client name.
-#: assets/admin/ConnectWizard.js:152
+#: assets/admin/ConnectWizard.js:167
 #, js-format
-msgid "Sign-in for %s needs open registration. Turn it on in the OAuth tab, or use the application password below."
+msgid "%s needs one more setting before it can connect in one click. Click Turn it on, then tick “Allow open registration (older apps)”. Or connect with an application password below."
 msgstr ""
 
-#: assets/admin/ConnectWizard.js:175
+#: assets/admin/ConnectWizard.js:182
+msgid "Turn it on"
+msgstr ""
+
+#: assets/admin/ConnectWizard.js:202
 msgid "Use sign-in instead"
 msgstr ""
 
-#: assets/admin/ConnectWizard.js:176
+#: assets/admin/ConnectWizard.js:203
 msgid "Use an application password instead"
 msgstr ""
 
-#: assets/admin/ConnectWizard.js:188
+#: assets/admin/ConnectWizard.js:215
 msgid "Connect your AI app"
 msgstr ""
 
-#: assets/admin/ConnectWizard.js:227
-#: assets/admin/ConnectWizard.js:282
-msgid "← Back"
+#. translators: %s: AI client name.
+#: assets/admin/ConnectWizard.js:252
+#, js-format
+msgid "Add this site to %s"
 msgstr ""
 
-#: assets/admin/ConnectWizard.js:233
+#: assets/admin/ConnectWizard.js:259
 msgid "Products"
 msgstr ""
 
-#: assets/admin/ConnectWizard.js:269
-msgid "Next: confirm it works"
+#: assets/admin/ConnectWizard.js:293
+msgid "Back"
 msgstr ""
 
-#. translators: %s: product name.
-#: assets/admin/DashboardSidebar.js:44
-#, js-format
-msgid "Copy the %s endpoint"
+#: assets/admin/ConnectWizard.js:301
+msgid "I’ve done this — check the connection"
 msgstr ""
 
-#: assets/admin/DashboardSidebar.js:50
-#: assets/admin/DiagnosticsPanel.js:45
-#: assets/admin/HostedSetup.js:205
-#: assets/admin/PasswordSetup.js:886
-#: assets/admin/ProductCard.js:132
-#: assets/admin/ProductCard.js:214
-msgid "Copy"
+#: assets/admin/ConnectWizard.js:318
+msgid "← Back"
 msgstr ""
 
-#: assets/admin/DashboardSidebar.js:113
+#: assets/admin/DashboardSidebar.js:64
 msgid "No calls from AI apps yet."
 msgstr ""
 
 #. translators: 1: product name, 2: outcome, 3: date and time.
-#: assets/admin/DashboardSidebar.js:127
+#: assets/admin/DashboardSidebar.js:78
 #, js-format
 msgid "%1$s · %2$s · %3$s"
 msgstr ""
 
-#: assets/admin/DashboardSidebar.js:143
-msgid "Product endpoints"
-msgstr ""
-
-#: assets/admin/DashboardSidebar.js:156
-msgid "No product is on yet."
-msgstr ""
-
-#. translators: %d: number of products.
-#: assets/admin/DashboardSidebar.js:167
-#, js-format
-msgid "Show all %d product"
-msgid_plural "Show all %d products"
-msgstr[0] ""
-msgstr[1] ""
-
-#: assets/admin/DashboardSidebar.js:181
+#: assets/admin/DashboardSidebar.js:94
 msgid "Recent activity"
 msgstr ""
 
-#: assets/admin/DashboardSidebar.js:190
+#: assets/admin/DashboardSidebar.js:103
 msgid "Open Activity"
 msgstr ""
 
-#: assets/admin/DashboardSidebar.js:197
+#: assets/admin/DashboardSidebar.js:110
 msgid "Help"
 msgstr ""
 
-#: assets/admin/DashboardSidebar.js:202
+#: assets/admin/DashboardSidebar.js:115
 msgid "Diagnostics and troubleshooting"
 msgstr ""
 
-#: assets/admin/DashboardSidebar.js:206
+#: assets/admin/DashboardSidebar.js:119
 msgid "Sign-in and connected apps"
 msgstr ""
 
-#: assets/admin/DashboardSidebar.js:210
+#: assets/admin/DashboardSidebar.js:123
 msgid "Tools and sample prompts"
 msgstr ""
 
@@ -1295,6 +1222,14 @@ msgstr ""
 
 #: assets/admin/DiagnosticsPanel.js:44
 msgid "Copied!"
+msgstr ""
+
+#: assets/admin/DiagnosticsPanel.js:45
+#: assets/admin/HostedSetup.js:329
+#: assets/admin/PasswordSetup.js:886
+#: assets/admin/ProductCard.js:133
+#: assets/admin/ProductCard.js:217
+msgid "Copy"
 msgstr ""
 
 #: assets/admin/DiagnosticsPanel.js:122
@@ -1807,121 +1742,208 @@ msgid ""
 "Thank you."
 msgstr ""
 
-#: assets/admin/HostedSetup.js:20
+#: assets/admin/HostedSetup.js:21
+msgid "Connect to Claude (1-click)"
+msgstr ""
+
+#: assets/admin/HostedSetup.js:22
+msgid "Add to Cursor (1-click)"
+msgstr ""
+
+#: assets/admin/HostedSetup.js:23
+msgid "Install in VS Code (1-click)"
+msgstr ""
+
+#: assets/admin/HostedSetup.js:33
+msgid "Click Continue (if shown), then Add. This site’s approval page opens: click Approve. No password needed."
+msgstr ""
+
+#: assets/admin/HostedSetup.js:37
+msgid "Paste the MCP endpoint URL (below) as the server URL"
+msgstr ""
+
+#: assets/admin/HostedSetup.js:44
+msgid "Go to Customize > Connectors"
+msgstr ""
+
+#: assets/admin/HostedSetup.js:46
+#: assets/admin/HostedSetup.js:65
+msgid "Click + Add, then Add custom connector"
+msgstr ""
+
+#: assets/admin/HostedSetup.js:59
+msgid "In Claude Desktop, go to Customize > Connectors"
+msgstr ""
+
+#: assets/admin/HostedSetup.js:77
+msgid "Click Connect to ChatGPT above"
+msgstr ""
+
+#: assets/admin/HostedSetup.js:79
+msgid "On the Plugins page, click Add (top right), then Add custom MCP server"
+msgstr ""
+
+#: assets/admin/HostedSetup.js:85
+msgid "Enter a name (e.g. \"WordPress\") and paste the MCP endpoint URL (below) as the Server URL"
+msgstr ""
+
+#: assets/admin/HostedSetup.js:92
+msgid "Leave Authentication set to OAuth"
+msgstr ""
+
+#: assets/admin/HostedSetup.js:95
+msgid "Tick \"I understand and want to continue\", then click Create as a plugin"
+msgstr ""
+
+#: assets/admin/HostedSetup.js:101
+msgid "This site’s approval page opens: click Approve, and you are returned to ChatGPT. No password needed."
+msgstr ""
+
+#: assets/admin/HostedSetup.js:107
+msgid "If the tools are not listed yet, open the plugin from the Plugins page and click Refresh"
+msgstr ""
+
+#: assets/admin/HostedSetup.js:118
+msgid "Run the command below in a terminal. It adds the server with no password."
+msgstr ""
+
+#: assets/admin/HostedSetup.js:125
+msgid "In Claude Code, run /mcp, select the server, and choose Authenticate"
+msgstr ""
+
+#: assets/admin/HostedSetup.js:131
+msgid "Approve the sign-in on this site’s page in your browser. No password needed."
+msgstr ""
+
+#: assets/admin/HostedSetup.js:150
 msgid "MCP endpoint asked Claude to sign in"
 msgstr ""
 
-#: assets/admin/HostedSetup.js:24
+#: assets/admin/HostedSetup.js:154
 msgid "Claude read the resource settings"
 msgstr ""
 
-#: assets/admin/HostedSetup.js:28
+#: assets/admin/HostedSetup.js:158
 msgid "Claude read the sign-in settings"
 msgstr ""
 
-#: assets/admin/HostedSetup.js:30
+#: assets/admin/HostedSetup.js:160
 msgid "Claude signed in"
 msgstr ""
 
-#: assets/admin/HostedSetup.js:31
+#: assets/admin/HostedSetup.js:161
 msgid "Claude called a tool"
 msgstr ""
 
-#: assets/admin/HostedSetup.js:145
+#: assets/admin/HostedSetup.js:310
+msgid "Copy URL"
+msgstr ""
+
+#: assets/admin/HostedSetup.js:346
+msgid "This site’s address is local or private. Hosted apps connect from their own servers on the internet, so they can never reach it, even when the discovery test passes in your browser. Connect from a site with a public HTTPS address."
+msgstr ""
+
+#: assets/admin/HostedSetup.js:358
+msgid "Sign-in is off on this site. Turn it on before you connect."
+msgstr ""
+
+#: assets/admin/HostedSetup.js:369
+msgid "Open sign-in settings"
+msgstr ""
+
+#. translators: 1: button label, 2: product name.
+#: assets/admin/HostedSetup.js:391
+#, js-format
+msgid "%1$s: %2$s"
+msgstr ""
+
+#: assets/admin/HostedSetup.js:400
+msgid "Opens the app with this site filled in. Confirm to add it, then approve the sign-in on this site. No password needed."
+msgstr ""
+
+#: assets/admin/HostedSetup.js:416
+msgid "Connect to ChatGPT"
+msgstr ""
+
+#: assets/admin/HostedSetup.js:419
+msgid "Opens ChatGPT’s Plugins page. ChatGPT does not accept a filled-in server, so add it with the steps below."
+msgstr ""
+
+#: assets/admin/HostedSetup.js:443
+msgid "Open Settings"
+msgstr ""
+
+#: assets/admin/HostedSetup.js:457
+msgid "Connection failing?"
+msgstr ""
+
+#: assets/admin/HostedSetup.js:466
+msgid "Last Claude sign-in attempt"
+msgstr ""
+
+#: assets/admin/HostedSetup.js:478
+msgid "Checking…"
+msgstr ""
+
+#: assets/admin/HostedSetup.js:479
+msgid "Check again"
+msgstr ""
+
+#: assets/admin/HostedSetup.js:484
+msgid "No Claude sign-in reached this site in the last 24 hours. Add the URL in Claude, then check again."
+msgstr ""
+
+#: assets/admin/HostedSetup.js:516
+msgid "Not seen"
+msgstr ""
+
+#: assets/admin/HostedSetup.js:533
+msgid "Claude stopped before reading the sign-in settings. This site serves them under /wp-json/, so your host is probably blocking Claude’s sign-in requests (user agent “python-httpx”) on /wp-json/ before they reach WordPress. Send your host the message below."
+msgstr ""
+
+#: assets/admin/HostedSetup.js:537
+msgid "Claude signed in, but its tool calls never reached WordPress. Your host is probably blocking Claude’s tool calls (user agent “Claude-User”). Send your host the message below."
+msgstr ""
+
+#: assets/admin/HostedSetup.js:546
+msgid "Message for your host"
+msgstr ""
+
+#: assets/admin/HostedSetup.js:564
+msgid "Copy message"
+msgstr ""
+
+#: assets/admin/HostedSetup.js:583
 #: assets/admin/OauthPanel.js:582
 msgid "Testing discovery…"
 msgstr ""
 
-#: assets/admin/HostedSetup.js:146
+#: assets/admin/HostedSetup.js:584
 #: assets/admin/OauthPanel.js:586
 msgid "Test discovery"
 msgstr ""
 
-#: assets/admin/HostedSetup.js:162
-msgid "This site’s address is local or private. Hosted apps connect from their own servers on the internet, so they can never reach it, even when the discovery test passes in your browser. Connect from a site with a public HTTPS address."
-msgstr ""
-
-#: assets/admin/HostedSetup.js:174
-msgid "OAuth is off. Turn it on in the OAuth tab before you connect. You can run the discovery test first."
-msgstr ""
-
-#: assets/admin/HostedSetup.js:185
-msgid "Open OAuth settings"
-msgstr ""
-
-#: assets/admin/HostedSetup.js:204
-msgid "Copy URL"
-msgstr ""
-
-#: assets/admin/HostedSetup.js:260
+#: assets/admin/HostedSetup.js:632
 msgid "Discovery passed. If the OAuth tab is waiting for this test, return to it within two minutes."
 msgstr ""
 
-#: assets/admin/HostedSetup.js:270
-msgid "Last Claude sign-in attempt"
+#: assets/admin/HostedSetup.js:642
+msgid "Claude connects from the address range 160.79.104.0/21 with the user agents “python-httpx” (sign-in) and “Claude-User” (tools). A firewall, security plugin or CDN must allow both for /wp-json/."
 msgstr ""
 
-#: assets/admin/HostedSetup.js:282
-msgid "Checking…"
-msgstr ""
-
-#: assets/admin/HostedSetup.js:283
-msgid "Check again"
-msgstr ""
-
-#: assets/admin/HostedSetup.js:288
-msgid "No Claude sign-in reached this site in the last 24 hours. Add the URL in Claude, then check again."
-msgstr ""
-
-#: assets/admin/HostedSetup.js:317
-msgid "Not seen"
-msgstr ""
-
-#: assets/admin/HostedSetup.js:334
-msgid "Claude stopped before reading the sign-in settings. This site serves them under /wp-json/, so your host is probably blocking Claude’s sign-in requests (user agent “python-httpx”) on /wp-json/ before they reach WordPress. Send your host the message below."
-msgstr ""
-
-#: assets/admin/HostedSetup.js:338
-msgid "Claude signed in, but its tool calls never reached WordPress. Your host is probably blocking Claude’s tool calls (user agent “Claude-User”). Send your host the message below."
-msgstr ""
-
-#: assets/admin/HostedSetup.js:347
-msgid "Message for your host"
-msgstr ""
-
-#: assets/admin/HostedSetup.js:360
-msgid "Copy message"
-msgstr ""
-
-#: assets/admin/HostedSetup.js:371
-msgid "Proxy & firewall requirements"
-msgstr ""
-
-#: assets/admin/HostedSetup.js:376
-msgid "Claude connects from the address range 160.79.104.0/21. A firewall or security plugin must allow it."
-msgstr ""
-
-#: assets/admin/HostedSetup.js:384
-msgid "Claude signs in from its servers with the user agent “python-httpx” and calls tools with “Claude-User”. If your host or CDN blocks either one, Claude shows “Couldn’t register with … sign-in service” or “Couldn’t connect”, even though ChatGPT connects. Only your host can lift this: ask them to allow both user agents for /wp-json/."
-msgstr ""
-
-#: assets/admin/HostedSetup.js:391
+#: assets/admin/HostedSetup.js:649
 msgid "A reverse proxy must pass the Authorization header to WordPress, must not replace 401 responses or remove their WWW-Authenticate header, and must not cache /wp-json/ or /.well-known/ answers."
 msgstr ""
 
-#: assets/admin/HostedSetup.js:398
-msgid "If your CDN blocks AI bots, allow the client’s user agent or turn the blocking off for /wp-json/. Sign-in can then succeed while every later call fails before WordPress runs."
-msgstr ""
-
-#: assets/admin/HostedSetup.js:415
+#: assets/admin/HostedSetup.js:664
 msgid "Claude can’t connect?"
 msgstr ""
 
-#: assets/admin/HostedSetup.js:417
+#: assets/admin/HostedSetup.js:669
 msgid "Claude Desktop connects from your own computer with an Application Password, so a host that blocks Claude’s servers does not stop it."
 msgstr ""
 
-#: assets/admin/HostedSetup.js:427
+#: assets/admin/HostedSetup.js:681
 msgid "Set up Claude Desktop"
 msgstr ""
 
@@ -2101,8 +2123,7 @@ msgstr ""
 #: assets/admin/OauthPanel.js:684
 #: assets/admin/OauthPanel.js:1059
 #: assets/admin/PasswordSetup.js:855
-#: assets/admin/StorePanel.js:920
-#: assets/admin/StorePanel.js:976
+#: assets/admin/StorePanel.js:982
 msgid "Cancel"
 msgstr ""
 
@@ -2496,84 +2517,84 @@ msgstr ""
 msgid "New application password"
 msgstr ""
 
-#: assets/admin/ProductCard.js:60
-#: assets/admin/ProductCard.js:174
+#: assets/admin/ProductCard.js:61
+#: assets/admin/ProductCard.js:177
 msgid "Pro"
 msgstr ""
 
-#: assets/admin/ProductCard.js:61
+#: assets/admin/ProductCard.js:62
 msgid "Free"
 msgstr ""
 
 #. translators: %s: product name.
-#: assets/admin/ProductCard.js:75
+#: assets/admin/ProductCard.js:76
 #, js-format
 msgid "Let AI agents use %s"
 msgstr ""
 
-#: assets/admin/ProductCard.js:98
+#: assets/admin/ProductCard.js:99
 msgid "Turn this on in the product's own settings."
 msgstr ""
 
-#: assets/admin/ProductCard.js:112
+#: assets/admin/ProductCard.js:113
 msgid "Endpoint"
 msgstr ""
 
-#: assets/admin/ProductCard.js:119
+#: assets/admin/ProductCard.js:120
 msgid "MCP endpoint address"
 msgstr ""
 
-#: assets/admin/ProductCard.js:149
+#: assets/admin/ProductCard.js:151
 msgid "Hide tools list"
 msgstr ""
 
-#: assets/admin/ProductCard.js:150
+#: assets/admin/ProductCard.js:152
 msgid "View tools & sample prompts"
 msgstr ""
 
 #. translators: %s: product name
-#: assets/admin/ProductCard.js:162
+#: assets/admin/ProductCard.js:165
 #, js-format
 msgid "Available tools for %s"
 msgstr ""
 
-#: assets/admin/ProductCard.js:182
+#: assets/admin/ProductCard.js:185
 msgid "Open this tool in Try a tool"
 msgstr ""
 
-#: assets/admin/ProductCard.js:194
+#: assets/admin/ProductCard.js:197
 msgid "Try in Tester"
 msgstr ""
 
-#: assets/admin/ProductCard.js:200
+#: assets/admin/ProductCard.js:203
 msgid "Example prompts for AI:"
 msgstr ""
 
-#: assets/admin/ProductCard.js:223
+#: assets/admin/ProductCard.js:226
 msgid "Try a starter:"
 msgstr ""
 
-#: assets/admin/ProductCard.js:231
+#: assets/admin/ProductCard.js:234
 msgid "Open this starter in Try a tool"
 msgstr ""
 
-#: assets/admin/ProductCard.js:253
+#: assets/admin/ProductCard.js:256
 msgid "Sample JSON input & expected output"
 msgstr ""
 
-#: assets/admin/ProductCard.js:260
+#: assets/admin/ProductCard.js:263
 msgid "Sample JSON input (for Try a tool):"
 msgstr ""
 
-#: assets/admin/ProductCard.js:265
+#: assets/admin/ProductCard.js:268
 msgid "Copy sample JSON"
 msgstr ""
 
-#: assets/admin/ProductCard.js:274
+#: assets/admin/ProductCard.js:277
 msgid "Copy JSON"
 msgstr ""
 
-#: assets/admin/ProductCard.js:285
+#: assets/admin/ProductCard.js:288
 #: assets/admin/ToolTester.js:417
 msgid "Expected Success Output (HTTP 200)"
 msgstr ""
@@ -2635,7 +2656,7 @@ msgid "MCP Adapter:"
 msgstr ""
 
 #: assets/admin/SharedProductSettingsTab.js:302
-#: assets/admin/StorePanel.js:692
+#: assets/admin/StorePanel.js:328
 msgid "Active"
 msgstr ""
 
@@ -2813,292 +2834,237 @@ msgstr ""
 msgid "Sign-in: the client opens this site’s sign-in and approval page."
 msgstr ""
 
-#: assets/admin/StorePanel.js:54
-msgid "License active"
-msgstr ""
-
-#: assets/admin/StorePanel.js:57
-msgid "License expired"
-msgstr ""
-
-#: assets/admin/StorePanel.js:59
-msgid "License not active"
-msgstr ""
-
-#. translators: %s: version number.
-#: assets/admin/StorePanel.js:74
-#: assets/admin/StorePanel.js:83
-#, js-format
-msgid "v%s"
-msgstr ""
-
-#. translators: %s: installed Pro version number.
-#: assets/admin/StorePanel.js:82
+#. translators: %s: installed version number of the paid edition.
+#: assets/admin/StorePanel.js:75
 #, js-format
 msgid "Pro v%s"
 msgstr ""
 
-#. translators: 1: installed version label, 2: version number of the available update.
-#: assets/admin/StorePanel.js:86
+#. translators: %s: version number.
+#: assets/admin/StorePanel.js:79
 #, js-format
-msgid "%1$s → v%2$s"
+msgid "v%s"
 msgstr ""
 
 #. translators: %d: number of AI tools the product offers.
-#: assets/admin/StorePanel.js:101
+#: assets/admin/StorePanel.js:98
 #, js-format
 msgid "AI tools · %d ›"
 msgstr ""
 
-#: assets/admin/StorePanel.js:102
+#: assets/admin/StorePanel.js:101
 msgid "AI tools · off ›"
 msgstr ""
 
 #. translators: %s: required PHP version.
-#: assets/admin/StorePanel.js:130
+#: assets/admin/StorePanel.js:131
 #, js-format
 msgid "Needs PHP %s"
 msgstr ""
 
 #. translators: %s: required WordPress version.
-#: assets/admin/StorePanel.js:133
+#: assets/admin/StorePanel.js:138
 #, js-format
 msgid "Needs WordPress %s"
 msgstr ""
 
 #. translators: %s: comma-separated names of required plugins that are not active.
-#: assets/admin/StorePanel.js:136
+#: assets/admin/StorePanel.js:145
 #, js-format
 msgid "Needs %s"
 msgstr ""
 
-#: assets/admin/StorePanel.js:145
-msgid "WordPress"
+#: assets/admin/StorePanel.js:324
+msgid "Update available"
 msgstr ""
 
-#: assets/admin/StorePanel.js:146
-msgid "WooCommerce"
+#: assets/admin/StorePanel.js:334
+msgid "Inactive"
 msgstr ""
 
-#: assets/admin/StorePanel.js:146
-msgid "needs the WooCommerce plugin"
+#: assets/admin/StorePanel.js:338
+msgid "Not installed"
 msgstr ""
 
 #. translators: %s: product slug
-#: assets/admin/StorePanel.js:322
-#: assets/admin/StorePanel.js:358
+#: assets/admin/StorePanel.js:396
 #, js-format
 msgid "Successfully installed and activated %s."
 msgstr ""
 
-#: assets/admin/StorePanel.js:337
+#: assets/admin/StorePanel.js:415
 msgid "Product activated successfully."
 msgstr ""
 
 #. translators: %s: beta version
-#: assets/admin/StorePanel.js:384
+#: assets/admin/StorePanel.js:437
 #, js-format
 msgid "Successfully installed %s beta build."
 msgstr ""
 
-#: assets/admin/StorePanel.js:399
+#: assets/admin/StorePanel.js:459
 msgid "Loading catalog…"
 msgstr ""
 
-#: assets/admin/StorePanel.js:577
-msgid "Manage, install, and update official ShapedPlugin tools with cryptographic verification."
+#: assets/admin/StorePanel.js:528
+msgid "Free plugins"
 msgstr ""
 
-#: assets/admin/StorePanel.js:591
-msgid "· built-in list"
+#: assets/admin/StorePanel.js:531
+msgid "Installed from WordPress.org and updated by WordPress, like any plugin."
 msgstr ""
 
-#. translators: %s: when the product list was last synced, for example "5 minutes ago".
-#: assets/admin/StorePanel.js:596
+#: assets/admin/StorePanel.js:547
+msgid "Refresh the list"
+msgstr ""
+
+#. translators: %d: number of plugins in the list.
+#: assets/admin/StorePanel.js:573
 #, js-format
-msgid "· synced %s"
-msgstr ""
+msgid "%d available"
+msgid_plural "%d available"
+msgstr[0] ""
+msgstr[1] ""
 
-#. translators: %d: number of products.
-#: assets/admin/StorePanel.js:618
+#. translators: %d: number of plugins installed on this site.
+#: assets/admin/StorePanel.js:585
 #, js-format
-msgid "All %d"
-msgstr ""
+msgid "%d installed"
+msgid_plural "%d installed"
+msgstr[0] ""
+msgstr[1] ""
 
-#. translators: %d: number of installed products.
-#: assets/admin/StorePanel.js:627
+#. translators: %d: number of plugins with an update.
+#: assets/admin/StorePanel.js:601
 #, js-format
-msgid "Installed %d"
+msgid "%d update"
+msgid_plural "%d updates"
+msgstr[0] ""
+msgstr[1] ""
+
+#: assets/admin/StorePanel.js:621
+msgid "WordPress.org did not answer, so versions are not shown. Refresh to try again."
 msgstr ""
 
-#. translators: %d: number of products with an update.
+#: assets/admin/StorePanel.js:633
+msgid "Plugin"
+msgstr ""
+
 #: assets/admin/StorePanel.js:636
-#, js-format
-msgid "Updates %d"
+msgid "Status"
 msgstr ""
 
-#. translators: %d: number of products with AI tools.
-#: assets/admin/StorePanel.js:645
-#, js-format
-msgid "AI tools %d"
+#: assets/admin/StorePanel.js:639
+msgid "Action"
 msgstr ""
 
-#: assets/admin/StorePanel.js:653
-msgid "Search plugins…"
+#: assets/admin/StorePanel.js:692
+msgid "Installed"
 msgstr ""
 
-#: assets/admin/StorePanel.js:656
-msgid "Search plugins"
-msgstr ""
-
-#: assets/admin/StorePanel.js:662
-msgid "Products list"
-msgstr ""
-
-#: assets/admin/StorePanel.js:665
-msgid "No products found matching your filter."
-msgstr ""
-
-#: assets/admin/StorePanel.js:685
-msgid "Not installed"
-msgstr ""
-
-#: assets/admin/StorePanel.js:689
-msgid "Update available"
-msgstr ""
-
-#: assets/admin/StorePanel.js:695
-msgid "Inactive"
-msgstr ""
-
-#: assets/admin/StorePanel.js:745
+#: assets/admin/StorePanel.js:712
 msgid "Changelog"
 msgstr ""
 
 #. translators: %s: product name.
-#: assets/admin/StorePanel.js:756
-#, js-format
-msgid "Install Pro for %s"
-msgstr ""
-
-#: assets/admin/StorePanel.js:759
-msgid "Install Pro"
-msgstr ""
-
-#. translators: %s: product name.
-#: assets/admin/StorePanel.js:770
-#, js-format
-msgid "Try the beta of %s"
-msgstr ""
-
-#: assets/admin/StorePanel.js:773
-msgid "Try beta"
-msgstr ""
-
-#. translators: %s: product name.
-#: assets/admin/StorePanel.js:784
-#, js-format
-msgid "Set up AI tools for %s"
-msgstr ""
-
-#: assets/admin/StorePanel.js:794
-msgid "AI tools included"
-msgstr ""
-
-#: assets/admin/StorePanel.js:801
-msgid "AI tools after update"
-msgstr ""
-
-#. translators: %s: product name.
-#: assets/admin/StorePanel.js:820
-#, js-format
-msgid "View updates for %s"
-msgstr ""
-
-#: assets/admin/StorePanel.js:822
-msgid "View updates"
-msgstr ""
-
-#. translators: %s: product name.
-#: assets/admin/StorePanel.js:830
-#: assets/admin/StorePanel.js:887
-#, js-format
-msgid "Install %s"
-msgstr ""
-
-#: assets/admin/StorePanel.js:834
-msgid "Installing…"
-msgstr ""
-
-#: assets/admin/StorePanel.js:834
-msgid "Install"
-msgstr ""
-
-#. translators: %s: product name.
-#: assets/admin/StorePanel.js:842
-#, js-format
-msgid "Activate %s"
-msgstr ""
-
-#: assets/admin/StorePanel.js:846
-msgid "Activating…"
-msgstr ""
-
-#: assets/admin/StorePanel.js:846
-msgid "Activate"
-msgstr ""
-
-#. translators: %s: product name.
-#: assets/admin/StorePanel.js:854
-#, js-format
-msgid "Manage %s on the Plugins screen"
-msgstr ""
-
-#: assets/admin/StorePanel.js:856
-msgid "Plugins"
-msgstr ""
-
-#. translators: %s: product name.
-#: assets/admin/StorePanel.js:864
+#: assets/admin/StorePanel.js:728
 #, js-format
 msgid "Settings for %s"
 msgstr ""
 
-#: assets/admin/StorePanel.js:890
-msgid "Paste your license key to verify and install your Pro plugin over secure HTTPS directly from ShapedPlugin."
+#. translators: %s: product name.
+#: assets/admin/StorePanel.js:747
+#, js-format
+msgid "Try the beta of %s"
 msgstr ""
 
-#: assets/admin/StorePanel.js:895
-msgid "License Key"
+#: assets/admin/StorePanel.js:759
+msgid "Try beta"
 msgstr ""
 
-#: assets/admin/StorePanel.js:928
-msgid "Verifying & Installing…"
+#. translators: %s: product name.
+#: assets/admin/StorePanel.js:774
+#, js-format
+msgid "Set up AI tools for %s"
 msgstr ""
 
-#: assets/admin/StorePanel.js:928
-msgid "Verify & Install"
+#: assets/admin/StorePanel.js:789
+msgid "AI tools included"
+msgstr ""
+
+#: assets/admin/StorePanel.js:798
+msgid "AI tools after update"
+msgstr ""
+
+#. translators: 1: product name, 2: version number.
+#: assets/admin/StorePanel.js:824
+#, js-format
+msgid "Update %1$s to %2$s"
+msgstr ""
+
+#. translators: %s: version number of the update.
+#: assets/admin/StorePanel.js:835
+#, js-format
+msgid "Update to %s"
+msgstr ""
+
+#: assets/admin/StorePanel.js:841
+msgid "Update"
+msgstr ""
+
+#. translators: %s: product name.
+#: assets/admin/StorePanel.js:856
+#, js-format
+msgid "Install %s"
+msgstr ""
+
+#: assets/admin/StorePanel.js:871
+msgid "Installing…"
+msgstr ""
+
+#: assets/admin/StorePanel.js:875
+msgid "Install"
+msgstr ""
+
+#. translators: %s: product name.
+#: assets/admin/StorePanel.js:892
+#, js-format
+msgid "Activate %s"
+msgstr ""
+
+#: assets/admin/StorePanel.js:904
+msgid "Activating…"
+msgstr ""
+
+#: assets/admin/StorePanel.js:908
+msgid "Activate"
+msgstr ""
+
+#. translators: %s: product name.
+#: assets/admin/StorePanel.js:923
+#, js-format
+msgid "Manage %s on the Plugins screen"
+msgstr ""
+
+#: assets/admin/StorePanel.js:930
+msgid "Plugins"
 msgstr ""
 
 #. translators: %s: beta version number.
-#: assets/admin/StorePanel.js:942
+#: assets/admin/StorePanel.js:956
 #, js-format
 msgid "Install Beta: %s"
 msgstr ""
 
-#: assets/admin/StorePanel.js:945
+#: assets/admin/StorePanel.js:961
 msgid "Beta versions contain early preview features. They are strictly excluded from automated WordPress background updates. Note: database downgrades to older versions are not supported."
 msgstr ""
 
-#: assets/admin/StorePanel.js:951
-msgid "Pro License Key"
-msgstr ""
-
-#: assets/admin/StorePanel.js:984
+#: assets/admin/StorePanel.js:991
 msgid "Installing Beta…"
 msgstr ""
 
-#: assets/admin/StorePanel.js:984
+#: assets/admin/StorePanel.js:992
 msgid "I Understand, Install Beta"
 msgstr ""
 

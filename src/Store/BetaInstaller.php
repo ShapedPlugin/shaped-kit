@@ -3,7 +3,7 @@
  * Safe Beta Lifecycle Engine for Shaped Kit Store Track (Phase S3).
  *
  * Implements:
- * - One-time opt-in manual beta installation.
+ * - One-time opt-in manual beta installation of a free plugin, from the signed catalog's `beta_url`.
  * - Strict No-Downgrade Barrier (SE15): Blocks installation if current installed version >= target beta.
  * - Core Update Isolation (SE14): Guarantees that beta versions are NEVER injected into WordPress's
  *   `update_plugins` transient, preventing automated background update bleeding.
@@ -30,14 +30,13 @@ defined( 'ABSPATH' ) || exit;
 class BetaInstaller {
 
 	/**
-	 * Installs a beta version of a Free or Pro product with strict rollback/downgrade protection.
+	 * Installs a free plugin's beta with strict rollback/downgrade protection.
 	 *
-	 * @param string      $slug        Product slug (e.g. 'location-weather' or 'location-weather-pro').
-	 * @param string|null $license_key Optional license key if installing a Pro beta.
-	 * @param bool        $activate    Whether to activate upon installation.
+	 * @param string $slug     Product slug (e.g. 'location-weather').
+	 * @param bool   $activate Whether to activate upon installation.
 	 * @return array|\WP_Error
 	 */
-	public static function install_beta( $slug, $license_key = null, $activate = true ) {
+	public static function install_beta( $slug, $activate = true ) {
 		$start_time = microtime( true );
 
 		// Never overwrite running Kit code mid-request with a beta package.
@@ -67,7 +66,7 @@ class BetaInstaller {
 
 		$matched = null;
 		foreach ( $catalog['products'] as $item ) {
-			if ( $item['slug'] === $slug ) {
+			if ( $item['slug'] === $slug && 'free' === $item['edition'] ) {
 				$matched = $item;
 				break;
 			}
@@ -92,24 +91,7 @@ class BetaInstaller {
 			return $downgrade;
 		}
 
-		// Resolve beta package URL.
-		$package_url = null;
-		if ( 'free' === $matched['edition'] ) {
-			$package_url = ! empty( $matched['beta_url'] ) ? $matched['beta_url'] : null;
-		} else {
-			// Pro edition: fetch beta package via the licensing store with beta: 1 (Q15).
-			$version_info = EddBridge::get_version( $matched, (string) $license_key, true );
-			if ( is_wp_error( $version_info ) ) {
-				self::log_telemetry( $slug, 'error', $start_time, $version_info->get_error_code() );
-				return $version_info;
-			}
-			$version_mismatch = Installer::refuse_version_mismatch( $version_info['new_version'], $beta_version );
-			if ( is_wp_error( $version_mismatch ) ) {
-				self::log_telemetry( $slug, 'error', $start_time, $version_mismatch->get_error_code() );
-				return $version_mismatch;
-			}
-			$package_url = $version_info['package_url'];
-		}
+		$package_url = ! empty( $matched['beta_url'] ) ? $matched['beta_url'] : null;
 
 		if ( empty( $package_url ) ) {
 			self::log_telemetry( $slug, 'error', $start_time, 'beta_url_missing' );

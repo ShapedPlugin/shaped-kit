@@ -1,17 +1,16 @@
 import { useCallback, useEffect, useRef, useState } from '@wordpress/element';
-import { __, sprintf } from '@wordpress/i18n';
+import { __, _n, sprintf } from '@wordpress/i18n';
 import {
 	activateProduct,
 	describeError,
 	fetchStoreCatalog,
 	installBetaProduct,
 	installFreeProduct,
-	installProProduct,
 } from './api';
 import { useToast } from './Toast';
 
 /**
- * Get two-letter initials from a product name.
+ * Get two-letter initials from a product name, for a row without an icon.
  *
  * @param {string} name Product name.
  * @return {string} 2-letter uppercase initials.
@@ -20,7 +19,10 @@ const getInitials = ( name ) => {
 	if ( ! name || typeof name !== 'string' ) {
 		return 'SP';
 	}
-	const words = name.replace( /[^a-zA-Z0-9\s]/g, '' ).split( /\s+/ ).filter( Boolean );
+	const words = name
+		.replace( /[^a-zA-Z0-9\s]/g, '' )
+		.split( /\s+/ )
+		.filter( Boolean );
 
 	// One CamelCase word gives its first two capitals: ShapedCart → SC. A one-word name with one capital (Styble) gives S.
 	if ( words.length === 1 ) {
@@ -40,53 +42,46 @@ const getInitials = ( name ) => {
 };
 
 /**
- * What the facts line says about an installed Pro's license. It states the status and never the key:
- * the server does not send the key, not even masked (PRD §4.1, E55).
+ * A plugin icon, accepted only from the wordpress.org asset host. The server keeps no other (`WpOrgVersions`); this is
+ * the second check, so an image is never loaded from anywhere else.
  *
- * @param {Object} pro The Pro catalog entry, with `has_license` and `license_status` from the server.
- * @return {string} "License active", "License expired" or "License not active".
+ * @param {*} url Candidate icon URL.
+ * @return {string} The URL, or an empty string.
  */
-const licenseIsActive = ( pro ) =>
-	Boolean( pro?.has_license && pro.license_status === 'valid' );
-
-const licenseLabel = ( pro ) => {
-	if ( licenseIsActive( pro ) ) {
-		return __( 'License active', 'shaped-kit' );
-	}
-	if ( pro?.has_license && pro.license_status === 'expired' ) {
-		return __( 'License expired', 'shaped-kit' );
-	}
-	return __( 'License not active', 'shaped-kit' );
-};
+const safeIcon = ( url ) =>
+	typeof url === 'string' && /^https:\/\/ps\.w\.org\/[a-z0-9-]+\//.test( url )
+		? url
+		: '';
 
 /**
- * The one version shown on a row. The Pro's version when the Pro is installed (the Free is inert then),
- * otherwise the installed version, otherwise the version a click would install. A pending update adds the
- * version it would move to.
+ * The version chip: the installed version (the paid edition's when one is installed), otherwise the version an
+ * install would bring, if wordpress.org named one.
  *
  * @param {Object} item A product family as built in StorePanel.
- * @return {string} For example "Pro v3.5.0", "v3.0.7" or "v3.0.0 → v3.1.0".
+ * @return {string} For example "v3.0.7", "Pro v3.5.0", or empty.
  */
 const versionLabel = ( item ) => {
 	const rep = item.representative;
+	const version = item.isInstalled
+		? rep.active_version || ''
+		: rep.stable_version || '';
 
-	if ( ! item.isInstalled ) {
-		return sprintf( /* translators: %s: version number. */ __( 'v%s', 'shaped-kit' ), rep.stable_version );
+	if ( ! version ) {
+		return '';
 	}
-
-	const installed = item.isProInstalled
-		? item.pro.active_version
-		: item.free?.active_version || rep.active_version;
-	const current = installed || rep.stable_version;
-	const base = item.isProInstalled
-		? sprintf( /* translators: %s: installed Pro version number. */ __( 'Pro v%s', 'shaped-kit' ), current )
-		: sprintf( /* translators: %s: version number. */ __( 'v%s', 'shaped-kit' ), current );
-
-	if ( item.hasUpdate && item.updateVersion && item.updateVersion !== current ) {
-		return sprintf( /* translators: 1: installed version label, 2: version number of the available update. */ __( '%1$s → v%2$s', 'shaped-kit' ), base, item.updateVersion );
-	}
-
-	return base;
+	return item.isProInstalled
+		? sprintf(
+				/* translators: %s: installed version number of the paid edition. */
+				__( 'Pro v%s', 'shaped-kit' ),
+				version
+		  )
+		: sprintf(
+				/* translators: %s: version number. */ __(
+					'v%s',
+					'shaped-kit'
+				),
+				version
+		  );
 };
 
 /**
@@ -98,7 +93,11 @@ const versionLabel = ( item ) => {
  */
 const aiToolsLabel = ( item ) =>
 	item.mcpEnabled
-		? sprintf( /* translators: %d: number of AI tools the product offers. */ __( 'AI tools · %d ›', 'shaped-kit' ), item.mcpCount )
+		? sprintf(
+				/* translators: %d: number of AI tools the product offers. */
+				__( 'AI tools · %d ›', 'shaped-kit' ),
+				item.mcpCount
+		  )
 		: __( 'AI tools · off ›', 'shaped-kit' );
 
 /**
@@ -127,38 +126,42 @@ const safeAdminPath = ( path ) =>
  */
 const blockerLabel = ( rep, isInstalled ) => {
 	if ( ! isInstalled && rep.needs_php ) {
-		return sprintf( /* translators: %s: required PHP version. */ __( 'Needs PHP %s', 'shaped-kit' ), rep.needs_php );
+		return sprintf(
+			/* translators: %s: required PHP version. */
+			__( 'Needs PHP %s', 'shaped-kit' ),
+			rep.needs_php
+		);
 	}
 	if ( ! isInstalled && rep.needs_wp ) {
-		return sprintf( /* translators: %s: required WordPress version. */ __( 'Needs WordPress %s', 'shaped-kit' ), rep.needs_wp );
+		return sprintf(
+			/* translators: %s: required WordPress version. */
+			__( 'Needs WordPress %s', 'shaped-kit' ),
+			rep.needs_wp
+		);
 	}
 	if ( Array.isArray( rep.unmet_plugins ) && rep.unmet_plugins.length ) {
-		return sprintf( /* translators: %s: comma-separated names of required plugins that are not active. */ __( 'Needs %s', 'shaped-kit' ), rep.unmet_plugins.join( ', ' ) );
+		return sprintf(
+			/* translators: %s: comma-separated names of required plugins that are not active. */
+			__( 'Needs %s', 'shaped-kit' ),
+			rep.unmet_plugins.join( ', ' )
+		);
 	}
 	return '';
 };
 
-/**
- * The two groups of the list. A plugin is in the e-commerce group when the catalog says it needs the e-commerce plugin.
- */
-const GROUPS = [
-	{ key: 'wordpress', title: __( 'WordPress', 'shaped-kit' ), note: '' },
-	{ key: 'woocommerce', title: __( 'WooCommerce', 'shaped-kit' ), note: __( 'needs the WooCommerce plugin', 'shaped-kit' ) },
-];
-
-const FOCUSABLE = 'a[href], button:not([disabled]), input:not([disabled]), select, textarea, [tabindex]:not([tabindex="-1"])';
+const FOCUSABLE =
+	'a[href], button:not([disabled]), input:not([disabled]), select, textarea, [tabindex]:not([tabindex="-1"])';
 
 /**
  * A dialog over the page. It moves focus in when it opens, keeps Tab inside it, closes on Escape (unless
  * `onClose` is null, for example while an install runs), and puts focus back where it was when it closes.
  *
- * @param {Object}      props
- * @param {string}      props.titleId  Id of the heading that names the dialog.
- * @param {string}      props.width    CSS width of the dialog.
- * @param {Function|null} props.onClose Called on Escape, or null to ignore Escape.
- * @param {*}           props.children The dialog's content, starting with the heading.
+ * @param {Object}        props
+ * @param {string}        props.titleId  Id of the heading that names the dialog.
+ * @param {Function|null} props.onClose  Called on Escape, or null to ignore Escape.
+ * @param {*}             props.children The dialog's content, starting with the heading.
  */
-const Modal = ( { titleId, width, onClose, children } ) => {
+const Modal = ( { titleId, onClose, children } ) => {
 	const dialogRef = useRef( null );
 	const onCloseRef = useRef( onClose );
 	onCloseRef.current = onClose;
@@ -195,7 +198,10 @@ const Modal = ( { titleId, width, onClose, children } ) => {
 			if ( event.shiftKey && document.activeElement === firstItem ) {
 				event.preventDefault();
 				lastItem.focus();
-			} else if ( ! event.shiftKey && document.activeElement === lastItem ) {
+			} else if (
+				! event.shiftKey &&
+				document.activeElement === lastItem
+			) {
 				event.preventDefault();
 				firstItem.focus();
 			}
@@ -211,32 +217,13 @@ const Modal = ( { titleId, width, onClose, children } ) => {
 	}, [] );
 
 	return (
-		<div
-			className="shaped-kit-modal-backdrop"
-			style={ {
-				position: 'fixed',
-				inset: 0,
-				background: 'rgba(0,0,0,0.6)',
-				display: 'flex',
-				alignItems: 'center',
-				justifyContent: 'center',
-				zIndex: 100000,
-			} }
-		>
+		<div className="shaped-kit-modal-backdrop">
 			<div
 				ref={ dialogRef }
 				className="shaped-kit-modal"
 				role="dialog"
 				aria-modal="true"
 				aria-labelledby={ titleId }
-				style={ {
-					background: '#fff',
-					borderRadius: '8px',
-					width,
-					maxWidth: '90vw',
-					padding: '24px',
-					boxShadow: '0 4px 16px rgba(0,0,0,0.2)',
-				} }
 			>
 				{ children }
 			</div>
@@ -245,16 +232,116 @@ const Modal = ( { titleId, width, onClose, children } ) => {
 };
 
 /**
- * Products & Store Hub panel (Phase H1).
+ * One product family: the free plugin, and the paid edition the server found installed beside it (`detected`).
+ * The Store offers free plugins only; a paid edition is shown so the free one is not offered beside it.
  *
- * Features:
- * - Clean row-based layout (divided by hairline borders, no heavy cards).
- * - Unified single row per product family (Free and Pro consolidated).
- * - Filter tabs: All, Installed, Updates, AI tools.
- * - Search query filtering across name, description, and slug.
- * - Live status indicators with status dots (Active, Inactive, Not installed, Update available).
- * - Action buttons: Install, Activate, Settings, View updates.
- * - Modal workflows for Pro license install and Beta opt-in testing.
+ * @param {Object} group `{ family, free, pro }`.
+ * @return {Object} What a row needs.
+ */
+const toFamily = ( { family, free, pro } ) => {
+	const isProInstalled = Boolean( pro && pro.installed );
+	const representative = isProInstalled ? pro : free || pro;
+	const isInstalled = isProInstalled || Boolean( free && free.installed );
+	const isActive =
+		Boolean( pro && pro.active ) || Boolean( free && free.active );
+
+	// An update to either edition counts (a paid edition needs its free plugin current). The version named is the one
+	// of the edition the row shows: the paid one's when it is installed, never the free one's then.
+	const hasUpdate = Boolean(
+		( isProInstalled && pro.has_update ) ||
+			( free && free.installed && free.has_update )
+	);
+	const shown = isProInstalled ? pro : free;
+	const updateVersion = ( shown?.has_update && shown.update_version ) || '';
+
+	const hasMcp = Boolean( free?.mcp_active || pro?.mcp_active );
+	const mcpEnabled = Boolean( free?.mcp_enabled || pro?.mcp_enabled );
+	const mcpCount = pro?.mcp_tools_count || free?.mcp_tools_count || 0;
+
+	// A beta only for the free plugin, and only when the server says it is newer than what is installed.
+	const betaProduct =
+		! isProInstalled && free && free.beta_newer ? free : null;
+
+	// AI tools: live from the registry, promised by the catalog for a plugin not installed, or only after an update.
+	let aiKind = '';
+	if ( hasMcp ) {
+		aiKind = 'live';
+	} else if ( free?.mcp_available || pro?.mcp_available ) {
+		aiKind = 'available';
+	} else if ( free?.mcp_after_update || pro?.mcp_after_update ) {
+		aiKind = 'after_update';
+	}
+
+	// The changelog the catalog names, else the free plugin's wordpress.org page. https only. None for a paid edition:
+	// the free plugin's page is not its changelog.
+	const named = free?.changelog_url || '';
+	let changelogUrl = '';
+	if ( ! isProInstalled && free ) {
+		changelogUrl = /^https:\/\//.test( named )
+			? named
+			: `https://wordpress.org/plugins/${ free.slug }/#developers`;
+	}
+
+	// A paid edition has no settings page of its own here, and the free plugin's page is not its page: the free one
+	// stands down while the paid one runs, and its page then answers 403.
+	const settingsPath = isProInstalled
+		? ''
+		: safeAdminPath( free?.settings_path );
+
+	return {
+		family,
+		free,
+		representative,
+		isInstalled,
+		isActive,
+		isProInstalled,
+		hasUpdate,
+		updateVersion,
+		mcpEnabled,
+		mcpCount,
+		betaProduct,
+		settingsPath,
+		blocker: blockerLabel( representative, isInstalled ),
+		priority: Number.isFinite( representative.priority )
+			? representative.priority
+			: 1000,
+		aiKind,
+		changelogUrl,
+		icon: safeIcon( free?.icon ),
+	};
+};
+
+/**
+ * The status cell: a dot and a word.
+ *
+ * @param {Object} item A product family.
+ * @return {{dot: string, text: string}} Dot class and label.
+ */
+const statusOf = ( item ) => {
+	if ( item.hasUpdate ) {
+		return {
+			dot: 'dot-update',
+			text: __( 'Update available', 'shaped-kit' ),
+		};
+	}
+	if ( item.isActive ) {
+		return { dot: 'dot-active', text: __( 'Active', 'shaped-kit' ) };
+	}
+	if ( item.blocker ) {
+		return { dot: 'dot-needs', text: item.blocker };
+	}
+	if ( item.isInstalled ) {
+		return { dot: 'dot-inactive', text: __( 'Inactive', 'shaped-kit' ) };
+	}
+	return {
+		dot: 'dot-not-installed',
+		text: __( 'Not installed', 'shaped-kit' ),
+	};
+};
+
+/**
+ * Products & Store: ShapedPlugin's free plugins from WordPress.org, in one table of plugin, status and action.
+ * Installs come from wordpress.org; updates are WordPress's own (Dashboard → Updates).
  */
 const StorePanel = () => {
 	const [ catalog, setCatalog ] = useState( null );
@@ -262,56 +349,43 @@ const StorePanel = () => {
 	const { toast } = useToast();
 	// A list that never loaded is said in the panel; later results are toasts (UI plan section 6a).
 	const [ error, setError ] = useState( '' );
-	// A failed install from a modal is said in the modal: the backdrop covers the panel and the toasts.
+	// A failed beta install is said in the dialog: the backdrop covers the panel and the toasts.
 	const [ modalError, setModalError ] = useState( '' );
 	const hasCatalog = useRef( false );
 	const [ busySlug, setBusySlug ] = useState( '' );
-
-	// Active tab: 'all' | 'installed' | 'updates' | 'ai_tools'
-	const [ activeTab, setActiveTab ] = useState( 'all' );
-	const [ searchQuery, setSearchQuery ] = useState( '' );
-
-	// Modals
-	const [ proModalProduct, setProModalProduct ] = useState( null );
-	const [ licenseKeyInput, setLicenseKeyInput ] = useState( '' );
 	const [ betaModalProduct, setBetaModalProduct ] = useState( null );
-	const [ betaLicenseInput, setBetaLicenseInput ] = useState( '' );
 
-	const loadCatalog = useCallback( ( refresh = false ) => {
-		setLoading( true );
-		setError( '' );
-		return fetchStoreCatalog( refresh )
-			.then( ( data ) => {
-				hasCatalog.current = true;
-				setCatalog( data );
-			} )
-			.catch( ( err ) => {
-				if ( hasCatalog.current ) {
-					toast.error( describeError( err ) );
-					return;
-				}
-				setError( describeError( err ) );
-			} )
-			.finally( () => setLoading( false ) );
-	}, [ toast ] );
+	const loadCatalog = useCallback(
+		( refresh = false ) => {
+			setLoading( true );
+			setError( '' );
+			return fetchStoreCatalog( refresh )
+				.then( ( data ) => {
+					hasCatalog.current = true;
+					setCatalog( data );
+				} )
+				.catch( ( err ) => {
+					if ( hasCatalog.current ) {
+						toast.error( describeError( err ) );
+						return;
+					}
+					setError( describeError( err ) );
+				} )
+				.finally( () => setLoading( false ) );
+		},
+		[ toast ]
+	);
 
 	useEffect( () => {
 		loadCatalog();
 	}, [ loadCatalog ] );
 
-	const closeProModal = () => {
-		setProModalProduct( null );
-		setLicenseKeyInput( '' );
-		setModalError( '' );
-	};
-
 	const closeBetaModal = () => {
 		setBetaModalProduct( null );
-		setBetaLicenseInput( '' );
 		setModalError( '' );
 	};
 
-	const handleInstallFree = ( slug ) => {
+	const handleInstall = ( slug ) => {
 		setBusySlug( slug );
 
 		installFreeProduct( slug )
@@ -319,7 +393,10 @@ const StorePanel = () => {
 				toast.success(
 					sprintf(
 						/* translators: %s: product slug */
-						__( 'Successfully installed and activated %s.', 'shaped-kit' ),
+						__(
+							'Successfully installed and activated %s.',
+							'shaped-kit'
+						),
 						res.slug || slug
 					)
 				);
@@ -334,36 +411,12 @@ const StorePanel = () => {
 
 		activateProduct( slug )
 			.then( () => {
-				toast.success( __( 'Product activated successfully.', 'shaped-kit' ) );
+				toast.success(
+					__( 'Product activated successfully.', 'shaped-kit' )
+				);
 				return loadCatalog( true );
 			} )
 			.catch( ( err ) => toast.error( describeError( err ) ) )
-			.finally( () => setBusySlug( '' ) );
-	};
-
-	const handleConfirmProInstall = () => {
-		if ( ! proModalProduct || ! licenseKeyInput.trim() ) {
-			return;
-		}
-
-		const slug = proModalProduct.slug;
-		setBusySlug( slug );
-		setModalError( '' );
-
-		installProProduct( slug, licenseKeyInput.trim() )
-			.then( ( res ) => {
-				toast.success(
-					sprintf(
-						/* translators: %s: product slug */
-						__( 'Successfully installed and activated %s.', 'shaped-kit' ),
-						res.slug || slug
-					)
-				);
-				setProModalProduct( null );
-				setLicenseKeyInput( '' );
-				return loadCatalog( true );
-			} )
-			.catch( ( err ) => setModalError( describeError( err ) ) )
 			.finally( () => setBusySlug( '' ) );
 	};
 
@@ -376,17 +429,19 @@ const StorePanel = () => {
 		setBusySlug( slug );
 		setModalError( '' );
 
-		installBetaProduct( slug, betaLicenseInput.trim() )
+		installBetaProduct( slug )
 			.then( ( res ) => {
 				toast.success(
 					sprintf(
 						/* translators: %s: beta version */
-						__( 'Successfully installed %s beta build.', 'shaped-kit' ),
+						__(
+							'Successfully installed %s beta build.',
+							'shaped-kit'
+						),
 						res.beta_version || ''
 					)
 				);
 				setBetaModalProduct( null );
-				setBetaLicenseInput( '' );
 				return loadCatalog( true );
 			} )
 			.catch( ( err ) => setModalError( describeError( err ) ) )
@@ -395,579 +450,530 @@ const StorePanel = () => {
 
 	if ( loading && ! catalog ) {
 		return (
-			<div className="shaped-kit-store-skeleton" aria-busy="true">
-				<span className="screen-reader-text">{ __( 'Loading catalog…', 'shaped-kit' ) }</span>
-				<div className="shaped-kit-skeleton-line is-title" aria-hidden="true" />
-				<div className="shaped-kit-skeleton-line is-wide" aria-hidden="true" />
-				<div className="shaped-kit-store-skeleton-toolbar" aria-hidden="true">
-					<span />
-					<span />
-					<span />
-					<span />
-					<span className="is-search" />
+			// The real panel's frame, header and rows, so the list replaces it without a jump.
+			<div
+				className="shaped-kit-plugins-hub shaped-kit-store-skeleton"
+				aria-busy="true"
+			>
+				<span className="screen-reader-text">
+					{ __( 'Loading catalog…', 'shaped-kit' ) }
+				</span>
+				<div className="shaped-kit-plugins-header" aria-hidden="true">
+					<div className="shaped-kit-store-skeleton-heading">
+						<span className="is-eyebrow" />
+						<span className="is-title" />
+						<span className="is-subtitle" />
+					</div>
+					<div className="shaped-kit-store-skeleton-pills">
+						<span />
+						<span />
+						<span />
+					</div>
 				</div>
-				<div className="shaped-kit-store-skeleton-rows" aria-hidden="true">
-					<span />
-					<span />
-					<span />
+				<div
+					className="shaped-kit-store-skeleton-rows"
+					aria-hidden="true"
+				>
+					<span className="is-head" />
+					{ [ 1, 2, 3, 4 ].map( ( row ) => (
+						<div
+							key={ row }
+							className="shaped-kit-store-skeleton-row"
+						>
+							<span className="is-icon" />
+							<div className="is-text">
+								<span className="is-name" />
+								<span className="is-desc" />
+							</div>
+							<span className="is-status" />
+							<span className="is-action" />
+						</div>
+					) ) }
 				</div>
 			</div>
 		);
 	}
 
-	const allRawProducts = catalog?.products || [];
-
-	// Group raw products by product_family
-	const familyMap = {};
-	allRawProducts.forEach( ( p ) => {
-		const familyKey = p.product_family || p.slug;
-		if ( ! familyMap[ familyKey ] ) {
-			familyMap[ familyKey ] = {
-				family: familyKey,
-				free: null,
-				pro: null,
-			};
-		}
-		if ( p.edition === 'pro' ) {
-			familyMap[ familyKey ].pro = p;
-		} else {
-			familyMap[ familyKey ].free = p;
-		}
+	// One row per product family: the free plugin, with a paid edition found installed beside it.
+	const groups = {};
+	( catalog?.products || [] ).forEach( ( p ) => {
+		const key = p.product_family || p.slug;
+		groups[ key ] = groups[ key ] || { family: key, free: null, pro: null };
+		groups[ key ][ p.edition === 'pro' ? 'pro' : 'free' ] = p;
 	} );
 
-	const families = Object.values( familyMap ).map( ( group ) => {
-		const free = group.free;
-		const pro = group.pro;
+	// Plugins with AI tools first, then the catalog's priority, then the name.
+	const rows = Object.values( groups )
+		.map( toFamily )
+		.sort(
+			( a, b ) =>
+				( a.aiKind ? 0 : 1 ) - ( b.aiKind ? 0 : 1 ) ||
+				a.priority - b.priority ||
+				( a.representative.name || '' ).localeCompare(
+					b.representative.name || ''
+				)
+		);
 
-		const isProInstalled = Boolean( pro && pro.installed );
-		const isProActive = Boolean( pro && pro.active );
-		const isFreeInstalled = Boolean( free && free.installed );
-		const isFreeActive = Boolean( free && free.active );
-
-		// The representative entry reflects Pro when Pro is installed; otherwise Free
-		const representative = ( isProInstalled && pro ) ? pro : ( free || pro );
-		const isInstalled = isProInstalled || isFreeInstalled;
-		const isActive = isProActive || isFreeActive;
-
-		// An update to either edition counts (a Pro needs its Free installed and current). The version shown is the one
-		// of the edition the row shows: the Pro's when a Pro is installed, never the Free's.
-		const hasUpdate = Boolean( ( isProInstalled && pro?.has_update ) || ( isFreeInstalled && free?.has_update ) );
-		const updateVersion = ( isProInstalled ? pro?.update_version : isFreeInstalled && free?.update_version ) || representative.stable_version;
-
-		const hasMcp = Boolean( ( free && free.mcp_active ) || ( pro && pro.mcp_active ) );
-		const mcpEnabled = Boolean( ( free && free.mcp_enabled ) || ( pro && pro.mcp_enabled ) );
-		const mcpCount = ( pro && pro.mcp_tools_count ) || ( free && free.mcp_tools_count ) || 0;
-
-		// A beta is offered for the edition that is in use: the Pro when it is installed (the Free is inert then),
-		// otherwise the Free. Only when the server says it is newer than what is installed (`beta_newer`).
-		// A Pro the site has but the catalog does not describe: shown as installed, with no license, link or action
-		// of its own (the server adds it, flagged `detected`).
-		const isDetectedPro = Boolean( isProInstalled && pro.detected );
-		const betaCandidate = isProInstalled ? pro : ( free || pro );
-		const betaProduct = betaCandidate && betaCandidate.beta_newer ? betaCandidate : null;
-
-		// What blocks installing or activating it, and which group it belongs to.
-		const blocker = blockerLabel( representative, isInstalled );
-		const requires = [ ...( free?.requires_plugins || [] ), ...( pro?.requires_plugins || [] ) ];
-		const listGroup = requires.includes( 'woocommerce' ) ? 'woocommerce' : 'wordpress';
-		const priority = [ free?.priority, pro?.priority ].find( ( n ) => Number.isFinite( n ) ) ?? 1000;
-
-		// AI tools: live from the registry, promised by the catalog for a plugin not installed, or only after an update.
-		let aiKind = '';
-		if ( hasMcp ) {
-			aiKind = 'live';
-		} else if ( ( free && free.mcp_available ) || ( pro && pro.mcp_available ) ) {
-			aiKind = 'available';
-		} else if ( ( free && free.mcp_after_update ) || ( pro && pro.mcp_after_update ) ) {
-			aiKind = 'after_update';
-		}
-
-		// The changelog the catalog names, else the wordpress.org page of the Free plugin. https only.
-		const named = pro?.changelog_url || free?.changelog_url || '';
-		const changelogUrl = isDetectedPro
-			? ''
-			: ( /^https:\/\//.test( named )
-				? named
-				: ( free?.slug ? `https://wordpress.org/plugins/${ free.slug }/#developers` : '' ) );
-
-		// The settings page, if any entry of the family has a valid one.
-		// A detected Pro has none of its own, and the Free's page is not its page: the Free stands down while the Pro
-		// runs, and its page then answers 403. So none is offered.
-		const settingsPath = isDetectedPro
-			? ''
-			: safeAdminPath( representative.settings_path ) || safeAdminPath( free?.settings_path ) || safeAdminPath( pro?.settings_path );
-
-		return {
-			family: group.family,
-			free,
-			pro,
-			representative,
-			isInstalled,
-			isActive,
-			isProInstalled,
-			isDetectedPro,
-			hasUpdate,
-			updateVersion,
-			hasMcp,
-			mcpEnabled,
-			mcpCount,
-			betaProduct,
-			settingsPath,
-			blocker,
-			group: listGroup,
-			priority,
-			aiKind,
-			changelogUrl,
-		};
-	} );
-
-	// Filter tabs count calculations
-	const totalCount = families.length;
-	const installedCount = families.filter( ( f ) => f.isInstalled ).length;
-	const updatesCount = families.filter( ( f ) => f.hasUpdate ).length;
-	const aiToolsCount = families.filter( ( f ) => f.aiKind ).length;
-
-	// Filter & Search computation
-	const filteredFamilies = families.filter( ( f ) => {
-		const rep = f.representative;
-		if ( searchQuery ) {
-			const query = searchQuery.toLowerCase();
-			const matchName = rep.name && rep.name.toLowerCase().includes( query );
-			const matchDesc = rep.description && rep.description.toLowerCase().includes( query );
-			const matchSlug = rep.slug && rep.slug.toLowerCase().includes( query );
-			if ( ! matchName && ! matchDesc && ! matchSlug ) {
-				return false;
-			}
-		}
-
-		if ( activeTab === 'installed' ) {
-			return f.isInstalled;
-		}
-		if ( activeTab === 'updates' ) {
-			return f.hasUpdate;
-		}
-		if ( activeTab === 'ai_tools' ) {
-			return Boolean( f.aiKind );
-		}
-
-		return true;
-	} );
-
-	// Inside a group: plugins with AI tools first, then the catalog's priority, then the name.
-	const byRank = ( a, b ) =>
-		( a.aiKind ? 0 : 1 ) - ( b.aiKind ? 0 : 1 ) ||
-		a.priority - b.priority ||
-		( a.representative.name || '' ).localeCompare( b.representative.name || '' );
-
-	const showGroupTitles = new Set( families.map( ( f ) => f.group ) ).size > 1;
-	const groupedRows = GROUPS.map( ( g ) => ( {
-		...g,
-		rows: filteredFamilies.filter( ( f ) => f.group === g.key ).sort( byRank ),
-	} ) ).filter( ( g ) => g.rows.length > 0 );
+	const installedCount = rows.filter( ( f ) => f.isInstalled ).length;
+	const updatesCount = rows.filter( ( f ) => f.hasUpdate ).length;
 
 	return (
 		<div className="shaped-kit-plugins-hub">
-			{ /* Header and Sync Line */ }
 			<div className="shaped-kit-plugins-header">
 				<div>
+					<p className="shaped-kit-plugins-eyebrow">
+						{ __( 'ShapedPlugin', 'shaped-kit' ) }
+					</p>
 					<h2 className="shaped-kit-plugins-title">
-						{ __( 'Products & Store', 'shaped-kit' ) }
+						{ __( 'Free plugins', 'shaped-kit' ) }
 					</h2>
 					<p className="shaped-kit-plugins-subtitle">
-						{ __( 'Manage, install, and update official ShapedPlugin tools with cryptographic verification.', 'shaped-kit' ) }
+						{ __(
+							'Installed from WordPress.org and updated by WordPress, like any plugin.',
+							'shaped-kit'
+						) }
 					</p>
 				</div>
 				<div className="shaped-kit-plugins-sync">
+					{ /* The same button and icon as the page header's refresh. */ }
 					<button
 						type="button"
-						className="button button-link shaped-kit-sync-btn"
+						className="shaped-kit-iconbtn"
 						onClick={ () => loadCatalog( true ) }
 						disabled={ loading }
+						aria-label={
+							loading
+								? __( 'Refreshing…', 'shaped-kit' )
+								: __( 'Refresh the list', 'shaped-kit' )
+						}
+						title={ __( 'Refresh', 'shaped-kit' ) }
 					>
-						⟳ { __( 'Refresh', 'shaped-kit' ) }
+						<svg
+							className={ loading ? 'is-spinning' : undefined }
+							width="16"
+							height="16"
+							viewBox="0 0 24 24"
+							fill="none"
+							stroke="currentColor"
+							strokeWidth="2"
+							strokeLinecap="round"
+							strokeLinejoin="round"
+							aria-hidden="true"
+							focusable="false"
+						>
+							<path d="M3 12a9 9 0 0 1 15-6.7L21 8" />
+							<path d="M21 3v5h-5" />
+							<path d="M21 12a9 9 0 0 1-15 6.7L3 16" />
+							<path d="M3 21v-5h5" />
+						</svg>
 					</button>
-					{ catalog?.catalog_source === 'builtin' && (
-						<span className="shaped-kit-sync-time">
-							{ __( '· built-in list', 'shaped-kit' ) }
-						</span>
-					) }
-					{ catalog?.catalog_source !== 'builtin' && catalog?.synced_label && (
-						<span className="shaped-kit-sync-time">
-							{ sprintf( /* translators: %s: when the product list was last synced, for example "5 minutes ago". */ __( '· synced %s', 'shaped-kit' ), catalog.synced_label ) }
-						</span>
-					) }
+					<span className="shaped-kit-store-count">
+						{ sprintf(
+							/* translators: %d: number of plugins in the list. */
+							_n(
+								'%d available',
+								'%d available',
+								rows.length,
+								'shaped-kit'
+							),
+							rows.length
+						) }
+					</span>
+					<span className="shaped-kit-store-count">
+						{ sprintf(
+							/* translators: %d: number of plugins installed on this site. */
+							_n(
+								'%d installed',
+								'%d installed',
+								installedCount,
+								'shaped-kit'
+							),
+							installedCount
+						) }
+					</span>
+					<span
+						className={ `shaped-kit-store-count ${
+							updatesCount ? 'is-update' : ''
+						}` }
+					>
+						{ sprintf(
+							/* translators: %d: number of plugins with an update. */
+							_n(
+								'%d update',
+								'%d updates',
+								updatesCount,
+								'shaped-kit'
+							),
+							updatesCount
+						) }
+					</span>
 				</div>
 			</div>
 
 			{ error && (
-				<div role="alert" className="notice notice-error inline" style={ { margin: '0 0 16px', padding: '10px 14px' } }>
-					<p style={ { margin: 0 } }>{ error }</p>
+				<div role="alert" className="notice notice-error inline">
+					<p>{ error }</p>
 				</div>
 			) }
 
-			{ /* Toolbar: Filter Tabs + Search */ }
-			<div className="shaped-kit-hub-toolbar">
-				<div className="shaped-kit-hub-tabs" role="tablist">
-					<button
-						type="button"
-						role="tab"
-						aria-selected={ activeTab === 'all' }
-						className={ `shaped-kit-tab-btn ${ activeTab === 'all' ? 'is-active' : '' }` }
-						onClick={ () => setActiveTab( 'all' ) }
-					>
-						{ sprintf( /* translators: %d: number of products. */ __( 'All %d', 'shaped-kit' ), totalCount ) }
-					</button>
-					<button
-						type="button"
-						role="tab"
-						aria-selected={ activeTab === 'installed' }
-						className={ `shaped-kit-tab-btn ${ activeTab === 'installed' ? 'is-active' : '' }` }
-						onClick={ () => setActiveTab( 'installed' ) }
-					>
-						{ sprintf( /* translators: %d: number of installed products. */ __( 'Installed %d', 'shaped-kit' ), installedCount ) }
-					</button>
-					<button
-						type="button"
-						role="tab"
-						aria-selected={ activeTab === 'updates' }
-						className={ `shaped-kit-tab-btn ${ activeTab === 'updates' ? 'is-active' : '' }` }
-						onClick={ () => setActiveTab( 'updates' ) }
-					>
-						{ sprintf( /* translators: %d: number of products with an update. */ __( 'Updates %d', 'shaped-kit' ), updatesCount ) }
-					</button>
-					<button
-						type="button"
-						role="tab"
-						aria-selected={ activeTab === 'ai_tools' }
-						className={ `shaped-kit-tab-btn ${ activeTab === 'ai_tools' ? 'is-active' : '' }` }
-						onClick={ () => setActiveTab( 'ai_tools' ) }
-					>
-						{ sprintf( /* translators: %d: number of products with AI tools. */ __( 'AI tools %d', 'shaped-kit' ), aiToolsCount ) }
-					</button>
-				</div>
+			{ catalog && catalog.versions_live === false && (
+				<p className="shaped-kit-store-note">
+					{ __(
+						'WordPress.org did not answer, so versions are not shown. Refresh to try again.',
+						'shaped-kit'
+					) }
+				</p>
+			) }
 
-				<div className="shaped-kit-hub-search">
-					<input
-						type="search"
-						value={ searchQuery }
-						placeholder={ __( 'Search plugins…', 'shaped-kit' ) }
-						onChange={ ( e ) => setSearchQuery( e.target.value ) }
-						className="shaped-kit-search-input"
-						aria-label={ __( 'Search plugins', 'shaped-kit' ) }
-					/>
-				</div>
-			</div>
+			{ catalog && (
+				<table className="shaped-kit-store-table">
+					<thead>
+						<tr>
+							<th scope="col">
+								{ __( 'Plugin', 'shaped-kit' ) }
+							</th>
+							<th scope="col">
+								{ __( 'Status', 'shaped-kit' ) }
+							</th>
+							<th scope="col" className="column-action">
+								{ __( 'Action', 'shaped-kit' ) }
+							</th>
+						</tr>
+					</thead>
+					<tbody>
+						{ rows.map( ( item ) => {
+							const rep = item.representative;
+							const slug = item.free?.slug || rep.slug;
+							const isBusy = busySlug === slug;
+							const status = statusOf( item );
+							const version = versionLabel( item );
 
-			{ /* Row-based Product Table */ }
-			<div className="shaped-kit-hub-list" role="region" aria-label={ __( 'Products list', 'shaped-kit' ) }>
-				{ filteredFamilies.length === 0 ? (
-					<div className="shaped-kit-empty-row">
-						{ __( 'No products found matching your filter.', 'shaped-kit' ) }
-					</div>
-				) : (
-						groupedRows.map( ( group ) => (
-						<section key={ group.key } className="shaped-kit-hub-group" aria-labelledby={ showGroupTitles ? `shaped-kit-group-${ group.key }` : undefined }>
-							{ showGroupTitles && (
-								<h3 id={ `shaped-kit-group-${ group.key }` } className="shaped-kit-group-title">
-									{ group.title }
-									<span className="shaped-kit-group-count">{ `(${ group.rows.length })` }</span>
-									{ group.note && group.rows.some( ( row ) => row.representative.unmet_plugins?.length > 0 ) && (
-										<span className="shaped-kit-group-note">{ group.note }</span>
-									) }
-								</h3>
-							) }
-							{ group.rows.map( ( item ) => {
-						const rep = item.representative;
-						const isBusy = busySlug === rep.slug || ( item.free && busySlug === item.free.slug ) || ( item.pro && busySlug === item.pro.slug );
-
-						// Status configuration
-						let statusDotClass = 'dot-not-installed';
-						let statusText = __( 'Not installed', 'shaped-kit' );
-
-						if ( item.hasUpdate ) {
-							statusDotClass = 'dot-update';
-							statusText = __( 'Update available', 'shaped-kit' );
-							} else if ( item.isActive ) {
-								statusDotClass = 'dot-active';
-								statusText = __( 'Active', 'shaped-kit' );
-							} else if ( item.isInstalled ) {
-								statusDotClass = item.blocker ? 'dot-needs' : 'dot-inactive';
-								statusText = item.blocker || __( 'Inactive', 'shaped-kit' );
-							} else if ( item.blocker ) {
-								statusDotClass = 'dot-needs';
-								statusText = item.blocker;
-							}
-
-						// Facts line elements
-						const versionStr = versionLabel( item );
-
-						return (
-								<div key={ item.family } className={ `shaped-kit-hub-row ${ item.blocker && ! item.isActive ? 'is-blocked' : '' }` }>
-								{ /* Left: Icon + Content */ }
-								<div className="shaped-kit-row-left">
-									<div className="shaped-kit-row-icon" aria-hidden="true">
-										{ getInitials( rep.name ) }
-									</div>
-									<div className="shaped-kit-row-content">
-										<div className="shaped-kit-row-heading">
-											<span className="shaped-kit-row-name">
-												{ rep.name }
-											</span>
+							return (
+								<tr
+									key={ item.family }
+									className={ `shaped-kit-hub-row ${
+										item.blocker && ! item.isActive
+											? 'is-blocked'
+											: ''
+									}` }
+								>
+									<td className="column-plugin">
+										<div className="shaped-kit-row-left">
+											{ item.icon ? (
+												<img
+													className="shaped-kit-row-icon"
+													src={ item.icon }
+													alt=""
+													width="44"
+													height="44"
+													loading="lazy"
+												/>
+											) : (
+												<div
+													className="shaped-kit-row-icon"
+													aria-hidden="true"
+												>
+													{ getInitials( rep.name ) }
+												</div>
+											) }
+											<div className="shaped-kit-row-content">
+												<span className="shaped-kit-row-name">
+													{ rep.name }
+												</span>
+												<p
+													className="shaped-kit-row-desc"
+													title={ rep.description }
+												>
+													{ rep.description }
+												</p>
+												<div className="shaped-kit-row-facts">
+													{ item.isInstalled && (
+														<span>
+															{ __(
+																'Installed',
+																'shaped-kit'
+															) }
+														</span>
+													) }
+													{ version && (
+														<span className="shaped-kit-fact-version">
+															{ version }
+														</span>
+													) }
+													{ item.changelogUrl && (
+														<a
+															href={
+																item.changelogUrl
+															}
+															target="_blank"
+															rel="noopener noreferrer"
+															className="shaped-kit-fact-link"
+														>
+															{ __(
+																'Changelog',
+																'shaped-kit'
+															) }{ ' ' }
+															↗
+														</a>
+													) }
+													{ item.isActive &&
+														item.settingsPath && (
+															<a
+																href={
+																	item.settingsPath
+																}
+																className="shaped-kit-fact-link"
+																aria-label={ sprintf(
+																	/* translators: %s: product name. */
+																	__(
+																		'Settings for %s',
+																		'shaped-kit'
+																	),
+																	rep.name
+																) }
+															>
+																{ __(
+																	'Settings',
+																	'shaped-kit'
+																) }
+															</a>
+														) }
+													{ item.betaProduct && (
+														<button
+															type="button"
+															className="shaped-kit-fact-action-link"
+															aria-label={ sprintf(
+																/* translators: %s: product name. */
+																__(
+																	'Try the beta of %s',
+																	'shaped-kit'
+																),
+																rep.name
+															) }
+															onClick={ () =>
+																setBetaModalProduct(
+																	item.betaProduct
+																)
+															}
+														>
+															{ __(
+																'Try beta',
+																'shaped-kit'
+															) }
+														</button>
+													) }
+													{ item.aiKind ===
+														'live' && (
+														<a
+															className="shaped-kit-fact-ai"
+															href={ `admin.php?page=shaped-kit&connect=${ encodeURIComponent(
+																item.family
+															) }` }
+															aria-label={ sprintf(
+																/* translators: %s: product name. */
+																__(
+																	'Set up AI tools for %s',
+																	'shaped-kit'
+																),
+																rep.name
+															) }
+														>
+															{ aiToolsLabel(
+																item
+															) }
+														</a>
+													) }
+													{ item.aiKind ===
+														'available' && (
+														<span className="shaped-kit-fact-ai-note">
+															{ __(
+																'AI tools included',
+																'shaped-kit'
+															) }
+														</span>
+													) }
+													{ item.aiKind ===
+														'after_update' && (
+														<span className="shaped-kit-fact-ai-note">
+															{ __(
+																'AI tools after update',
+																'shaped-kit'
+															) }
+														</span>
+													) }
+												</div>
+											</div>
 										</div>
-
-										<p className="shaped-kit-row-desc" title={ rep.description }>
-											{ rep.description }
-										</p>
-
-										<div className="shaped-kit-row-facts">
-											<span className="shaped-kit-fact-version">
-												{ versionStr }
-											</span>
-
-											{ item.isProInstalled && ! item.isDetectedPro && (
-												<>
-													<span className="shaped-kit-fact-sep">·</span>
-													<span className={ `shaped-kit-fact-license-status ${ licenseIsActive( item.pro ) ? 'is-active' : '' }` }>
-														{ licenseLabel( item.pro ) }
-													</span>
-												</>
-											) }
-
-											{ item.changelogUrl && (
-												<>
-													<span className="shaped-kit-fact-sep">·</span>
-													<a
-														href={ item.changelogUrl }
-														target="_blank"
-														rel="noopener noreferrer"
-														className="shaped-kit-fact-link"
-													>
-														{ __( 'Changelog', 'shaped-kit' ) } ↗
-													</a>
-												</>
-											) }
-
-											{ item.pro && ! item.isProInstalled && ! item.blocker && (
-												<>
-													<span className="shaped-kit-fact-sep">·</span>
-													<button
-														type="button"
-														className="shaped-kit-fact-action-link"
-														aria-label={ sprintf( /* translators: %s: product name. */ __( 'Install Pro for %s', 'shaped-kit' ), rep.name ) }
-														onClick={ () => setProModalProduct( item.pro ) }
-													>
-														{ __( 'Install Pro', 'shaped-kit' ) }
-													</button>
-												</>
-											) }
-
-											{ item.betaProduct && (
-												<>
-													<span className="shaped-kit-fact-sep">·</span>
-													<button
-														type="button"
-														className="shaped-kit-fact-action-link"
-														aria-label={ sprintf( /* translators: %s: product name. */ __( 'Try the beta of %s', 'shaped-kit' ), rep.name ) }
-														onClick={ () => setBetaModalProduct( item.betaProduct ) }
-													>
-														{ __( 'Try beta', 'shaped-kit' ) }
-													</button>
-												</>
-											) }
-
-											{ item.aiKind === 'live' && (
-												<>
-													<span className="shaped-kit-fact-sep">·</span>
-													<a
-														className="shaped-kit-fact-ai"
-														href={ `admin.php?page=shaped-kit&connect=${ encodeURIComponent( item.family ) }` }
-														aria-label={ sprintf( /* translators: %s: product name. */ __( 'Set up AI tools for %s', 'shaped-kit' ), rep.name ) }
-													>
-														{ aiToolsLabel( item ) }
-													</a>
-												</>
-											) }
-
-											{ item.aiKind === 'available' && (
-												<>
-													<span className="shaped-kit-fact-sep">·</span>
-													<span className="shaped-kit-fact-ai-note">{ __( 'AI tools included', 'shaped-kit' ) }</span>
-												</>
-											) }
-
-											{ item.aiKind === 'after_update' && (
-												<>
-													<span className="shaped-kit-fact-sep">·</span>
-													<span className="shaped-kit-fact-ai-note">{ __( 'AI tools after update', 'shaped-kit' ) }</span>
-												</>
-											) }
-										</div>
-									</div>
-								</div>
-
-								{ /* Right: Status + Action */ }
-								<div className="shaped-kit-row-right">
-									<div className="shaped-kit-row-status">
-										<span className={ `shaped-kit-status-dot ${ statusDotClass }` } aria-hidden="true" />
-										<span className="shaped-kit-status-label">{ statusText }</span>
-									</div>
-
-									<div className="shaped-kit-row-action">
+									</td>
+									<td className="column-status">
+										<span
+											className={ `shaped-kit-status-dot ${ status.dot }` }
+											aria-hidden="true"
+										/>
+										<span className="shaped-kit-status-label">
+											{ status.text }
+										</span>
+									</td>
+									<td className="column-action">
 										{ item.hasUpdate && (
 											<a
 												href="update-core.php"
-												className="button button-secondary is-update"
-												aria-label={ sprintf( /* translators: %s: product name. */ __( 'View updates for %s', 'shaped-kit' ), rep.name ) }
+												className="button is-update"
+												aria-label={ sprintf(
+													/* translators: 1: product name, 2: version number. */
+													__(
+														'Update %1$s to %2$s',
+														'shaped-kit'
+													),
+													rep.name,
+													item.updateVersion
+												) }
 											>
-												{ __( 'View updates', 'shaped-kit' ) }
+												{ item.updateVersion
+													? sprintf(
+															/* translators: %s: version number of the update. */
+															__(
+																'Update to %s',
+																'shaped-kit'
+															),
+															item.updateVersion
+													  )
+													: __(
+															'Update',
+															'shaped-kit'
+													  ) }
 											</a>
 										) }
 
-											{ ! item.hasUpdate && ! item.isInstalled && ! item.blocker && (
-											<button
-												type="button"
-												className="button button-secondary"
-												aria-label={ sprintf( /* translators: %s: product name. */ __( 'Install %s', 'shaped-kit' ), rep.name ) }
-												onClick={ () => handleInstallFree( item.free?.slug || rep.slug ) }
-												disabled={ isBusy || ! rep.can_install }
-											>
-												{ isBusy ? __( 'Installing…', 'shaped-kit' ) : __( 'Install', 'shaped-kit' ) }
-											</button>
-										) }
+										{ ! item.hasUpdate &&
+											! item.isInstalled &&
+											! item.blocker && (
+												<button
+													type="button"
+													className="button button-primary"
+													aria-label={ sprintf(
+														/* translators: %s: product name. */
+														__(
+															'Install %s',
+															'shaped-kit'
+														),
+														rep.name
+													) }
+													onClick={ () =>
+														handleInstall( slug )
+													}
+													disabled={
+														isBusy ||
+														! rep.can_install
+													}
+												>
+													{ isBusy
+														? __(
+																'Installing…',
+																'shaped-kit'
+														  )
+														: __(
+																'Install',
+																'shaped-kit'
+														  ) }
+												</button>
+											) }
 
-											{ ! item.hasUpdate && item.isInstalled && ! item.isActive && ! item.blocker && ! item.isDetectedPro && (
-											<button
-												type="button"
-												className="button button-secondary"
-												aria-label={ sprintf( /* translators: %s: product name. */ __( 'Activate %s', 'shaped-kit' ), rep.name ) }
-												onClick={ () => handleActivate( rep.slug ) }
-												disabled={ isBusy }
-											>
-												{ isBusy ? __( 'Activating…', 'shaped-kit' ) : __( 'Activate', 'shaped-kit' ) }
-											</button>
-										) }
+										{ ! item.hasUpdate &&
+											item.isInstalled &&
+											! item.isActive &&
+											! item.blocker &&
+											! item.isProInstalled && (
+												<button
+													type="button"
+													className="button"
+													aria-label={ sprintf(
+														/* translators: %s: product name. */
+														__(
+															'Activate %s',
+															'shaped-kit'
+														),
+														rep.name
+													) }
+													onClick={ () =>
+														handleActivate( slug )
+													}
+													disabled={ isBusy }
+												>
+													{ isBusy
+														? __(
+																'Activating…',
+																'shaped-kit'
+														  )
+														: __(
+																'Activate',
+																'shaped-kit'
+														  ) }
+												</button>
+											) }
 
-										{ ! item.hasUpdate && item.isDetectedPro && ! item.settingsPath && (
-											<a
-												href="plugins.php"
-												className="button button-secondary"
-												aria-label={ sprintf( /* translators: %s: product name. */ __( 'Manage %s on the Plugins screen', 'shaped-kit' ), rep.name ) }
-											>
-												{ __( 'Plugins', 'shaped-kit' ) }
-											</a>
-										) }
-
-										{ ! item.hasUpdate && item.isActive && item.settingsPath && (
-											<a
-												href={ item.settingsPath }
-												className="button button-secondary"
-												aria-label={ sprintf( /* translators: %s: product name. */ __( 'Settings for %s', 'shaped-kit' ), rep.name ) }
-											>
-												{ __( 'Settings', 'shaped-kit' ) }
-											</a>
-										) }
-									</div>
-								</div>
-							</div>
-						);
-							} ) }
-						</section>
-					) )
-				) }
-			</div>
-
-			{ /* Pro License Installation Modal */ }
-			{ proModalProduct && (
-				<Modal
-					titleId="shaped-kit-pro-modal-title"
-					width="460px"
-					onClose={ busySlug === proModalProduct.slug ? null : closeProModal }
-				>
-					<h3 id="shaped-kit-pro-modal-title" style={ { margin: '0 0 8px', fontSize: '18px' } }>
-						{ sprintf( /* translators: %s: product name. */ __( 'Install %s', 'shaped-kit' ), proModalProduct.name ) }
-					</h3>
-					<p style={ { color: '#646970', fontSize: '13px', margin: '0 0 16px' } }>
-						{ __( 'Paste your license key to verify and install your Pro plugin over secure HTTPS directly from ShapedPlugin.', 'shaped-kit' ) }
-					</p>
-
-					<div style={ { marginBottom: '20px' } }>
-						<label htmlFor="shaped-kit-license-key-input" style={ { display: 'block', fontWeight: 600, marginBottom: '6px' } }>
-							{ __( 'License Key', 'shaped-kit' ) }
-						</label>
-						<input
-							id="shaped-kit-license-key-input"
-							type="password"
-							className="regular-text"
-							style={ { width: '100%', padding: '8px', fontSize: '14px', fontFamily: 'monospace' } }
-							placeholder="••••••••••••••••"
-							value={ licenseKeyInput }
-							onChange={ ( e ) => setLicenseKeyInput( e.target.value ) }
-						/>
-					</div>
-
-					{ modalError && (
-						<div role="alert" className="notice notice-error inline" style={ { margin: '0 0 16px', padding: '10px 14px' } }>
-							<p style={ { margin: 0 } }>{ modalError }</p>
-						</div>
-					) }
-
-					<div style={ { display: 'flex', justifyContent: 'flex-end', gap: '10px' } }>
-						<button
-							type="button"
-							className="button"
-							onClick={ closeProModal }
-						>
-							{ __( 'Cancel', 'shaped-kit' ) }
-						</button>
-						<button
-							type="button"
-							className="button button-primary"
-							onClick={ handleConfirmProInstall }
-							disabled={ ! licenseKeyInput.trim() || busySlug === proModalProduct.slug }
-						>
-							{ busySlug === proModalProduct.slug ? __( 'Verifying & Installing…', 'shaped-kit' ) : __( 'Verify & Install', 'shaped-kit' ) }
-						</button>
-					</div>
-				</Modal>
+										{ ! item.hasUpdate &&
+											item.isProInstalled &&
+											! item.isActive && (
+												<a
+													href="plugins.php"
+													className="button"
+													aria-label={ sprintf(
+														/* translators: %s: product name. */
+														__(
+															'Manage %s on the Plugins screen',
+															'shaped-kit'
+														),
+														rep.name
+													) }
+												>
+													{ __(
+														'Plugins',
+														'shaped-kit'
+													) }
+												</a>
+											) }
+									</td>
+								</tr>
+							);
+						} ) }
+					</tbody>
+				</table>
 			) }
 
-			{ /* Beta Warning & Installation Modal */ }
 			{ betaModalProduct && (
 				<Modal
 					titleId="shaped-kit-beta-modal-title"
-					width="480px"
-					onClose={ busySlug === betaModalProduct.slug ? null : closeBetaModal }
+					onClose={
+						busySlug === betaModalProduct.slug
+							? null
+							: closeBetaModal
+					}
 				>
-					<h3 id="shaped-kit-beta-modal-title" style={ { margin: '0 0 8px', fontSize: '18px', color: '#b32d2e' } }>
-						⚠️ { sprintf( /* translators: %s: beta version number. */ __( 'Install Beta: %s', 'shaped-kit' ), betaModalProduct.beta_version ) }
+					<h3 id="shaped-kit-beta-modal-title">
+						{ sprintf(
+							/* translators: %s: beta version number. */
+							__( 'Install Beta: %s', 'shaped-kit' ),
+							betaModalProduct.beta_version
+						) }
 					</h3>
-					<p style={ { color: '#50575e', fontSize: '13px', lineHeight: '1.4', margin: '0 0 14px' } }>
-						{ __( 'Beta versions contain early preview features. They are strictly excluded from automated WordPress background updates. Note: database downgrades to older versions are not supported.', 'shaped-kit' ) }
+					<p>
+						{ __(
+							'Beta versions contain early preview features. They are strictly excluded from automated WordPress background updates. Note: database downgrades to older versions are not supported.',
+							'shaped-kit'
+						) }
 					</p>
 
-					{ betaModalProduct.edition === 'pro' && ! betaModalProduct.has_license && (
-						<div style={ { marginBottom: '16px' } }>
-							<label htmlFor="shaped-kit-beta-license-input" style={ { display: 'block', fontWeight: 600, marginBottom: '6px' } }>
-								{ __( 'Pro License Key', 'shaped-kit' ) }
-							</label>
-							<input
-								id="shaped-kit-beta-license-input"
-								type="password"
-								className="regular-text"
-								style={ { width: '100%', padding: '8px', fontFamily: 'monospace' } }
-								value={ betaLicenseInput }
-								onChange={ ( e ) => setBetaLicenseInput( e.target.value ) }
-							/>
-						</div>
-					) }
-
 					{ modalError && (
-						<div role="alert" className="notice notice-error inline" style={ { margin: '0 0 16px', padding: '10px 14px' } }>
-							<p style={ { margin: 0 } }>{ modalError }</p>
+						<div
+							role="alert"
+							className="notice notice-error inline"
+						>
+							<p>{ modalError }</p>
 						</div>
 					) }
 
-					<div style={ { display: 'flex', justifyContent: 'flex-end', gap: '10px' } }>
+					<div className="shaped-kit-modal-actions">
 						<button
 							type="button"
 							className="button"
@@ -981,7 +987,12 @@ const StorePanel = () => {
 							onClick={ handleConfirmBetaInstall }
 							disabled={ busySlug === betaModalProduct.slug }
 						>
-							{ busySlug === betaModalProduct.slug ? __( 'Installing Beta…', 'shaped-kit' ) : __( 'I Understand, Install Beta', 'shaped-kit' ) }
+							{ busySlug === betaModalProduct.slug
+								? __( 'Installing Beta…', 'shaped-kit' )
+								: __(
+										'I Understand, Install Beta',
+										'shaped-kit'
+								  ) }
 						</button>
 					</div>
 				</Modal>
