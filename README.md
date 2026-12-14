@@ -62,6 +62,75 @@ The connect wizard has a ready-made setup for **8 AI clients**, plus a generic s
 
 ---
 
+## Architecture and transport flow
+
+Shaped Kit is a WordPress MCP hub. It manages separate MCP servers for the installed ShapedPlugin products; the Kit itself does not run an AI model.
+
+```mermaid
+flowchart LR
+    Owner[Site owner] --> Kit[Shaped Kit dashboard]
+    Kit --> Switches[Product switches]
+    Switches --> RT[Real Testimonials server]
+    Switches --> LW[Location Weather server]
+    Switches --> WC[WP Carousel server]
+
+    RT --> Adapter[MCP Adapter]
+    LW --> Adapter
+    WC --> Adapter
+
+    Web[Hosted AI client] -->|HTTP| RT
+    Desktop[Desktop AI client] -->|HTTP| LW
+    CLI[CLI or coding agent] -->|STDIO via WP-CLI| WC
+
+    Adapter --> Tools[Product tools and prompts]
+    Tools --> Checks[Permissions, WriteGuard and audit log]
+    Checks --> Data[WordPress product data]
+```
+
+### HTTP transport
+
+Each product exposes one HTTP MCP endpoint:
+
+```text
+/wp-json/real-testimonials/mcp
+/wp-json/location-weather/mcp
+/wp-json/wp-carousel/mcp
+```
+
+An HTTP client connects to the selected product, authenticates, initializes an MCP session, lists the available tools, and calls those tools through WordPress. The product permission gate and tool-level checks run before the product changes or returns data.
+
+### STDIO transport
+
+The bundled adapter also provides a WP-CLI STDIO bridge. A local MCP client launches a command such as:
+
+```bash
+wp mcp-adapter serve --server=real-testimonials --user=1
+```
+
+The bridge reads MCP JSON-RPC messages from standard input and writes responses to standard output. This is useful for local desktop clients and coding agents. The server is selected with `--server`; without it, the adapter uses the first registered server.
+
+### Multiple MCP servers
+
+The adapter supports multiple servers at the same time. Shaped Kit uses one server per product, so each product has its own endpoint, tools, permissions and switch. Free and Pro editions of the same product share one endpoint; Pro adds its tools to that endpoint rather than creating a second server.
+
+The adapter's shared default server remains off by default. Installing Shaped Kit therefore does not expose a global, combined server automatically. To connect to several products, an AI client creates one connection per product endpoint.
+
+In short:
+
+| Capability | Shaped Kit behavior |
+|---|---|
+| HTTP MCP transport | Supported through product REST endpoints |
+| STDIO MCP transport | Supported through the WP-CLI adapter bridge |
+| Multiple MCP servers | Supported |
+| Server organization | One MCP server per product |
+| Global combined server | Off by default |
+| Product permissions | Checked before transport/tool access |
+| Destructive actions | Require server-side confirmation |
+
+The product modules register the HTTP transport in `templates/product-module/Server.php`; the adapter's HTTP route is registered in `libs/mcp-adapter/includes/Transport/HttpTransport.php`; and the STDIO bridge is started by `libs/mcp-adapter/includes/Cli/McpCommand.php`.
+
+---
+
 ## Security & control
 
 | Feature | What it does |
