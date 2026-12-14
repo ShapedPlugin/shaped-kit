@@ -470,6 +470,92 @@ describe( 'what was loaded belongs to one product and one login', () => {
 	} );
 } );
 
+describe( 'Try in Tester from a tool card', () => {
+	const rtTools = [
+		{
+			name: 'real-testimonials-list-testimonials',
+			description: 'Testimonials.',
+			inputSchema: { type: 'object', properties: {} },
+		},
+	];
+	const tryTool = async ( detail ) =>
+		act( async () => {
+			window.dispatchEvent(
+				new window.CustomEvent( 'shaped_kit_try_tool', { detail } )
+			);
+		} );
+	const slugs = () =>
+		openSession.mock.calls.map( ( call ) => call[ 0 ].slug );
+
+	beforeEach( () => {
+		// jsdom has no scrolling.
+		window.HTMLElement.prototype.scrollIntoView = jest.fn();
+	} );
+
+	test( 'another product with nothing loaded signs in to that product and opens the tool', async () => {
+		openSession.mockResolvedValue( opened( { tools: rtTools } ) );
+		await render();
+
+		await tryTool( {
+			productSlug: 'real-testimonials',
+			toolName: 'real-testimonials-list-testimonials',
+		} );
+		await settle();
+
+		expect( slugs() ).toEqual( [ 'real-testimonials' ] );
+		expect( toolSelect().value ).toBe(
+			'real-testimonials-list-testimonials'
+		);
+	} );
+
+	test( 'another product while the first is loaded drops the first and loads the new one', async () => {
+		openSession
+			.mockResolvedValueOnce( opened() )
+			.mockResolvedValueOnce( opened( { tools: rtTools } ) );
+		await render();
+		await load();
+
+		await tryTool( {
+			productSlug: 'real-testimonials',
+			toolName: 'real-testimonials-list-testimonials',
+		} );
+		await settle();
+
+		expect( slugs() ).toEqual( [
+			'location-weather',
+			'real-testimonials',
+		] );
+		expect( toolSelect().value ).toBe(
+			'real-testimonials-list-testimonials'
+		);
+	} );
+
+	test( 'the same product with tools loaded opens the tool without signing in again', async () => {
+		openSession.mockResolvedValue( opened() );
+		await render();
+		await load();
+
+		await tryTool( {
+			productSlug: 'location-weather',
+			toolName: 'location-weather-get-weather-template',
+		} );
+
+		expect( slugs() ).toEqual( [ 'location-weather' ] );
+		expect( toolSelect().value ).toBe(
+			'location-weather-get-weather-template'
+		);
+	} );
+
+	test( 'a product that is not on is ignored', async () => {
+		await render();
+
+		await tryTool( { productSlug: 'not-on', toolName: 'x' } );
+		await settle();
+
+		expect( openSession ).not.toHaveBeenCalled();
+	} );
+} );
+
 test( 'with one product there is no product picker, with several there is', async () => {
 	await render( { products: [ products[ 0 ] ] } );
 	expect(

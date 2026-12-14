@@ -3,11 +3,13 @@
  * The overview route behind the dashboard.
  *
  * Risk covered: a signed-out visitor or a non-admin reading it, another plugin's bad product entry
- * reaching the dashboard through it, and the adapter's supplier being named wrongly.
+ * reaching the dashboard through it, the adapter's supplier being named wrongly, and the site-level lock
+ * letting a product or a new password turn on (PRD E406).
  *
  * @package ShapedKit
  */
 
+use ShapedKit\Mcp\KillSwitch;
 use ShapedKit\Rest\McpController;
 
 /**
@@ -38,6 +40,7 @@ final class McpControllerTest extends WP_UnitTestCase {
 	public function tear_down(): void {
 		remove_all_filters( 'shaped_kit/products' );
 		remove_all_filters( 'shaped_kit/mcp_toggle_handlers' );
+		remove_all_filters( KillSwitch::FILTER );
 		$GLOBALS['wp_rest_server'] = null;
 
 		parent::tear_down();
@@ -273,6 +276,52 @@ final class McpControllerTest extends WP_UnitTestCase {
 
 		wp_set_current_user( 0 );
 		$this->assertSame( 401, rest_do_request( new WP_REST_Request( 'DELETE', '/shaped-kit/v1/mcp/app-password' ) )->get_status() );
+
+		remove_all_filters( 'wp_is_application_passwords_available' );
+	}
+
+	/**
+	 * While the site-level lock is on: the overview reports it, switching a product on and creating a
+	 * password are refused with the source named and the product's handler never runs; switching off and
+	 * revoking still work. Without the lock the overview reports nothing.
+	 *
+	 * @return void
+	 */
+	public function test_the_kill_switch_refuses_turning_on_and_allows_turning_off(): void {
+		add_filter( 'wp_is_application_passwords_available', '__return_true' );
+		$this->register_switchable_product();
+		$this->sign_in_as( 'administrator' );
+		$this->create_password();
+		$this->assertSame(
+			array(
+				'active' => false,
+				'source' => '',
+			),
+			$this->get()->get_data()['kill_switch']
+		);
+
+		add_filter( KillSwitch::FILTER, '__return_true' );
+		$this->assertSame(
+			array(
+				'active' => true,
+				'source' => 'filter',
+			),
+			$this->get()->get_data()['kill_switch']
+		);
+
+		foreach ( array( $this->switch_product( 'location-weather', true ), $this->create_password() ) as $refused ) {
+			$this->assertSame( 403, $refused->get_status() );
+			$this->assertSame( 'shaped_kit_mcp_locked', $refused->get_data()['code'] );
+			$this->assertSame( 'filter', $refused->get_data()['data']['source'] );
+		}
+		$this->assertSame( 'no', get_option( 'test_kit_product_on', 'no' ), 'the product handler never ran' );
+		$this->assertCount( 1, WP_Application_Passwords::get_user_application_passwords( get_current_user_id() ), 'no new password' );
+
+		update_option( 'test_kit_product_on', 'yes' );
+		$this->assertSame( 200, $this->switch_product( 'location-weather', false )->get_status() );
+		$this->assertSame( 'no', get_option( 'test_kit_product_on' ) );
+		$revoked = rest_do_request( new WP_REST_Request( 'DELETE', '/shaped-kit/v1/mcp/app-password' ) );
+		$this->assertSame( 1, $revoked->get_data()['revoked'] );
 
 		remove_all_filters( 'wp_is_application_passwords_available' );
 	}

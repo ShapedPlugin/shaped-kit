@@ -7,7 +7,7 @@
 const fs = require( 'fs' );
 const os = require( 'os' );
 const path = require( 'path' );
-const { safeBuild, REQUIRED } = require( './build' );
+const { safeBuild, REQUIRED, TARGETS } = require( './build' );
 
 let root;
 
@@ -165,4 +165,116 @@ test( 'if the swap itself fails, the old build is put back', () => {
 
 	expect( read( 'index.js' ) ).toBe( 'old:index.js' );
 	expect( leftovers() ).toEqual( [] );
+} );
+
+describe( 'the consent screen build', () => {
+	const authorize = TARGETS.find( ( target ) => target.name === 'authorize' );
+	const authorizeDir = () => path.join( root, 'build', 'authorize' );
+	const writeFiles = ( dir, tag, names ) => {
+		fs.mkdirSync( dir, { recursive: true } );
+		names.forEach( ( name ) =>
+			fs.writeFileSync( path.join( dir, name ), `${ tag }:${ name }` )
+		);
+	};
+	const readAuthorize = ( name ) =>
+		fs.readFileSync( path.join( authorizeDir(), name ), 'utf8' );
+	const others = () =>
+		fs
+			.readdirSync( path.join( root, 'build' ) )
+			.filter( ( name ) => ! [ 'admin', 'authorize' ].includes( name ) );
+
+	test( 'both bundles are built, each from its own entry', () => {
+		expect( TARGETS.map( ( target ) => target.name ) ).toEqual( [
+			'admin',
+			'authorize',
+		] );
+		expect( TARGETS[ 0 ].entry ).toBe( 'assets/admin/index.js' );
+		expect( TARGETS[ 0 ].required ).toEqual( REQUIRED );
+		expect( authorize.entry ).toBe( 'assets/admin/authorize/index.js' );
+		expect( authorize.required ).toEqual( [
+			'index.js',
+			'index.asset.php',
+		] );
+	} );
+
+	test( 'a good build replaces build/authorize, needs no stylesheet, and leaves build/admin alone', () => {
+		write( live(), 'admin' );
+		writeFiles( authorizeDir(), 'old', authorize.required );
+		let entry;
+
+		const outcome = safeBuild( {
+			root,
+			target: authorize,
+			build: ( r, out, given ) => {
+				entry = given;
+				writeFiles( out, 'new', authorize.required );
+				return true;
+			},
+		} );
+
+		expect( outcome ).toEqual( { ok: true } );
+		expect( entry ).toBe( 'assets/admin/authorize/index.js' );
+		expect( readAuthorize( 'index.js' ) ).toBe( 'new:index.js' );
+		expect( read( 'index.js' ) ).toBe( 'admin:index.js' );
+		expect( others() ).toEqual( [] );
+	} );
+
+	test( 'a failed or incomplete build leaves build/authorize as it was', () => {
+		writeFiles( authorizeDir(), 'old', authorize.required );
+
+		const failed = safeBuild( {
+			root,
+			target: authorize,
+			build: ( r, out ) => {
+				writeFiles( out, 'half', [ 'index.js' ] );
+				return false;
+			},
+		} );
+		const incomplete = safeBuild( {
+			root,
+			target: authorize,
+			build: ( r, out ) => {
+				writeFiles( out, 'new', [ 'index.js' ] );
+				return true;
+			},
+		} );
+
+		expect( failed ).toEqual( { ok: false, reason: 'build_failed' } );
+		expect( incomplete ).toEqual( {
+			ok: false,
+			reason: 'incomplete',
+			missing: [ 'index.asset.php' ],
+		} );
+		expect( readAuthorize( 'index.js' ) ).toBe( 'old:index.js' );
+		expect( others() ).toEqual( [] );
+	} );
+
+	test( 'leftovers of a killed consent build are cleared, and the dashboard ones are not touched', () => {
+		writeFiles(
+			path.join( root, 'build', '.authorize-next' ),
+			'stale',
+			authorize.required
+		);
+		writeFiles(
+			path.join( root, 'build', '.authorize-prev' ),
+			'stale',
+			authorize.required
+		);
+		write( path.join( root, 'build', '.admin-next' ), 'other' );
+		write( path.join( root, 'build', '.admin-prev' ), 'other' );
+
+		const outcome = safeBuild( {
+			root,
+			target: authorize,
+			build: ( r, out ) => {
+				expect( fs.existsSync( out ) ).toBe( false );
+				writeFiles( out, 'new', authorize.required );
+				return true;
+			},
+		} );
+
+		expect( outcome.ok ).toBe( true );
+		expect( readAuthorize( 'index.js' ) ).toBe( 'new:index.js' );
+		expect( others().sort() ).toEqual( [ '.admin-next', '.admin-prev' ] );
+	} );
 } );

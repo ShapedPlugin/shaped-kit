@@ -163,7 +163,7 @@ The product's own settings screen shows how to connect an AI client. `Rest_Contr
 - `connect.kit_url` (with the Kit: the Kit's connect panel for this product) and `connect.passwords_url` (without it: the profile page's application passwords section). The password itself stays a placeholder: the product never handles one.
 - `toolsets`: the opt-in switches, saved by posting `toolsets` with `enabled` to the same route.
 
-The reference tab is the Kit's shared one (`assets/admin/SharedProductSettingsTab.js`, with `snippets.js` for the command text); Real Testimonials (`McpAgents.jsx`) and Location Weather (`mcp-agents.js`) are the two product-side versions. The tab is a front-end file in the product's repo, so it is not part of this folder.
+The reference tabs are Real Testimonials (`McpAgents.jsx`) and Location Weather (`mcp-agents.js`). The tab is a front-end file in the product's repo, so it is not part of this folder; the Kit has no shared copy, because products never load Kit code.
 
 ---
 

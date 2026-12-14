@@ -11,14 +11,33 @@ import { __ } from '@wordpress/i18n';
 /**
  * The clients the panel offers, in tab order, with the line shown above each snippet.
  *
- * @return {Array<{key: string, label: string, note: string}>} The clients.
+ * `kind` is how a client connects first, as probed on a live site:
+ * - `signin`: paste the URL into the app and approve on this site. The app's own servers do the
+ *   sign-in, so the site must be reachable from the internet.
+ * - `command`: paste a command into a terminal on this computer, then approve in the browser.
+ * - `config`: paste a configuration file entry.
+ *
+ * `signIn` says when the client can sign in, as seen in a live run: `yes`, or `open-registration` for a
+ * client that registers itself and so needs open registration switched on. A client without it connects
+ * with an Application Password only.
+ *
+ * `signInNote` is set on a client that signs in but also keeps a password setup (its `note`) as a
+ * fallback.
+ *
+ * @return {Array<{key: string, kind: string, signIn?: string, label: string, note: string, signInNote?: string, tip?: string}>} The clients.
  */
 export const clients = () => [
 	{
 		key: 'claude-code',
+		kind: 'command',
+		signIn: 'yes',
 		label: __( 'Claude Code', 'shaped-kit' ),
 		note: __(
 			'Paste into your terminal, then run `claude` and the tools appear under MCP servers.',
+			'shaped-kit'
+		),
+		signInNote: __(
+			'Paste into your terminal, run `claude`, type `/mcp`, choose the server and pick Authenticate. Your browser opens this site’s approval page; no password is needed.',
 			'shaped-kit'
 		),
 		tip: __(
@@ -27,7 +46,28 @@ export const clients = () => [
 		),
 	},
 	{
+		key: 'claude-web',
+		kind: 'signin',
+		signIn: 'yes',
+		label: __( 'Claude (web and mobile)', 'shaped-kit' ),
+		note: __(
+			'In Claude, open Customize → Connectors → Add custom connector, paste the URL below, and complete the sign-in approval. This connection uses OAuth; do not add an Application Password header.',
+			'shaped-kit'
+		),
+	},
+	{
+		key: 'chatgpt',
+		kind: 'signin',
+		signIn: 'yes',
+		label: __( 'ChatGPT', 'shaped-kit' ),
+		note: __(
+			'In ChatGPT developer mode, add a custom MCP server, paste the URL below, and complete the OAuth sign-in approval. This connection uses OAuth; do not add an Application Password header.',
+			'shaped-kit'
+		),
+	},
+	{
 		key: 'codex',
+		kind: 'config',
 		label: __( 'Codex', 'shaped-kit' ),
 		note: __(
 			'Open Settings → Connect to a custom MCP, choose the Streamable HTTP tab, and fill in these fields.',
@@ -36,9 +76,15 @@ export const clients = () => [
 	},
 	{
 		key: 'copilot',
+		kind: 'config',
+		signIn: 'yes',
 		label: __( 'GitHub Copilot', 'shaped-kit' ),
 		note: __(
 			'Paste this JSON into your VS Code MCP configuration (.vscode/mcp.json or User settings).',
+			'shaped-kit'
+		),
+		signInNote: __(
+			'Paste this JSON into your VS Code MCP configuration (.vscode/mcp.json or User settings), start the server, and approve the sign-in in your browser. No password is needed.',
 			'shaped-kit'
 		),
 		tip: __(
@@ -48,9 +94,15 @@ export const clients = () => [
 	},
 	{
 		key: 'cursor',
+		kind: 'config',
+		signIn: 'open-registration',
 		label: __( 'Cursor', 'shaped-kit' ),
 		note: __(
 			'Paste this JSON into Cursor → Settings → MCP, then restart Cursor.',
+			'shaped-kit'
+		),
+		signInNote: __(
+			'Paste this JSON into Cursor → Settings → MCP, click Connect next to the server, and approve the sign-in in your browser. No password is needed.',
 			'shaped-kit'
 		),
 		tip: __(
@@ -60,9 +112,15 @@ export const clients = () => [
 	},
 	{
 		key: 'claude-desktop',
+		kind: 'signin',
+		signIn: 'yes',
 		label: __( 'Claude Desktop', 'shaped-kit' ),
 		note: __(
 			'Add these entries inside the "mcpServers" object of claude_desktop_config.json. If connecting to a local HTTPS dev site with a self-signed certificate, add NODE_TLS_REJECT_UNAUTHORIZED: 0 (note: disables certificate checks). If the file already has one, merge them into it rather than pasting a second object, and check there is no comma after the last entry. Then restart Claude Desktop. If it cannot find npx, replace "npx" with its full path (run `which npx`).',
+			'shaped-kit'
+		),
+		signInNote: __(
+			'In Claude Desktop, open Customize → Connectors → Add custom connector, paste the URL below, and complete the sign-in approval. No password or configuration file is needed.',
 			'shaped-kit'
 		),
 		tip: __(
@@ -72,6 +130,7 @@ export const clients = () => [
 	},
 	{
 		key: 'gemini-cli',
+		kind: 'config',
 		label: __( 'Gemini CLI', 'shaped-kit' ),
 		note: __(
 			'Paste this JSON into your Gemini CLI settings file (~/.gemini/settings.json).',
@@ -84,6 +143,7 @@ export const clients = () => [
 	},
 	{
 		key: 'generic',
+		kind: 'config',
 		label: __( 'Other', 'shaped-kit' ),
 		note: __(
 			'Use the address and the Basic header with any HTTP MCP client. The curl line is a quick test.',
@@ -152,6 +212,137 @@ const byKey = ( list, build ) =>
 
 const json = ( value ) => JSON.stringify( value, null, 2 );
 
+const signInSteps = ( list ) =>
+	list
+		.map( ( product ) =>
+			[
+				`URL: ${ product.endpoint_url }`,
+				__(
+					'Sign-in: the client opens this site’s sign-in and approval page.',
+					'shaped-kit'
+				),
+			].join( '\n' )
+		)
+		.join( '\n\n' );
+
+/**
+ * Build the sign-in text for one client: never a username, password or header.
+ *
+ * A token is bound to the exact endpoint URL built from the site's home address, so the products must
+ * carry that canonical URL as `endpoint_url` (the panel reads it from the sign-in settings).
+ *
+ * @param {string}  client                   A key from `clients()`.
+ * @param {Object}  options                  What to build from.
+ * @param {Array}   options.products         Products with `slug` and the canonical `endpoint_url`.
+ * @param {boolean} options.openRegistration Whether open registration is switched on.
+ * @return {string} The text, or an empty string for a client that cannot sign in here.
+ */
+export const buildSignIn = (
+	client,
+	{ products, openRegistration = false }
+) => {
+	const list = entries( products );
+	const item = clients().find( ( entry ) => entry.key === client );
+	const allowed =
+		'yes' === item?.signIn ||
+		( 'open-registration' === item?.signIn && true === openRegistration );
+
+	if ( ! allowed || ! list.length ) {
+		return '';
+	}
+
+	// The entries a live run installed: no header, so the app signs in by itself.
+	if ( 'copilot' === client ) {
+		return json( {
+			servers: byKey( list, ( product ) => ( {
+				type: 'http',
+				url: product.endpoint_url,
+			} ) ),
+		} );
+	}
+
+	if ( 'cursor' === client ) {
+		return json( {
+			mcpServers: byKey( list, ( product ) => ( {
+				url: product.endpoint_url,
+			} ) ),
+		} );
+	}
+
+	if ( 'signin' === item.kind ) {
+		return signInSteps( list );
+	}
+
+	if ( 'command' === item.kind ) {
+		// User scope, so the server works from any folder, not only the one the command ran in.
+		return list
+			.map(
+				( product ) =>
+					`claude mcp add --scope user --transport http '${ shellQuote(
+						product.slug
+					) }' '${ shellQuote( product.endpoint_url ) }'`
+			)
+			.join( '\n\n' );
+	}
+
+	return '';
+};
+
+/**
+ * A link that opens the client with this product's server filled in, for the clients whose link was
+ * proven in a live run (one_click_connect_plan §7): Claude.ai, Cursor and VS Code.
+ *
+ * The link holds only the name and the canonical URL, never a credential: the client signs in itself.
+ * It follows the same rule as the sign-in setup (ClientPicker `signInReady()`), so a link never installs
+ * a server that cannot sign in.
+ *
+ * @param {string}  client                   A key from `clients()`.
+ * @param {Object}  product                  Product with `name`, `slug` and the canonical `endpoint_url`.
+ * @param {Object}  options                  Sign-in state.
+ * @param {boolean} options.enabled          Whether OAuth is on.
+ * @param {boolean} options.openRegistration Whether open registration is on.
+ * @return {string|null} The link, or null when this client has none here.
+ */
+export const deepLink = ( client, product, { enabled, openRegistration } ) => {
+	const item = clients().find( ( entry ) => entry.key === client );
+	const allowed =
+		true === enabled &&
+		( 'yes' === item?.signIn ||
+			( 'open-registration' === item?.signIn &&
+				true === openRegistration ) );
+	const url = product?.endpoint_url || '';
+
+	if ( ! allowed || ! /^https?:\/\//i.test( url ) ) {
+		return null;
+	}
+
+	const name = product.name || product.slug;
+	const encode = encodeURIComponent;
+
+	if ( 'claude-web' === client ) {
+		return `https://claude.ai/customize/connectors?modal=add-custom-connector&connectorName=${ encode(
+			name
+		) }&connectorUrl=${ encode( url ) }`;
+	}
+
+	if ( 'cursor' === client ) {
+		return `cursor://anysphere.cursor-deeplink/mcp/install?name=${ encode(
+			name
+		) }&config=${ encode( toBase64( JSON.stringify( { url } ) ) ) }`;
+	}
+
+	if ( 'copilot' === client ) {
+		const install = `vscode:mcp/install?${ encode(
+			JSON.stringify( { name, type: 'http', url } )
+		) }`;
+		return `https://insiders.vscode.dev/redirect?url=${ encode(
+			install
+		) }`;
+	}
+
+	return null;
+};
+
 /**
  * Build the text for one client.
  *
@@ -160,7 +351,7 @@ const json = ( value ) => JSON.stringify( value, null, 2 );
  * @param {Array}   options.products        Products with `slug` and `endpoint_url`. One with no endpoint is left out.
  * @param {string}  options.username        Username.
  * @param {string}  options.password        Application password.
- * @param {boolean} options.localDev        Whether to switch off TLS checks (the desktop client only), for a development site with a self-signed certificate.
+ * @param {boolean} options.localDev        Whether the site has a self-signed certificate: the desktop config switches TLS checks off, the Claude Code command says how.
  * @return {string} The snippet, or an empty string when there is nothing to connect.
  */
 export const buildSnippet = (
@@ -181,30 +372,28 @@ export const buildSnippet = (
 	const basic = `Basic ${ header }`;
 
 	switch ( client ) {
+		case 'claude-web':
+		case 'chatgpt':
+			return signInSteps( list );
+
 		case 'claude-code':
+			// Straight to the endpoint over HTTP with the header, as the sign-in command does: no bridge
+			// package, no Node. The TLS check belongs to the `claude` process itself, so a local site with a
+			// self-signed certificate gets a note on how to start it, not a flag on the server.
 			return list
 				.map( ( product ) => {
-					const isHttps = /^https:/i.test( product.endpoint_url );
-					const useTlsFlag = localDev && isHttps;
-					const envFlags = [
-						useTlsFlag
-							? '  --env NODE_TLS_REJECT_UNAUTHORIZED=0 \\'
-							: null,
-						`  --env WP_API_URL=${ product.endpoint_url } \\`,
-						`  --env WP_API_USERNAME='${ shellQuote( user ) }' \\`,
-						`  --env WP_API_PASSWORD='${ shellQuote(
-							secret
-						) }' \\`,
-						'  --env OAUTH_ENABLED=false \\',
-					]
-						.filter( Boolean )
-						.join( '\n' );
+					const tlsNote =
+						localDev && /^https:/i.test( product.endpoint_url )
+							? '# Local site with a self-signed certificate: start Claude Code as NODE_TLS_REJECT_UNAUTHORIZED=0 claude (this disables TLS certificate checks for that session).\n'
+							: '';
 
-					const tlsWarning = useTlsFlag
-						? '# Note: NODE_TLS_REJECT_UNAUTHORIZED=0 disables TLS certificate checks for local self-signed certificates.\n'
-						: '';
-
-					return `${ tlsWarning }claude mcp add \\\n  --transport stdio \\\n  ${ product.slug } \\\n${ envFlags }\n  -- npx -y @automattic/mcp-wordpress-remote@latest`;
+					return `${ tlsNote }claude mcp add --scope user --transport http '${ shellQuote(
+						product.slug
+					) }' '${ shellQuote(
+						product.endpoint_url
+					) }' \\\n  --header 'Authorization: ${ shellQuote(
+						basic
+					) }'`;
 				} )
 				.join( '\n\n' );
 

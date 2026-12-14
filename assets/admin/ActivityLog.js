@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from '@wordpress/element';
+import { useCallback, useEffect, useRef, useState } from '@wordpress/element';
 import { __, sprintf } from '@wordpress/i18n';
 import { describeError, fetchLogs } from './api';
 
@@ -21,10 +21,12 @@ const ActivityLog = ( { products = [] } ) => {
 	const [ perPage, setPerPage ] = useState( 15 );
 	const [ selectedProduct, setSelectedProduct ] = useState( '' );
 	const [ selectedOutcome, setSelectedOutcome ] = useState( '' );
-	const [ loading, setLoading ] = useState( false );
+	const [ loading, setLoading ] = useState( true );
 	const [ error, setError ] = useState( '' );
+	const latestRequest = useRef( 0 );
 
 	const loadLogs = useCallback( () => {
+		const request = ++latestRequest.current;
 		setLoading( true );
 		setError( '' );
 
@@ -35,15 +37,22 @@ const ActivityLog = ( { products = [] } ) => {
 			outcome: selectedOutcome,
 		} )
 			.then( ( data ) => {
+				if ( request !== latestRequest.current ) {
+					return;
+				}
 				setLogs( data.items || [] );
 				setTotal( data.total || 0 );
 				setTotalPages( data.total_pages || 1 );
 			} )
 			.catch( ( err ) => {
-				setError( describeError( err ) );
+				if ( request === latestRequest.current ) {
+					setError( describeError( err ) );
+				}
 			} )
 			.finally( () => {
-				setLoading( false );
+				if ( request === latestRequest.current ) {
+					setLoading( false );
+				}
 			} );
 	}, [ page, perPage, selectedProduct, selectedOutcome ] );
 
@@ -90,6 +99,7 @@ const ActivityLog = ( { products = [] } ) => {
 							} }
 						>
 							<option value="">{ __( 'All Products', 'shaped-kit' ) }</option>
+							<option value="oauth">{ __( 'OAuth', 'shaped-kit' ) }</option>
 							{ products.map( ( p ) => (
 								<option key={ p.slug } value={ p.slug }>
 									{ p.name }
@@ -174,19 +184,26 @@ const ActivityLog = ( { products = [] } ) => {
 						<tr>
 							<th style={ { padding: '12px 18px', fontWeight: 600, width: '170px' } }>{ __( 'Timestamp (UTC)', 'shaped-kit' ) }</th>
 							<th style={ { padding: '12px 16px', fontWeight: 600 } }>{ __( 'Product & Ability', 'shaped-kit' ) }</th>
-							<th style={ { padding: '12px 16px', fontWeight: 600, width: '160px' } }>{ __( 'Client / Key', 'shaped-kit' ) }</th>
+							<th style={ { padding: '12px 16px', fontWeight: 600, width: '160px' } }>{ __( 'Signed in with', 'shaped-kit' ) }</th>
 							<th style={ { padding: '12px 16px', fontWeight: 600, width: '140px' } }>{ __( 'Parameters', 'shaped-kit' ) }</th>
 							<th style={ { padding: '12px 16px', fontWeight: 600, width: '90px' } }>{ __( 'Duration', 'shaped-kit' ) }</th>
 							<th style={ { padding: '12px 18px', fontWeight: 600, width: '110px', textAlign: 'center' } }>{ __( 'Outcome', 'shaped-kit' ) }</th>
 						</tr>
 					</thead>
 					<tbody>
-						{ loading && (
-							<tr>
-								<td colSpan="6" className="shaped-kit-log-empty">
-									{ __( 'Loading activity logs…', 'shaped-kit' ) }
-								</td>
-							</tr>
+						{ loading && logs.length === 0 && (
+							<>
+								<tr className="shaped-kit-log-skeleton-announcement">
+									<td colSpan="6">
+										<span className="screen-reader-text">{ __( 'Loading activity logs…', 'shaped-kit' ) }</span>
+									</td>
+								</tr>
+								{ [ 1, 2, 3, 4, 5 ].map( ( row ) => (
+									<tr key={ `log-skeleton-${ row }` } className="shaped-kit-log-skeleton" aria-hidden="true">
+										<td colSpan="6"><span /></td>
+									</tr>
+								) ) }
+							</>
 						) }
 
 						{ ! loading && logs.length === 0 && (

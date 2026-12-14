@@ -80,9 +80,28 @@ describe( 'ActivityLog Component', () => {
 		expect( container.textContent ).toContain( 'real-testimonials/get-testimonial' );
 		expect( container.textContent ).toContain( 'Claude Code' );
 		expect( container.textContent ).toContain( 'Cursor AI' );
+		expect( container.textContent ).toContain( 'Signed in with' );
 		expect( container.textContent ).toContain( '2 events logged' );
 		expect( container.textContent ).toContain( '12ms' );
 		expect( container.textContent ).toContain( '45ms' );
+	} );
+
+	it( 'offers OAuth as a product filter', async () => {
+		await act( async () => {
+			root.render( <ActivityLog products={ sampleProducts } /> );
+		} );
+
+		const productSelect = container.querySelector( '#sk-filter-product' );
+		expect( productSelect.querySelector( 'option[value="oauth"]' ).textContent ).toBe( 'OAuth' );
+
+		await act( async () => {
+			productSelect.value = 'oauth';
+			productSelect.dispatchEvent( new Event( 'change', { bubbles: true } ) );
+		} );
+
+		expect( fetchLogs ).toHaveBeenCalledWith(
+			expect.objectContaining( { product: 'oauth', page: 1 } )
+		);
 	} );
 
 	it( 'filters logs by product', async () => {

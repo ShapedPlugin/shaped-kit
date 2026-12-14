@@ -102,7 +102,7 @@ class Media_Tools {
 			'post_type'              => 'attachment',
 			'post_status'            => array( 'inherit', 'private' ),
 			'post_mime_type'         => $type,
-			'suppress_filters'       => true,
+			'suppress_filters'       => true, // phpcs:ignore WordPressVIPMinimum.Performance.WPQueryParams.SuppressFilters_suppress_filters -- MCP must read media across languages.
 			'lang'                   => '',
 			'update_post_term_cache' => false,
 		);
@@ -449,7 +449,7 @@ class Media_Tools {
 				'orderby'                => 'ID',
 				'order'                  => 'ASC',
 				'no_found_rows'          => true,
-				'suppress_filters'       => true,
+				'suppress_filters'       => true, // phpcs:ignore WordPressVIPMinimum.Performance.WPQueryParams.SuppressFilters_suppress_filters -- An earlier import in any language counts.
 				'lang'                   => '',
 				'update_post_term_cache' => false,
 			)

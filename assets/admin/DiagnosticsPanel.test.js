@@ -1,6 +1,10 @@
 import { createRoot } from '@wordpress/element';
 import { act } from 'react';
-import DiagnosticsPanel from './DiagnosticsPanel';
+import DiagnosticsPanel, {
+	DiagnosticsSummary,
+	diagnosticsVerdict,
+} from './DiagnosticsPanel';
+import { savePassword, storageKeyFor } from './passwordStore';
 import { testConnection } from './connectionTest';
 
 global.IS_REACT_ACT_ENVIRONMENT = true;
@@ -256,5 +260,160 @@ describe( 'DiagnosticsPanel', () => {
 		await settle();
 
 		expect( testConnection ).toHaveBeenCalledTimes( 1 );
+	} );
+} );
+
+describe( 'Dashboard diagnostics summary', () => {
+	const ok = { slug: 'a', state: 'ok' };
+	const bad = { slug: 'b', state: 'unauthorized' };
+	const incomplete = { slug: 'c', state: 'incomplete' };
+	const off = overview( {
+		environment: { app_passwords_available: false },
+	} );
+	const none = overview( { products: [ product( { enabled: false } ) ] } );
+
+	test.each( [
+		[
+			'a failure outweighs everything',
+			off,
+			[ ok, bad ],
+			'bad',
+			'1 of 2 products failed the connection test.',
+		],
+		[
+			'one failure of one',
+			overview(),
+			[ bad ],
+			'bad',
+			'1 of 1 product failed the connection test.',
+		],
+		[
+			'passwords off',
+			off,
+			null,
+			'warn',
+			'Application passwords are off on this site, so apps that connect with a password cannot.',
+		],
+		[
+			'passwords off by the overview fallback',
+			overview( { environment: {}, app_password: { available: false } } ),
+			null,
+			'warn',
+			'Application passwords are off on this site, so apps that connect with a password cannot.',
+		],
+		[
+			'passwords on by the overview fallback',
+			overview( { environment: {} } ),
+			null,
+			'off',
+			'The site checks pass. Run the connection test to check each product.',
+		],
+		[
+			'no product on',
+			none,
+			null,
+			'warn',
+			'No product is on, so there is nothing to connect to.',
+		],
+		[
+			'every product answered',
+			overview(),
+			[ ok, ok ],
+			'good',
+			'Every product answered the connection test.',
+		],
+		[
+			'a test without a password',
+			overview(),
+			[ ok, incomplete ],
+			'off',
+			'The site checks pass. Add an application password in Settings to test each product.',
+		],
+		[
+			'no test yet',
+			overview(),
+			null,
+			'off',
+			'The site checks pass. Run the connection test to check each product.',
+		],
+	] )( '%s', ( _, data, results, tone, text ) => {
+		expect( diagnosticsVerdict( data, results ) ).toEqual( { tone, text } );
+	} );
+
+	const renderSummary = async ( data, props = {} ) => {
+		container = document.createElement( 'div' );
+		document.body.appendChild( container );
+		root = createRoot( container );
+		await act( async () => {
+			root.render(
+				<DiagnosticsSummary overview={ data } { ...props } />
+			);
+		} );
+	};
+	const button = ( pattern ) =>
+		[ ...container.querySelectorAll( 'button' ) ].find( ( b ) =>
+			pattern.test( b.textContent )
+		);
+	const verdict = () => container.querySelector( '[role="status"]' );
+
+	test( 'nothing is tested until Re-run, which uses the kept password on switched-on products only', async () => {
+		savePassword( storageKeyFor( 'admin' ), 'kept pass' );
+		testConnection.mockResolvedValue( {
+			slug: 'location-weather',
+			state: 'ok',
+		} );
+		await renderSummary(
+			overview( {
+				products: [
+					product(),
+					product( { slug: 'off', enabled: false } ),
+				],
+			} )
+		);
+
+		expect( testConnection ).not.toHaveBeenCalled();
+		expect( verdict().className ).toContain( 'shaped-kit-notice-off' );
+
+		await act( async () => button( /Re-run/ ).click() );
+
+		expect( testConnection ).toHaveBeenCalledTimes( 1 );
+		expect( testConnection ).toHaveBeenCalledWith(
+			expect.objectContaining( { slug: 'location-weather' } ),
+			{ username: 'admin', password: 'kept pass' }
+		);
+		expect( verdict().textContent ).toBe(
+			'Every product answered the connection test.'
+		);
+		expect( verdict().className ).toContain( 'shaped-kit-notice-good' );
+	} );
+
+	test( 'Re-run is disabled while a test runs, then comes back with the verdict', async () => {
+		let answer;
+		testConnection.mockReturnValue(
+			new Promise( ( resolve ) => {
+				answer = resolve;
+			} )
+		);
+		await renderSummary( overview() );
+
+		await act( async () => button( /Re-run/ ).click() );
+		expect( button( /Testing…/ ).disabled ).toBe( true );
+
+		await act( async () =>
+			answer( { slug: 'location-weather', state: 'unauthorized' } )
+		);
+		expect( button( /Re-run/ ).disabled ).toBe( false );
+		expect( verdict().textContent ).toBe(
+			'1 of 1 product failed the connection test.'
+		);
+		expect( verdict().className ).toContain( 'shaped-kit-notice-bad' );
+	} );
+
+	test( 'View details opens the Settings tab', async () => {
+		const onNavigateTab = jest.fn();
+		await renderSummary( overview(), { onNavigateTab } );
+
+		await act( async () => button( /View details/ ).click() );
+		expect( onNavigateTab ).toHaveBeenCalledWith( 'settings' );
 	} );
 } );

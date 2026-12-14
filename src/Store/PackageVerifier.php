@@ -27,13 +27,13 @@ class PackageVerifier {
 	/**
 	 * Allowlisted download domains permitted to serve plugin archives.
 	 *
-	 * Includes the release feed host (`CatalogData::API_BASE`); keep the two in step.
+	 * Hosts: wordpress.org for free plugins, and the release feed host (`CatalogData::API_BASE`) for the Kit and free betas;
+	 * keep the feed host in step with `API_BASE`. No licensing store: the Store installs no paid plugin.
 	 *
 	 * @var string[]
 	 */
 	const ALLOWED_HOSTS = array(
 		'downloads.wordpress.org',
-		'account.shapedplugin.com',
 		'mahbubs.thdevs.com',
 	);
 

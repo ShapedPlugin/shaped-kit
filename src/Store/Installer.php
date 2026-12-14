@@ -7,7 +7,9 @@
  * - Filesystem permission and direct access checks (SE09).
  * - Strict destination directory protection (abort_if_destination_exists) (SE07).
  * - Output buffering to discard wire contamination (SE16).
- * - Pre-unpack SHA-256 verification (SE05).
+ * - Pre-unpack SHA-256 verification of signed betas (SE05). A free plugin comes from wordpress.org at the version
+ *   wordpress.org names (WpOrgVersions), with core's own trust: core passes no signature flag for plugin installs
+ *   or updates, so `download_package()` keeps `$check_signatures = false` (class-wp-upgrader.php:307, 337).
  * - Host allowlisting (SE06).
  * - Clean activation with error sandboxing (SE10).
  *
@@ -49,7 +51,7 @@ class Installer {
 	const LOCK_TIMEOUT = 600;
 
 	/**
-	 * Installs and optionally activates a free plugin from wordpress.org.
+	 * Installs and optionally activates a free plugin from wordpress.org, at its current version there.
 	 *
 	 * @param string $slug       Plugin slug (e.g. 'location-weather').
 	 * @param bool   $activate   Whether to activate the plugin after installation.
@@ -62,9 +64,10 @@ class Installer {
 			return $permission_check;
 		}
 
-		// Ensure catalog contains the plugin and get expected checksum.
-		$catalog = CatalogClient::get_catalog();
-		$matched = null;
+		// The catalog decides which plugins the Store may install; wordpress.org gives the version and the download.
+		$catalog             = CatalogClient::get_catalog();
+		$catalog['products'] = CatalogData::store_products( $catalog );
+		$matched             = null;
 		foreach ( $catalog['products'] as $item ) {
 			if ( $item['slug'] === $slug && 'free' === $item['edition'] ) {
 				$matched = $item;
@@ -80,10 +83,17 @@ class Installer {
 			);
 		}
 
-		$builtin = self::refuse_builtin_catalog_install();
-		if ( is_wp_error( $builtin ) ) {
-			return $builtin;
+		// The same slug list as the Store screen, so this is usually the answer the screen already showed.
+		$versions = WpOrgVersions::for_catalog( $catalog );
+		if ( empty( $versions[ $slug ] ) ) {
+			return new \WP_Error(
+				'wporg_unavailable',
+				__( 'WordPress.org did not say which version of this plugin to install. Try again in a minute.', 'shaped-kit' ),
+				array( 'status' => 503 )
+			);
 		}
+		$version     = $versions[ $slug ]['version'];
+		$package_url = $versions[ $slug ]['package'];
 
 		// Acquire exclusive upgrader lock (SE08).
 		require_once ABSPATH . 'wp-admin/includes/class-wp-upgrader.php';
@@ -96,8 +106,6 @@ class Installer {
 		}
 
 		try {
-			// Resolve wordpress.org download package URL.
-			$package_url = sprintf( 'https://downloads.wordpress.org/plugin/%s.%s.zip', $slug, $matched['stable_version'] );
 
 			// Verify host allowlist (SE06).
 			if ( ! PackageVerifier::is_allowed_host( $package_url ) ) {
@@ -109,14 +117,12 @@ class Installer {
 				);
 			}
 
-			// Run download and checksum verification (SE05).
-			$download_result = self::download_and_verify( $package_url, $matched['stable_sha256'] );
-			if ( is_wp_error( $download_result ) ) {
+			require_once ABSPATH . 'wp-admin/includes/file.php';
+			$temp_file = download_url( $package_url, 300 );
+			if ( is_wp_error( $temp_file ) ) {
 				\WP_Upgrader::release_lock( self::LOCK_NAME );
-				return $download_result;
+				return $temp_file;
 			}
-
-			$temp_file = $download_result;
 
 			// A fresh install never replaces a folder that is already there (SE07).
 			$failure = self::install_package_file( $temp_file, false, $slug );
@@ -155,148 +161,7 @@ class Installer {
 			return array(
 				'status'      => 'installed',
 				'slug'        => $slug,
-				'version'     => $matched['stable_version'],
-				'activated'   => $activated,
-				'plugin_file' => $plugin_file,
-			);
-		} catch ( \Throwable $e ) {
-			\WP_Upgrader::release_lock( self::LOCK_NAME );
-			return new \WP_Error(
-				'install_exception',
-				__( 'The plugin could not be installed because an unexpected error occurred.', 'shaped-kit' ),
-				array( 'status' => 500 )
-			);
-		}
-	}
-
-	/**
-	 * Installs and activates a Pro plugin using single-use license verification against the licensing store.
-	 *
-	 * Zero license key persistence in database.
-	 *
-	 * @param string $slug        Plugin slug (e.g. 'location-weather-pro').
-	 * @param string $license_key Raw license key provided in request.
-	 * @param bool   $activate    Whether to activate upon successful installation.
-	 * @return array|\WP_Error
-	 */
-	public static function install_pro_plugin( $slug, $license_key, $activate = true ) {
-		// Capability and file modification checks (SE01, SE13).
-		$permission_check = self::can_install();
-		if ( is_wp_error( $permission_check ) ) {
-			return $permission_check;
-		}
-
-		// Ensure catalog contains the Pro product.
-		$catalog = CatalogClient::get_catalog();
-		$matched = null;
-		foreach ( $catalog['products'] as $item ) {
-			if ( $item['slug'] === $slug && 'pro' === $item['edition'] ) {
-				$matched = $item;
-				break;
-			}
-		}
-
-		if ( ! $matched ) {
-			return new \WP_Error(
-				'product_not_in_catalog',
-				__( 'The requested Pro plugin is not available in the store catalog.', 'shaped-kit' ),
-				array( 'status' => 404 )
-			);
-		}
-
-		if ( '' === trim( (string) $license_key ) ) {
-			return new \WP_Error(
-				'license_key_required',
-				__( 'A valid license key is required to download and install this Pro product.', 'shaped-kit' ),
-				array( 'status' => 400 )
-			);
-		}
-
-		$builtin = self::refuse_builtin_catalog_install();
-		if ( is_wp_error( $builtin ) ) {
-			return $builtin;
-		}
-
-		// 1. Resolve package URL via the store's POST get_version request.
-		$version_info = EddBridge::get_version( $matched, $license_key );
-		if ( is_wp_error( $version_info ) ) {
-			return $version_info;
-		}
-
-		// Store release ahead of the signed catalog would fail the hash check later — refuse early.
-		$version_mismatch = self::refuse_version_mismatch( $version_info['new_version'], $matched['stable_version'] );
-		if ( is_wp_error( $version_mismatch ) ) {
-			return $version_mismatch;
-		}
-
-		$package_url = $version_info['package_url'];
-
-		// 2. Validate host allowlist (SE06).
-		if ( ! PackageVerifier::is_allowed_host( $package_url ) ) {
-			return new \WP_Error(
-				'unauthorized_download_host',
-				__( 'The package download host is not allowed.', 'shaped-kit' ),
-				array( 'status' => 403 )
-			);
-		}
-
-		// 3. Acquire exclusive upgrader lock (SE08).
-		require_once ABSPATH . 'wp-admin/includes/class-wp-upgrader.php';
-		if ( ! \WP_Upgrader::create_lock( self::LOCK_NAME, self::LOCK_TIMEOUT ) ) {
-			return new \WP_Error(
-				'install_in_progress',
-				__( 'Another installation or update is already running. Please wait and try again.', 'shaped-kit' ),
-				array( 'status' => 429 )
-			);
-		}
-
-		try {
-			// 4. Download and verify SHA-256 (SE05).
-			$download_result = self::download_and_verify( $package_url, $matched['stable_sha256'] );
-			if ( is_wp_error( $download_result ) ) {
-				\WP_Upgrader::release_lock( self::LOCK_NAME );
-				return $download_result;
-			}
-
-			$temp_file = $download_result;
-
-			// 5. Install. A fresh install never replaces a folder that is already there (SE07).
-			$failure = self::install_package_file( $temp_file, false, $slug );
-
-			if ( file_exists( $temp_file ) ) {
-				wp_delete_file( $temp_file );
-			}
-
-			\WP_Upgrader::release_lock( self::LOCK_NAME );
-
-			if ( $failure ) {
-				return $failure;
-			}
-
-			// 6. Find plugin file and activate.
-			$plugin_file = self::find_plugin_file( $slug );
-			$activated   = false;
-
-			if ( $activate && $plugin_file ) {
-				$act_result = self::activate_plugin_safely( $plugin_file );
-				if ( is_wp_error( $act_result ) ) {
-					return new \WP_Error(
-						'plugin_activation_failed',
-						sprintf(
-							/* translators: %s: activation error message */
-							__( 'Plugin installed successfully, but activation failed: %s', 'shaped-kit' ),
-							$act_result->get_error_message()
-						),
-						array( 'status' => 500 )
-					);
-				}
-				$activated = true;
-			}
-
-			return array(
-				'status'      => 'installed',
-				'slug'        => $slug,
-				'version'     => $matched['stable_version'],
+				'version'     => $version,
 				'activated'   => $activated,
 				'plugin_file' => $plugin_file,
 			);
@@ -373,32 +238,6 @@ class Installer {
 				'catalog_not_live',
 				__( 'Installs require a verified remote catalog. The bundled catalog cannot be used to install packages.', 'shaped-kit' ),
 				array( 'status' => 503 )
-			);
-		}
-
-		return true;
-	}
-
-	/**
-	 * Refuse when the live store version does not match the signed catalog pin.
-	 *
-	 * @param string $live_version    Version from the licensing store.
-	 * @param string $catalog_version Version pinned in the signed catalog.
-	 * @return true|\WP_Error
-	 */
-	public static function refuse_version_mismatch( $live_version, $catalog_version ) {
-		$live_version    = is_string( $live_version ) ? $live_version : '';
-		$catalog_version = is_string( $catalog_version ) ? $catalog_version : '';
-
-		if ( '' === $live_version || '' === $catalog_version || $live_version !== $catalog_version ) {
-			return new \WP_Error(
-				'catalog_version_mismatch',
-				__( 'The store release version does not match the signed catalog. Publish an updated catalog before installing.', 'shaped-kit' ),
-				array(
-					'status'  => 409,
-					'live'    => $live_version,
-					'catalog' => $catalog_version,
-				)
 			);
 		}
 

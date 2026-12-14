@@ -88,7 +88,7 @@ class StoreTrackIntegrationTest extends WP_UnitTestCase {
 	public function test_package_verifier_enforces_host_allowlist() {
 		// Valid allowlisted hosts.
 		$this->assertTrue( PackageVerifier::is_allowed_host( 'https://downloads.wordpress.org/plugin/location-weather.3.0.7.zip' ) );
-		$this->assertTrue( PackageVerifier::is_allowed_host( 'https://account.shapedplugin.com/edd-sl/package.zip' ) );
+		$this->assertFalse( PackageVerifier::is_allowed_host( 'https://account.shapedplugin.com/edd-sl/package.zip' ), 'No licensing store: no paid package is downloaded.' );
 		$this->assertTrue( PackageVerifier::is_allowed_host( CatalogData::API_BASE . '/betas/package.zip' ) );
 		$this->assertTrue( PackageVerifier::is_allowed_host( CatalogClient::REMOTE_CATALOG_URL ), 'The feed host serves the catalog and the zips.' );
 		$this->assertFalse( PackageVerifier::is_allowed_host( 'https://api.shapedplugin.com/kit/v1/betas/package.zip' ), 'The future production host is not trusted until it is switched to.' );
@@ -151,6 +151,27 @@ class StoreTrackIntegrationTest extends WP_UnitTestCase {
 			3600
 		);
 
+		// wordpress.org names a version, so the install gets as far as the lock.
+		add_filter(
+			'pre_http_request',
+			function () {
+				return array(
+					'response' => array( 'code' => 200 ),
+					'body'     => wp_json_encode(
+						array(
+							'plugins' => array(
+								'location-weather/location-weather.php' => array(
+									'slug'        => 'location-weather',
+									'new_version' => '3.1.2',
+									'package'     => 'https://downloads.wordpress.org/plugin/location-weather.3.1.2.zip',
+								),
+							),
+						)
+					),
+				);
+			}
+		);
+
 		// Simulate another process holding the lock.
 		$locked = WP_Upgrader::create_lock( Installer::LOCK_NAME, 300 );
 		$this->assertTrue( $locked );
@@ -165,6 +186,8 @@ class StoreTrackIntegrationTest extends WP_UnitTestCase {
 		// Release lock.
 		WP_Upgrader::release_lock( Installer::LOCK_NAME );
 		delete_transient( \ShapedKit\Store\CatalogClient::TRANSIENT_CATALOG_CACHE );
+		delete_transient( \ShapedKit\Store\WpOrgVersions::TRANSIENT );
+		remove_all_filters( 'pre_http_request' );
 	}
 
 	/**
@@ -221,68 +244,6 @@ class StoreTrackIntegrationTest extends WP_UnitTestCase {
 	}
 
 	/**
-	 * Test EddBridge::mask_license_key preserves only last 4 characters.
-	 */
-	public function test_edd_bridge_masks_license_keys_safely() {
-		$this->assertSame( '••••', \ShapedKit\Store\EddBridge::mask_license_key( 'abcd' ) );
-		$this->assertSame( '•••••••••••••••5678', \ShapedKit\Store\EddBridge::mask_license_key( '1234-abcd-efgh-5678' ) );
-		$this->assertSame( '', \ShapedKit\Store\EddBridge::mask_license_key( '' ) );
-	}
-
-	/**
-	 * Test read-only license introspection for Location Weather Pro without modifying options.
-	 */
-	public function test_license_introspection_reads_option_safely() {
-		// Mock existing Location Weather Pro license settings.
-		update_option(
-			'location_weather_settings',
-			array(
-				'license_key' => 'mock-license-key-for-weather-pro-9988',
-			)
-		);
-		update_option( 'location_weather_license_key_status', 'valid' );
-
-		$entry = array(
-			'slug'                  => 'location-weather-pro',
-			'edition'               => 'pro',
-			'license_option'        => 'location_weather_settings',
-			'license_key_field'     => 'license_key',
-			'license_status_option' => 'location_weather_license_key_status',
-		);
-
-		$info = \ShapedKit\Store\EddBridge::get_installed_license_info( $entry );
-
-		$this->assertTrue( $info['has_license'] );
-		$this->assertSame( 'valid', $info['status'] );
-		$this->assertStringEndsWith( '9988', $info['masked_key'] );
-		$this->assertStringNotContainsString( 'mock-license-key', $info['masked_key'] );
-
-		// Clean up.
-		delete_option( 'location_weather_settings' );
-		delete_option( 'location_weather_license_key_status' );
-	}
-
-	/**
-	 * Test POST /store/install-pro permissions and empty license rejection.
-	 */
-	public function test_install_pro_endpoint_permissions_and_validation() {
-		// Subscriber rejected.
-		wp_set_current_user( $this->subscriber_id );
-		$request = new WP_REST_Request( 'POST', '/shaped-kit/v1/store/install-pro' );
-		$request->set_param( 'slug', 'location-weather-pro' );
-		$request->set_param( 'license_key', 'valid-key-1234' );
-
-		$response = rest_do_request( $request );
-		$this->assertSame( 403, $response->get_status() );
-
-		// Admin authorized with empty key rejected with 400.
-		wp_set_current_user( $this->admin_id );
-		$request->set_param( 'license_key', '' );
-		$response = rest_do_request( $request );
-		$this->assertSame( 400, $response->get_status() );
-	}
-
-	/**
 	 * Test SE15: Strict No-Downgrade barrier blocks installation if installed version >= beta version.
 	 */
 	public function test_no_downgrade_barrier_blocks_install_if_newer_or_equal() {
@@ -297,8 +258,17 @@ class StoreTrackIntegrationTest extends WP_UnitTestCase {
 			"<?php\n/**\n * Plugin Name: Location Weather\n * Version: 4.0.0\n */\n"
 		);
 
-		// Seed catalog cache with bundled fallback so tests never attempt external network calls.
-		set_transient( \ShapedKit\Store\CatalogClient::TRANSIENT_CATALOG_CACHE, \ShapedKit\Store\CatalogData::get_bundled_catalog(), 3600 );
+		// Seed the catalog cache, with a beta older than what is installed, so the test never reaches the network.
+		$catalog = \ShapedKit\Store\CatalogData::get_bundled_catalog();
+		foreach ( $catalog['products'] as &$item ) {
+			if ( 'location-weather' === $item['slug'] ) {
+				$item['beta_version'] = '3.1.0-beta1';
+				$item['beta_url']     = CatalogData::API_BASE . '/betas/location-weather/3.1.0-beta1.zip';
+				$item['beta_sha256']  = str_repeat( 'c', 64 );
+			}
+		}
+		unset( $item );
+		set_transient( \ShapedKit\Store\CatalogClient::TRANSIENT_CATALOG_CACHE, $catalog, 3600 );
 
 		$result = \ShapedKit\Store\BetaInstaller::install_beta( 'location-weather' );
 
@@ -790,14 +760,6 @@ class StoreTrackIntegrationTest extends WP_UnitTestCase {
 		return array(
 			'catalog'      => array( 'GET', '/shaped-kit/v1/store/catalog', array() ),
 			'install'      => array( 'POST', '/shaped-kit/v1/store/install', array( 'slug' => 'location-weather' ) ),
-			'install-pro'  => array(
-				'POST',
-				'/shaped-kit/v1/store/install-pro',
-				array(
-					'slug'        => 'location-weather-pro',
-					'license_key' => 'not-a-real-key',
-				),
-			),
 			'activate'     => array( 'POST', '/shaped-kit/v1/store/activate', array( 'slug' => 'location-weather' ) ),
 			'install-beta' => array( 'POST', '/shaped-kit/v1/store/install-beta', array( 'slug' => 'location-weather' ) ),
 		);

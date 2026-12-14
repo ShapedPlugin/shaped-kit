@@ -4,12 +4,16 @@
  * Risks covered: a snippet that does not authenticate (a wrong header, a name that breaks the encoding,
  * spaces left in the password), a shell line broken or made to run something by a quote in a value, the
  * TLS check switched off when nobody asked, and a snippet written for a product that has no endpoint.
+ * Sign-in text: a password or header leaking into it, a hostile slug or URL breaking out of the
+ * command, and a client offered sign-in that it has not been proven to complete.
  */
 import {
+	buildSignIn,
 	buildSnippet,
 	clientConfigFile,
 	clients,
 	credentials,
+	deepLink,
 } from './snippets';
 
 const weather = {
@@ -67,23 +71,46 @@ describe( 'buildSnippet', () => {
 		...overrides,
 	} );
 
-	test( 'Claude Code is one claude mcp add command using the stdio bridge', () => {
+	test( 'Claude Code is one claude mcp add command straight to the endpoint, with the Basic header', () => {
 		const text = buildSnippet( 'claude-code', options() );
 
-		expect( text ).toContain( 'claude mcp add' );
-		expect( text ).toContain( '--transport stdio' );
-		expect( text ).toContain( 'location-weather' );
-		expect( text ).toContain(
-			`--env WP_API_URL=${ weather.endpoint_url }`
+		expect( text ).toBe(
+			`claude mcp add --scope user --transport http 'location-weather' '${
+				weather.endpoint_url
+			}' \\\n  --header 'Authorization: Basic ${ window.btoa(
+				'admin:abcdefghijklmnopqrstuvwx'
+			) }'`
 		);
-		expect( text ).toContain( "--env WP_API_USERNAME='admin'" );
-		expect( text ).toContain(
-			"--env WP_API_PASSWORD='abcdefghijklmnopqrstuvwx'"
+		expect( text ).not.toContain( 'npx' );
+		expect( text ).not.toContain( 'WP_API_PASSWORD' );
+	} );
+
+	test( 'hosted Claude and ChatGPT snippets carry only the URL they are given, no credentials', () => {
+		// The drawer passes the server's canonical URL as endpoint_url (HostedSetup).
+		const hosted = options( { products: [ weather ] } );
+
+		[ 'claude-web', 'chatgpt' ].forEach( ( client ) => {
+			const text = buildSnippet( client, hosted );
+
+			expect( text ).toContain( `URL: ${ weather.endpoint_url }` );
+			expect( text ).toContain( 'sign-in and approval page' );
+			expect( text ).not.toContain( 'Authorization' );
+			expect( text ).not.toContain( expected );
+		} );
+	} );
+
+	test( 'password clients keep the product URL even when a canonical one is present', () => {
+		const product = {
+			...weather,
+			canonical_url: 'https://home.test/wp-json/location-weather/mcp',
+		};
+		const text = buildSnippet(
+			'codex',
+			options( { products: [ product ] } )
 		);
-		expect( text ).toContain( '--env OAUTH_ENABLED=false' );
-		expect( text ).toContain(
-			'-- npx -y @automattic/mcp-wordpress-remote@latest'
-		);
+
+		expect( text ).toContain( `URL:          ${ weather.endpoint_url }` );
+		expect( text ).not.toContain( product.canonical_url );
 	} );
 
 	test( 'Codex lists the fields to fill in', () => {
@@ -292,6 +319,17 @@ describe( 'buildSnippet', () => {
 		expect( map.cursor.tip ).toMatch( /Restart required/ );
 		expect( map.copilot.tip ).toMatch( /Restart required/ );
 	} );
+
+	test( 'hosted client tabs have distinct labels and setup instructions', () => {
+		const map = Object.fromEntries(
+			clients().map( ( item ) => [ item.key, item ] )
+		);
+
+		expect( map[ 'claude-web' ].label ).toMatch( /Claude/ );
+		expect( map[ 'claude-web' ].note ).toMatch( /Connectors/ );
+		expect( map.chatgpt.label ).toBe( 'ChatGPT' );
+		expect( map.chatgpt.note ).toMatch( /custom MCP server/ );
+	} );
 } );
 
 describe( 'clientConfigFile', () => {
@@ -300,13 +338,16 @@ describe( 'clientConfigFile', () => {
 		[ 'cursor', '~/.cursor/mcp.json' ],
 		[ 'copilot', '.vscode/mcp.json' ],
 		[ 'gemini-cli', '~/.gemini/settings.json' ],
-	] )( '%s downloads under a Kit name, never its own file %s', ( client, target ) => {
-		const file = clientConfigFile( client );
+	] )(
+		'%s downloads under a Kit name, never its own file %s',
+		( client, target ) => {
+			const file = clientConfigFile( client );
 
-		expect( file.target ).toBe( target );
-		expect( file.download ).toBe( `shaped-kit-${ client }-mcp.json` );
-		expect( file.download ).not.toBe( target.split( '/' ).pop() );
-	} );
+			expect( file.target ).toBe( target );
+			expect( file.download ).toBe( `shaped-kit-${ client }-mcp.json` );
+			expect( file.download ).not.toBe( target.split( '/' ).pop() );
+		}
+	);
 
 	test.each( [ 'claude-code', 'codex', 'generic', 'unknown' ] )(
 		'%s has no file to download',
@@ -314,4 +355,356 @@ describe( 'clientConfigFile', () => {
 			expect( clientConfigFile( client ) ).toBeNull();
 		}
 	);
+} );
+
+describe( 'buildSignIn', () => {
+	const KINDS = [ 'signin', 'command', 'config' ];
+	const keys = ( filter ) =>
+		clients()
+			.filter( filter )
+			.map( ( item ) => item.key )
+			.sort();
+	const signsIn = keys( ( item ) => item.signIn );
+	const open = { openRegistration: true };
+
+	test( 'every client has a known kind, and only clients seen signing in live can sign in', () => {
+		clients().forEach( ( { kind } ) => expect( KINDS ).toContain( kind ) );
+		expect( keys( ( item ) => item.kind === 'signin' ) ).toEqual( [
+			'chatgpt',
+			'claude-desktop',
+			'claude-web',
+		] );
+		expect( keys( ( item ) => item.kind === 'command' ) ).toEqual( [
+			'claude-code',
+		] );
+		expect( keys( ( item ) => item.signIn === 'yes' ) ).toEqual( [
+			'chatgpt',
+			'claude-code',
+			'claude-desktop',
+			'claude-web',
+			'copilot',
+		] );
+		expect(
+			keys( ( item ) => item.signIn === 'open-registration' )
+		).toEqual( [ 'cursor' ] );
+		clients().forEach( ( { signIn } ) =>
+			expect( [ undefined, 'yes', 'open-registration' ] ).toContain(
+				signIn
+			)
+		);
+	} );
+
+	test( 'no sign-in text carries a username, password, header or placeholder', () => {
+		signsIn.forEach( ( client ) => {
+			// Credentials passed by mistake must still be ignored.
+			const text = buildSignIn( client, {
+				products: [ weather, testimonials ],
+				...login,
+				...open,
+			} );
+
+			expect( text ).not.toBe( '' );
+			expect( text ).not.toMatch(
+				/Authorization|Basic|headers|WP_API|admin|abcd|<your-|<base64/
+			);
+		} );
+	} );
+
+	test( 'Claude Code signs in over HTTP in user scope, one command per product', () => {
+		const text = buildSignIn( 'claude-code', {
+			products: [ weather, testimonials ],
+		} );
+
+		expect( text.split( '\n\n' ) ).toEqual( [
+			`claude mcp add --scope user --transport http 'location-weather' '${ weather.endpoint_url }'`,
+			`claude mcp add --scope user --transport http 'real-testimonials' '${ testimonials.endpoint_url }'`,
+		] );
+	} );
+
+	test( 'a hostile slug or URL stays inside its quotes', () => {
+		const text = buildSignIn( 'claude-code', {
+			products: [
+				{
+					slug: "x'; rm -rf ~; '",
+					endpoint_url: "https://a.test/mcp?a=1&b=$(id)'`id`",
+				},
+			],
+		} );
+
+		expect( text ).toBe(
+			"claude mcp add --scope user --transport http 'x'\\''; rm -rf ~; '\\''' 'https://a.test/mcp?a=1&b=$(id)'\\''`id`'"
+		);
+	} );
+
+	test( 'the hosted sign-in steps carry the URL only', () => {
+		keys( ( item ) => item.kind === 'signin' ).forEach( ( client ) => {
+			expect( buildSignIn( client, { products: [ weather ] } ) ).toBe(
+				`URL: ${ weather.endpoint_url }\nSign-in: the client opens this site’s sign-in and approval page.`
+			);
+		} );
+	} );
+
+	test( 'Copilot signs in with the URL-only entry the live run installed, open registration or not', () => {
+		[ {}, open ].forEach( ( extra ) => {
+			expect(
+				JSON.parse(
+					buildSignIn( 'copilot', {
+						products: [ weather, testimonials ],
+						...extra,
+					} )
+				)
+			).toEqual( {
+				servers: {
+					'location-weather': {
+						type: 'http',
+						url: weather.endpoint_url,
+					},
+					'real-testimonials': {
+						type: 'http',
+						url: testimonials.endpoint_url,
+					},
+				},
+			} );
+		} );
+	} );
+
+	test( 'Cursor signs in only while open registration is on', () => {
+		expect( buildSignIn( 'cursor', { products: [ weather ] } ) ).toBe( '' );
+		expect(
+			buildSignIn( 'cursor', {
+				products: [ weather ],
+				openRegistration: 'yes',
+			} )
+		).toBe( '' );
+		expect(
+			JSON.parse(
+				buildSignIn( 'cursor', { products: [ weather ], ...open } )
+			)
+		).toEqual( {
+			mcpServers: {
+				'location-weather': { url: weather.endpoint_url },
+			},
+		} );
+	} );
+
+	test( 'a hostile slug or URL stays valid JSON in the sign-in entries', () => {
+		const product = {
+			slug: 'a"b\\c',
+			endpoint_url: 'https://a.test/mcp?x="}{"y',
+		};
+
+		[ 'copilot', 'cursor' ].forEach( ( client ) => {
+			const parsed = JSON.parse(
+				buildSignIn( client, { products: [ product ], ...open } )
+			);
+			const entry = ( parsed.servers || parsed.mcpServers )[
+				product.slug
+			];
+
+			expect( entry.url ).toBe( product.endpoint_url );
+		} );
+	} );
+
+	test( 'a password-only client, an unknown client or nothing to connect gives nothing', () => {
+		keys( ( item ) => ! item.signIn ).forEach( ( client ) => {
+			expect(
+				buildSignIn( client, { products: [ weather ], ...open } )
+			).toBe( '' );
+		} );
+		expect( keys( ( item ) => ! item.signIn ) ).toEqual( [
+			'codex',
+			'gemini-cli',
+			'generic',
+		] );
+		expect( buildSignIn( 'nope', { products: [ weather ] } ) ).toBe( '' );
+		[ 'claude-code', 'copilot', 'cursor', 'claude-web' ].forEach(
+			( client ) => {
+				expect( buildSignIn( client, { products: [], ...open } ) ).toBe(
+					''
+				);
+				expect(
+					buildSignIn( client, {
+						products: [ { slug: 'x', endpoint_url: '' } ],
+						...open,
+					} )
+				).toBe( '' );
+			}
+		);
+	} );
+
+	test( 'a client with a sign-in note keeps its password setup as the fallback', () => {
+		const withNote = keys( ( item ) => item.signInNote );
+
+		expect( withNote ).toEqual( [
+			'claude-code',
+			'claude-desktop',
+			'copilot',
+			'cursor',
+		] );
+		withNote.forEach( ( key ) => {
+			expect(
+				buildSnippet( key, { products: [ weather ], ...login } )
+			).toMatch( new RegExp( `${ expected }|abcdefghijklmnopqrstuvwx` ) );
+		} );
+	} );
+} );
+
+describe( 'deepLink', () => {
+	const on = { enabled: true, openRegistration: true };
+	const hostile = {
+		slug: 'real-testimonials',
+		name: `A&B #"José'<x>`,
+		endpoint_url:
+			'https://site.test/?rest_route=/real-testimonials/mcp&x=1#frag',
+	};
+
+	// Reads the server back out of a link the way each client would.
+	const readBack = ( client, link ) => {
+		const query = new URL( link ).searchParams;
+		if ( 'claude-web' === client ) {
+			return {
+				name: query.get( 'connectorName' ),
+				url: query.get( 'connectorUrl' ),
+			};
+		}
+		if ( 'cursor' === client ) {
+			const config = JSON.parse(
+				decodeURIComponent(
+					Array.from(
+						window.atob( query.get( 'config' ) ),
+						( c ) =>
+							`%${ c
+								.charCodeAt( 0 )
+								.toString( 16 )
+								.padStart( 2, '0' ) }`
+					).join( '' )
+				)
+			);
+			return { name: query.get( 'name' ), config };
+		}
+		const install = query.get( 'url' );
+		expect( install.startsWith( 'vscode:mcp/install?' ) ).toBe( true );
+		return JSON.parse(
+			decodeURIComponent( install.slice( 'vscode:mcp/install?'.length ) )
+		);
+	};
+
+	test( 'Claude.ai opens the add-connector form with the name and URL', () => {
+		const link = deepLink( 'claude-web', testimonials, on );
+
+		expect(
+			link.startsWith( 'https://claude.ai/customize/connectors?' )
+		).toBe( true );
+		expect( new URL( link ).searchParams.get( 'modal' ) ).toBe(
+			'add-custom-connector'
+		);
+		expect( readBack( 'claude-web', link ) ).toEqual( {
+			name: 'Real Testimonials',
+			url: testimonials.endpoint_url,
+		} );
+	} );
+
+	test( 'Cursor gets an install link whose config holds only the URL', () => {
+		const link = deepLink( 'cursor', testimonials, on );
+
+		expect(
+			link.startsWith( 'cursor://anysphere.cursor-deeplink/mcp/install?' )
+		).toBe( true );
+		expect( readBack( 'cursor', link ) ).toEqual( {
+			name: 'Real Testimonials',
+			config: { url: testimonials.endpoint_url },
+		} );
+	} );
+
+	test( 'VS Code gets the redirect to its install link with an http server', () => {
+		const link = deepLink( 'copilot', testimonials, on );
+
+		// Encoded twice, as in the link proven in the live run: the redirect page decodes once.
+		expect(
+			link.startsWith(
+				'https://insiders.vscode.dev/redirect?url=vscode%3Amcp%2Finstall%3F%257B%2522name%2522'
+			)
+		).toBe( true );
+		expect( readBack( 'copilot', link ) ).toEqual( {
+			name: 'Real Testimonials',
+			type: 'http',
+			url: testimonials.endpoint_url,
+		} );
+	} );
+
+	test.each( [ 'claude-web', 'cursor', 'copilot' ] )(
+		'%s: a hostile name or URL comes back exactly, in one parameter',
+		( client ) => {
+			const back = readBack( client, deepLink( client, hostile, on ) );
+
+			expect( back.name ).toBe( hostile.name );
+			expect( back.url || back.config.url ).toBe( hostile.endpoint_url );
+		}
+	);
+
+	test( 'Cursor has no link while open registration is off: it could not sign in', () => {
+		expect(
+			deepLink( 'cursor', testimonials, {
+				enabled: true,
+				openRegistration: false,
+			} )
+		).toBeNull();
+		expect(
+			deepLink( 'claude-web', testimonials, {
+				enabled: true,
+				openRegistration: false,
+			} )
+		).not.toBeNull();
+	} );
+
+	test.each( [ 'claude-web', 'cursor', 'copilot' ] )(
+		'%s: no link while OAuth is off or its state is unknown',
+		( client ) => {
+			expect(
+				deepLink( client, testimonials, {
+					enabled: false,
+					openRegistration: true,
+				} )
+			).toBeNull();
+			expect( deepLink( client, testimonials, {} ) ).toBeNull();
+		}
+	);
+
+	test( 'clients without a proven link get none', () => {
+		clients()
+			.map( ( item ) => item.key )
+			.filter(
+				( key ) =>
+					! [ 'claude-web', 'cursor', 'copilot' ].includes( key )
+			)
+			.forEach( ( key ) => {
+				expect( deepLink( key, testimonials, on ) ).toBeNull();
+			} );
+	} );
+
+	test.each( [
+		[ 'no URL', { slug: 'x', name: 'X' } ],
+		[
+			'a script URL',
+			{ ...testimonials, endpoint_url: 'javascript:alert(1)' },
+		],
+		[ 'a data URL', { ...testimonials, endpoint_url: 'data:text/html,x' } ],
+		[ 'no product', null ],
+	] )( 'no link for %s', ( label, product ) => {
+		[ 'claude-web', 'cursor', 'copilot' ].forEach( ( client ) => {
+			expect( deepLink( client, product, on ) ).toBeNull();
+		} );
+	} );
+
+	test( 'a link never carries a credential', () => {
+		[ 'claude-web', 'cursor', 'copilot' ].forEach( ( client ) => {
+			const back = JSON.stringify(
+				readBack( client, deepLink( client, testimonials, on ) )
+			);
+
+			expect( back ).not.toMatch(
+				/Authorization|Basic|headers|password|WP_API/i
+			);
+		} );
+	} );
 } );

@@ -111,6 +111,7 @@ final class DashboardPage {
 			array(
 				'restUrl'      => esc_url_raw( rest_url( McpController::REST_NAMESPACE . McpController::ROUTE ) ),
 				'storeRestUrl' => esc_url_raw( rest_url( McpController::REST_NAMESPACE . '/store' ) ),
+				'oauthRestUrl' => esc_url_raw( rest_url( McpController::REST_NAMESPACE . '/oauth' ) ),
 				// A string: wp_localize_script() turns every scalar into one (class-wp-scripts.php:651-659), and false would arrive as ''.
 				'storeLive'    => \ShapedKit\Store\StoreGate::is_live() ? '1' : '0',
 				'version'      => SHAPED_KIT_VERSION,
@@ -134,6 +135,11 @@ final class DashboardPage {
 			81
 		);
 
+		// Only this page: wp-admin/admin.php:246 fires load-{hook} before admin-header.php prints any notice.
+		if ( '' !== self::$hook_suffix ) {
+			add_action( 'load-' . self::$hook_suffix, array( __CLASS__, 'on_load' ) );
+		}
+
 		add_submenu_page(
 			self::SLUG,
 			__( 'AI & MCP', 'shaped-kit' ),
@@ -142,6 +148,30 @@ final class DashboardPage {
 			self::SLUG,
 			array( __CLASS__, 'render_page' )
 		);
+	}
+
+	/**
+	 * On the dashboard's own load: hide other plugins' admin notices, which would sit above the app (UI plan
+	 * decision 6). Added at the last moment before core prints them (in_admin_header, admin-header.php:322,
+	 * then the notice hooks at :344-366), so a notice registered late is hidden too. No argument: do_action()
+	 * would pass '' (PRD E143).
+	 *
+	 * @return void
+	 */
+	public static function on_load() {
+		add_action( 'in_admin_header', array( __CLASS__, 'hide_notices' ), PHP_INT_MAX );
+	}
+
+	/**
+	 * Remove every notice callback on this page (remove_all_actions(): wp-includes/plugin.php:651). The app
+	 * shows its own messages. No argument: do_action() would pass '' (PRD E143).
+	 *
+	 * @return void
+	 */
+	public static function hide_notices() {
+		foreach ( array( 'network_admin_notices', 'user_admin_notices', 'admin_notices', 'all_admin_notices' ) as $hook ) {
+			remove_all_actions( $hook );
+		}
 	}
 
 	/**
@@ -179,7 +209,7 @@ final class DashboardPage {
 
 		printf(
 			'<div class="wrap"><div id="shaped-kit-dashboard"><h1>%s</h1>',
-			esc_html__( 'AI & MCP', 'shaped-kit' )
+			esc_html__( 'AI & MCP Hub', 'shaped-kit' )
 		);
 
 		if ( ! is_readable( $asset_file ) ) {

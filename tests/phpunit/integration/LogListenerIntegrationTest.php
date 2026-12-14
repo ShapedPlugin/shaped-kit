@@ -140,7 +140,7 @@ final class LogListenerIntegrationTest extends WP_UnitTestCase {
 			)
 		);
 
-		$this->assertSame( 'Claude Code on MacBook', LogListener::get_current_app_password_name() );
+		$this->assertSame( 'App password: Claude Code on MacBook', LogListener::get_current_app_password_name() );
 
 		// Now trigger tool call action.
 		do_action(
@@ -159,7 +159,97 @@ final class LogListenerIntegrationTest extends WP_UnitTestCase {
 
 		$this->assertNotNull( $row );
 		$this->assertSame( 'real-testimonials', $row->product );
-		$this->assertSame( 'Claude Code on MacBook', $row->app_password_name );
+		$this->assertSame( 'App password: Claude Code on MacBook', $row->app_password_name );
+	}
+
+	/**
+	 * PRD E334: an Application Password cannot be named to pass for an OAuth connection. Every name gets the
+	 * prefix, so a look-alike letter from another script (Cyrillic "О") or a hidden character cannot get past
+	 * a pattern, and a name too long for the column is clipped after the prefix.
+	 *
+	 * @return void
+	 */
+	public function test_an_app_password_cannot_pass_for_oauth(): void {
+		$user  = $this->factory->user->create_and_get( array( 'role' => 'administrator' ) );
+		$cases = array(
+			'OAuth: Claude'          => 'App password: OAuth: Claude',
+			'oauth claude'           => 'App password: oauth claude',
+			"O\u{200B}Auth : Claude" => "App password: O\u{200B}Auth : Claude",
+			' O Auth: Claude'        => 'App password: O Auth: Claude',
+			"\u{041E}Auth: Claude"   => "App password: \u{041E}Auth: Claude",
+			'Claude OAuth: helper'   => 'App password: Claude OAuth: helper',
+			'Claude Desktop'         => 'App password: Claude Desktop',
+			str_repeat( 'x', 300 )   => 'App password: ' . str_repeat( 'x', 255 - strlen( 'App password: ' ) ),
+		);
+
+		foreach ( $cases as $name => $stored ) {
+			LogListener::reset_state();
+			do_action( 'application_password_did_authenticate', $user, array( 'name' => $name ) );
+			$this->assertSame( $stored, LogListener::get_current_app_password_name(), $name );
+		}
+	}
+
+	/**
+	 * Verify that OAuth attribution uses the client name and stores no credential material.
+	 *
+	 * @return void
+	 */
+	public function test_captures_oauth_attribution_with_the_required_label(): void {
+		global $wpdb;
+
+		LogListener::on_oauth_authenticated( "Example App\nBearer secret" );
+		$this->assertSame( 'OAuth: Example App Bearer secret', LogListener::get_current_app_password_name() );
+
+		$this->assertTrue(
+			LogListener::on_tool_called(
+				array(
+					'product' => 'location-weather',
+					'ability' => 'location-weather/get-context',
+					'outcome' => 'ok',
+				)
+			)
+		);
+
+		$table = LogTable::table_name();
+		// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching, WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- Test reads the latest audit row.
+		$row = $wpdb->get_row( "SELECT app_password_name FROM {$table} ORDER BY id DESC LIMIT 1" );
+
+		$this->assertSame( 'OAuth: Example App Bearer secret', $row->app_password_name );
+		$this->assertStringNotContainsString( 'skat_', $row->app_password_name );
+	}
+
+	/**
+	 * Verify OAuth security events use the existing audit shape and do not store identifier values.
+	 *
+	 * @return void
+	 */
+	public function test_logs_an_oauth_security_event_with_safe_fields_only(): void {
+		global $wpdb;
+
+		$this->assertTrue(
+			LogListener::on_oauth_event(
+				array(
+					'event'         => 'connection_approved',
+					'client_name'   => 'Example App',
+					'user_id'       => 42,
+					'argument_keys' => array( 'client_id', 'grant_id', 'access_token' ),
+					'error_id'      => 'none',
+				)
+			)
+		);
+
+		$table = LogTable::table_name();
+		// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching, WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- Test reads the latest audit row.
+		$row = $wpdb->get_row( "SELECT product, ability, outcome, user_id, app_password_name, argument_keys, error_id FROM {$table} ORDER BY id DESC LIMIT 1" );
+
+		$this->assertSame( 'oauth', $row->product );
+		$this->assertSame( 'oauth/connection_approved', $row->ability );
+		$this->assertSame( 'ok', $row->outcome );
+		$this->assertSame( '42', (string) $row->user_id );
+		$this->assertSame( 'OAuth: Example App', $row->app_password_name );
+		$this->assertSame( '["client_id","grant_id","access_token"]', $row->argument_keys );
+		$this->assertSame( 'none', $row->error_id );
+		$this->assertFalse( LogListener::on_oauth_event( array( 'event' => 'unknown_event' ) ) );
 	}
 
 	/**

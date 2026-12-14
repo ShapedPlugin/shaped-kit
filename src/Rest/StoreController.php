@@ -6,6 +6,9 @@
  * - `GET /catalog`: Normalized catalog with local plugin installation & active status.
  * - `POST /install`: Installs and activates a free plugin from wordpress.org.
  * - `POST /activate`: Activates an already installed plugin.
+ * - `POST /install-beta`: Installs a free plugin's signed beta.
+ *
+ * The Store offers free plugins only. Paid editions are not installed, licensed or read here.
  *
  * Permissions:
  * - Gated on manage_options / install_plugins / activate_plugins.
@@ -18,8 +21,10 @@
 namespace ShapedKit\Rest;
 
 use ShapedKit\Store\CatalogClient;
+use ShapedKit\Store\CatalogData;
 use ShapedKit\Store\Installer;
 use ShapedKit\Store\StoreGate;
+use ShapedKit\Store\WpOrgVersions;
 
 defined( 'ABSPATH' ) || exit;
 
@@ -101,34 +106,7 @@ class StoreController {
 			)
 		);
 
-		// 4. POST /store/install-pro
-		register_rest_route(
-			self::REST_NAMESPACE,
-			'/store/install-pro',
-			array(
-				'methods'             => 'POST',
-				'callback'            => array( __CLASS__, 'install_pro_plugin' ),
-				'permission_callback' => array( __CLASS__, 'can_install_plugins' ),
-				'args'                => array(
-					'slug'        => array(
-						'type'              => 'string',
-						'required'          => true,
-						'sanitize_callback' => 'sanitize_key',
-					),
-					'license_key' => array(
-						'type'              => 'string',
-						'required'          => true,
-						'sanitize_callback' => 'sanitize_text_field',
-					),
-					'activate'    => array(
-						'type'    => 'boolean',
-						'default' => true,
-					),
-				),
-			)
-		);
-
-		// 5. POST /store/install-beta
+		// 4. POST /store/install-beta
 		register_rest_route(
 			self::REST_NAMESPACE,
 			'/store/install-beta',
@@ -137,17 +115,12 @@ class StoreController {
 				'callback'            => array( __CLASS__, 'install_beta_plugin' ),
 				'permission_callback' => array( __CLASS__, 'can_install_plugins' ),
 				'args'                => array(
-					'slug'        => array(
+					'slug'     => array(
 						'type'              => 'string',
 						'required'          => true,
 						'sanitize_callback' => 'sanitize_key',
 					),
-					'license_key' => array(
-						'type'              => 'string',
-						'required'          => false,
-						'sanitize_callback' => 'sanitize_text_field',
-					),
-					'activate'    => array(
+					'activate' => array(
 						'type'    => 'boolean',
 						'default' => true,
 					),
@@ -194,8 +167,10 @@ class StoreController {
 	 * @return \WP_REST_Response
 	 */
 	public static function get_catalog( $request ) {
-		$force_refresh = $request->get_param( 'refresh' ) ? true : false;
-		$catalog       = CatalogClient::get_catalog( $force_refresh );
+		$force_refresh       = $request->get_param( 'refresh' ) ? true : false;
+		$catalog             = CatalogClient::get_catalog( $force_refresh );
+		$catalog['products'] = CatalogData::store_products( $catalog );
+		$wporg               = WpOrgVersions::for_catalog( $catalog, $force_refresh );
 
 		require_once ABSPATH . 'wp-admin/includes/plugin.php';
 		$installed_plugins = get_plugins();
@@ -215,7 +190,24 @@ class StoreController {
 
 		$enriched_products = array();
 		foreach ( $catalog['products'] as $product ) {
-			$slug        = $product['slug'];
+			// A catalog cached by an older release may still list a paid edition; the Store offers none.
+			if ( 'free' !== $product['edition'] ) {
+				continue;
+			}
+			$slug = $product['slug'];
+
+			// A wordpress.org plugin's version, requirements and icon are wordpress.org's, read live. A self-hosted entry
+			// (the Kit) keeps its own. With no answer the version is unknown, never an old pinned one.
+			if ( empty( $product['package_url'] ) ) {
+				$live                      = isset( $wporg[ $slug ] ) ? $wporg[ $slug ] : null;
+				$product['stable_version'] = $live ? $live['version'] : null;
+				$product['icon']           = $live ? $live['icon'] : '';
+				if ( $live ) {
+					$product['requires_wp']  = $live['requires_wp'];
+					$product['requires_php'] = $live['requires_php'];
+				}
+			}
+
 			$plugin_file = Installer::find_plugin_file( $slug );
 
 			$installed      = null !== $plugin_file;
@@ -287,24 +279,20 @@ class StoreController {
 			$product_data['mcp_enabled']     = ! empty( $mcp_item['enabled'] );
 			$product_data['mcp_tools_count'] = isset( $mcp_item['tools_count'] ) ? (int) $mcp_item['tools_count'] : 0;
 
-			// Read-only license introspection for Pro products. Only whether a license exists and its status
-			// leave the server. The key itself, even masked, is not sent: the screen has no use for it (PRD H1, §4.1).
-			if ( 'pro' === $product['edition'] ) {
-				$license_info                   = \ShapedKit\Store\EddBridge::get_installed_license_info( $product );
-				$product_data['has_license']    = $license_info['has_license'];
-				$product_data['license_status'] = $license_info['status'];
-			}
-
 			$enriched_products[] = $product_data;
 		}
 
-		// A Pro the site already has, but the catalog does not list as an entry of its own (the Free names it with
-		// `pro_slug`). It is added so the family reads as installed and the Free is not offered next to it (PRD HE20).
-		$listed = array();
-		foreach ( $catalog['products'] as $product ) {
-			$listed[ $product['slug'] ] = true;
-		}
-		foreach ( $catalog['products'] as $product ) {
+		// A paid edition the site already has (the free plugin names it with `pro_slug`). It is added so the family reads
+		// as installed and the free plugin is not offered next to it (PRD HE20). Only free entries count as listed: a
+		// paid entry an older cached catalog still holds was left out above, so its edition is found here instead.
+		$free   = array_filter(
+			$catalog['products'],
+			function ( $product ) {
+				return 'free' === $product['edition'];
+			}
+		);
+		$listed = array_fill_keys( array_column( $free, 'slug' ), true );
+		foreach ( $free as $product ) {
 			if ( empty( $product['pro_slug'] ) || isset( $listed[ $product['pro_slug'] ] ) ) {
 				continue;
 			}
@@ -328,6 +316,8 @@ class StoreController {
 				'serial'         => $catalog['serial'],
 				'expires_at'     => $catalog['expires_at'],
 				'catalog_source' => $sync['source'],
+				// False when wordpress.org gave nothing: the screen then says why no version shows.
+				'versions_live'  => ! empty( $wporg ),
 				'synced_at'      => $sync['fetched_at'],
 				'synced_label'   => $synced_label,
 				'products'       => $enriched_products,
@@ -407,7 +397,6 @@ class StoreController {
 			'name'             => ! empty( $header['Name'] ) ? sanitize_text_field( (string) $header['Name'] ) : $free['name'],
 			'edition'          => 'pro',
 			'product_family'   => $family,
-			'item_id'          => null,
 			'description'      => $free['description'],
 			'stable_version'   => $version,
 			'beta_version'     => null,
@@ -451,25 +440,6 @@ class StoreController {
 	}
 
 	/**
-	 * Handles POST /store/install-pro.
-	 *
-	 * @param \WP_REST_Request $request REST request.
-	 * @return \WP_REST_Response|\WP_Error
-	 */
-	public static function install_pro_plugin( $request ) {
-		$slug        = $request->get_param( 'slug' );
-		$license_key = $request->get_param( 'license_key' );
-		$activate    = (bool) $request->get_param( 'activate' );
-
-		$result = Installer::install_pro_plugin( $slug, $license_key, $activate );
-		if ( is_wp_error( $result ) ) {
-			return $result;
-		}
-
-		return rest_ensure_response( $result );
-	}
-
-	/**
 	 * Handles POST /store/activate.
 	 *
 	 * @param \WP_REST_Request $request REST request.
@@ -493,11 +463,10 @@ class StoreController {
 	 * @return \WP_REST_Response|\WP_Error
 	 */
 	public static function install_beta_plugin( $request ) {
-		$slug        = $request->get_param( 'slug' );
-		$license_key = $request->get_param( 'license_key' );
-		$activate    = (bool) $request->get_param( 'activate' );
+		$slug     = $request->get_param( 'slug' );
+		$activate = (bool) $request->get_param( 'activate' );
 
-		$result = \ShapedKit\Store\BetaInstaller::install_beta( $slug, $license_key, $activate );
+		$result = \ShapedKit\Store\BetaInstaller::install_beta( $slug, $activate );
 		if ( is_wp_error( $result ) ) {
 			return $result;
 		}

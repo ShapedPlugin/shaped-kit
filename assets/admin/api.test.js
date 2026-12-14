@@ -7,9 +7,17 @@
 import apiFetch from '@wordpress/api-fetch';
 import {
 	createAppPassword,
+	disconnectAllOauthConnections,
+	disconnectOauthConnection,
 	describeError,
+	fetchOauthConnections,
+	runOauthDiscoveryTest,
+	fetchOauthPolicy,
+	fetchOauthSettings,
 	fetchOverview,
 	routeUrl,
+	saveOauthPolicy,
+	saveOauthSettings,
 	switchProduct,
 } from './api';
 
@@ -22,6 +30,7 @@ beforeEach( () => {
 	apiFetch.mockClear();
 	window.shapedKitAdmin = {
 		restUrl: 'https://site.test/wp-json/shaped-kit/v1/mcp',
+		oauthRestUrl: 'https://site.test/wp-json/shaped-kit/v1/oauth',
 	};
 } );
 
@@ -87,6 +96,79 @@ describe( 'requests', () => {
 		expect( apiFetch.mock.calls[ 0 ][ 0 ].data ).toEqual( {} );
 		expect( apiFetch.mock.calls[ 1 ][ 0 ].data ).toEqual( {
 			name: 'Laptop',
+		} );
+	} );
+
+	test( 'OAuth reads and writes use the routes the server registers (namespace root, not /mcp) and keep confirmation fields', async () => {
+		await fetchOauthSettings();
+		await saveOauthSettings( {
+			enabled: true,
+			turn_on_anyway: false,
+			browser_test_passed: false,
+			connect_capability: 'manage_options',
+		} );
+		await fetchOauthPolicy();
+		await saveOauthPolicy( {
+			mode: 'only',
+			origins: [ 'https://app.example' ],
+			cimd_urls: [],
+			confirm_tighten: true,
+			affected_client_ids: [ 'client-1' ],
+		} );
+		await fetchOauthConnections();
+		await disconnectOauthConnection( 12 );
+		await disconnectAllOauthConnections( true );
+
+		expect( apiFetch.mock.calls.map( ( [ request ] ) => request ) ).toEqual(
+			[
+				{
+					url: 'https://site.test/wp-json/shaped-kit/v1/oauth/settings',
+				},
+				{
+					url: 'https://site.test/wp-json/shaped-kit/v1/oauth/settings',
+					method: 'POST',
+					data: {
+						enabled: true,
+						turn_on_anyway: false,
+						browser_test_passed: false,
+						connect_capability: 'manage_options',
+					},
+				},
+				{ url: 'https://site.test/wp-json/shaped-kit/v1/oauth/policy' },
+				{
+					url: 'https://site.test/wp-json/shaped-kit/v1/oauth/policy',
+					method: 'POST',
+					data: {
+						mode: 'only',
+						origins: [ 'https://app.example' ],
+						cimd_urls: [],
+						confirm_tighten: true,
+						affected_client_ids: [ 'client-1' ],
+					},
+				},
+				{
+					url: 'https://site.test/wp-json/shaped-kit/v1/oauth/connections',
+				},
+				{
+					url: 'https://site.test/wp-json/shaped-kit/v1/oauth/connections/12',
+					method: 'DELETE',
+				},
+				{
+					url: 'https://site.test/wp-json/shaped-kit/v1/oauth/connections',
+					method: 'DELETE',
+					data: { confirm: true },
+				},
+			]
+		);
+	} );
+
+	test( 'discovery testing requests a browser credential from the OAuth route', async () => {
+		await runOauthDiscoveryTest();
+
+		expect( apiFetch ).toHaveBeenCalledWith( {
+			url: 'https://site.test/wp-json/shaped-kit/v1/oauth/discovery-test',
+			method: 'POST',
+			data: {},
 		} );
 	} );
 } );
