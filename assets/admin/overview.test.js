@@ -2,7 +2,8 @@
  * Tests for the overview wording and totals.
  *
  * Risks covered: a real problem (no adapter, an old adapter, an old WordPress) shown as if all is well,
- * a tool count that includes tools nobody can call, and an unknown status taken for a good one.
+ * a tool count that includes tools nobody can call, an unknown status taken for a good one, and the
+ * site-level lock not shown or shown without where it is set.
  */
 import { adapterValue, notices, statusView, totals } from './overview';
 
@@ -226,6 +227,43 @@ describe( 'notices', () => {
 
 		expect( found ).toHaveLength( 2 );
 		expect( found[ 1 ].text ).toMatch( /No ShapedPlugin product/ );
+	} );
+
+	test( 'the site-level lock is said first and names where it is set', () => {
+		const fromConfig = notices(
+			overview( { kill_switch: { active: true, source: 'constant' } } )
+		);
+		expect( fromConfig ).toHaveLength( 1 );
+		expect( fromConfig[ 0 ] ).toMatchObject( { tone: 'bad' } );
+		expect( fromConfig[ 0 ].text ).toMatch(
+			/wp-config\.php \(SHAPED_MCP_DISABLED\)/
+		);
+
+		const fromPlugin = notices(
+			overview( {
+				kill_switch: { active: true, source: 'filter' },
+				products: [],
+			} )
+		);
+		expect( fromPlugin ).toHaveLength( 2 );
+		expect( fromPlugin[ 0 ].text ).toMatch( /shaped_mcp\/disabled filter/ );
+
+		const unknown = notices(
+			overview( { kill_switch: { active: true, source: 'other' } } )
+		);
+		expect( unknown[ 0 ].text ).toMatch( /by a plugin/ );
+	} );
+
+	test( 'no lock notice unless the lock is exactly on', () => {
+		for ( const lock of [
+			{ active: false, source: '' },
+			{ active: 'true', source: 'constant' },
+			undefined,
+		] ) {
+			expect( notices( overview( { kill_switch: lock } ) ) ).toEqual(
+				[]
+			);
+		}
 	} );
 
 	test( 'an overview that has not loaded yet gives no product notice', () => {

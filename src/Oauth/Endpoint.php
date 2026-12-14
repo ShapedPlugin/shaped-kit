@@ -31,6 +31,7 @@
 
 namespace ShapedKit\Oauth;
 
+use ShapedKit\Mcp\KillSwitch;
 use ShapedKit\Mcp\ProductRegistry;
 use ShapedKit\Rest\McpController;
 use ShapedKit\Rest\OauthController;
@@ -54,10 +55,13 @@ final class Endpoint {
 	 * http request to an https site gets the same "off" answers, so no code, token or credential travels
 	 * in the clear (RFC 6749 §3.2, §10.9).
 	 *
+	 * The site-level lock (KillSwitch) also turns every answer off. It never touches the switch option, so
+	 * no grant is revoked and removing the lock brings back the earlier state (K-4).
+	 *
 	 * @return bool
 	 */
 	public static function enabled(): bool {
-		return self::switched_on() && self::secure_site() && self::secure_request();
+		return ! KillSwitch::active() && self::switched_on() && self::secure_site() && self::secure_request();
 	}
 
 	/**

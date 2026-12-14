@@ -1,11 +1,12 @@
 <?php
 /**
  * The token and revocation routes: form body only, RFC 6749 §5.2 errors, `no-store` on every answer,
- * nothing while OAuth is off, and the URLs the server metadata advertises (plan 4.3, RFC 7009).
+ * nothing while OAuth is off or the site-level lock is on, and the URLs the server metadata advertises (plan 4.3, RFC 7009).
  *
  * @package ShapedKit
  */
 
+use ShapedKit\Mcp\KillSwitch;
 use ShapedKit\Oauth\Authorization;
 use ShapedKit\Oauth\Clients;
 use ShapedKit\Oauth\Endpoint;
@@ -517,6 +518,41 @@ final class OauthTokenRouteIntegrationTest extends WP_UnitTestCase {
 		update_option( Endpoint::OPTION_ENABLED, '1' );
 		$again = $this->post( self::TOKEN, $this->exchange( $code ) );
 		$this->assertSame( array( 400, 'invalid_grant' ), array( $again->get_status(), $again->get_data()['error'] ) );
+	}
+
+	/**
+	 * The site-level lock (PRD E403, E405): while it is on the switch still reads on but OAuth is off, the
+	 * token and revocation routes answer as if they did not exist, and nothing is issued, revoked or
+	 * written. Removing it brings back the connection made before: its refresh token works again (K-4).
+	 *
+	 * @return void
+	 */
+	public function test_the_kill_switch_leaves_connections_dormant(): void {
+		$pair    = $this->post( self::TOKEN, $this->exchange( $this->code() ) );
+		$refresh = array(
+			'grant_type'    => 'refresh_token',
+			'refresh_token' => $pair->get_data()['refresh_token'],
+			'client_id'     => self::CLIENT,
+		);
+		$this->assertSame( 200, $pair->get_status() );
+		$tokens = $this->tokens();
+
+		add_filter( KillSwitch::FILTER, '__return_true' );
+		$this->assertTrue( Endpoint::switched_on() );
+		$this->assertFalse( Endpoint::enabled() );
+
+		foreach ( array( self::TOKEN, self::REVOKE ) as $route ) {
+			$response = $this->post( $route, array_merge( $refresh, array( 'token' => $pair->get_data()['refresh_token'] ) ) );
+			$this->assertSame( 404, $response->get_status(), $route );
+			$this->assertSame( 'rest_no_route', $response->get_data()['code'], $route );
+		}
+
+		$this->assertEquals( $tokens, $this->tokens(), 'nothing issued or deleted while locked' );
+		$this->assertSame( '1', get_option( Endpoint::OPTION_ENABLED ), 'the switch option is never written' );
+
+		remove_all_filters( KillSwitch::FILTER );
+		$this->assertTrue( Endpoint::enabled() );
+		$this->assertSame( 200, $this->post( self::TOKEN, $refresh )->get_status(), 'the connection made before the lock still works' );
 	}
 
 	/**

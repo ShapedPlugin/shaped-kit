@@ -13,7 +13,9 @@ namespace ShapedKit\Tests\Integration;
 
 use ShapedKit\Audit\LogListener;
 use ShapedKit\Audit\LogTable;
+use ShapedKit\Mcp\KillSwitch;
 use ShapedPlugin\Weather\Mcp\Abilities_Registrar;
+use ShapedPlugin\Weather\Mcp\Permission_Gate;
 use ShapedPlugin\Weather\Mcp\Tools\Block_Tools;
 use ShapedPlugin\Weather\Mcp\Tools\Entry_Tools;
 use WP_UnitTestCase;
@@ -387,5 +389,43 @@ class LocationWeatherWriteToolsIntegrationTest extends WP_UnitTestCase {
 
 		$blocks = Block_Tools::find_blocks( array( 'page' => PHP_INT_MAX ) );
 		$this->assertIsArray( $blocks, 'A huge page no longer throws a TypeError in array_slice().' );
+	}
+
+	/**
+	 * The site-level lock in Location Weather's gate (PRD E408–E411): read exactly as the Kit reads it, the endpoint
+	 * off and the switch refused while locked, nothing written, the stored switch back after. Both editions share one
+	 * namespace, so only one loads here; the other edition's gate must be the same file byte for byte.
+	 */
+	public function test_the_site_level_lock_turns_the_endpoint_off_and_writes_nothing() {
+		$plugins = dirname( __DIR__, 4 );
+		$free    = $plugins . '/location-weather/includes/Mcp/Permission_Gate.php';
+		$pro     = $plugins . '/location-weather-pro/includes/Mcp/Permission_Gate.php';
+		if ( file_exists( $free ) && file_exists( $pro ) ) {
+			$this->assertSame( md5_file( $pro ), md5_file( $free ), 'Free and Pro carry the same gate' );
+		}
+
+		foreach ( array( true, 1, '1', 'yes', 'on', 'disabled', array(), false, null, 0, '', '0', 'false', ' FALSE ', 'No', 'OFF' ) as $value ) {
+			$this->assertSame( KillSwitch::constant_locks( $value ), Permission_Gate::constant_locks( $value ), wp_json_encode( $value ) );
+		}
+
+		update_option( Permission_Gate::KILL_SWITCH_OPTION, 'yes' );
+		$this->assertTrue( Permission_Gate::transport() );
+
+		add_filter( 'shaped_mcp/disabled', '__return_true' );
+		$this->assertTrue( Permission_Gate::locked() );
+		$this->assertFalse( Permission_Gate::is_enabled() );
+		$this->assertFalse( Permission_Gate::transport() );
+		$this->assertSame( 'splw_mcp_locked', Permission_Gate::check()->get_error_code(), 'diagnostics name the lock' );
+		$refused = Permission_Gate::set_enabled( true );
+		$this->assertWPError( $refused );
+		$this->assertSame( 'splw_mcp_locked', $refused->get_error_code() );
+		$this->assertSame( 'yes', get_option( Permission_Gate::KILL_SWITCH_OPTION ), 'nothing written while locked' );
+		$this->assertTrue( Permission_Gate::set_enabled( false ), 'switching off still saves' );
+		$this->assertSame( 'no', get_option( Permission_Gate::KILL_SWITCH_OPTION ) );
+
+		remove_all_filters( 'shaped_mcp/disabled' );
+		update_option( Permission_Gate::KILL_SWITCH_OPTION, 'yes' );
+		$this->assertTrue( Permission_Gate::transport(), 'back after the lock is removed' );
+		delete_option( Permission_Gate::KILL_SWITCH_OPTION );
 	}
 }

@@ -7,6 +7,7 @@
  */
 
 use ShapedKit\Admin\AuthorizePage;
+use ShapedKit\Mcp\KillSwitch;
 use ShapedKit\Oauth\AttemptTrace;
 use ShapedKit\Oauth\BearerAuth;
 use ShapedKit\Oauth\BrowserDiscovery;
@@ -519,6 +520,64 @@ final class OauthLifecycleIntegrationTest extends WP_UnitTestCase {
 		$this->assertWPError( OauthController::oauth_on( new WP_REST_Request( 'POST', '/shaped-kit/v1' . OauthController::TOKEN_ROUTE ) ) );
 
 		delete_transient( $key );
+	}
+
+	/**
+	 * The site-level lock (PRD E404, E406, E407): the self-check credential opens nothing; switching OAuth or
+	 * open registration on and the discovery test are refused with the source named, and a refused request
+	 * writes none of its fields; the capability and switching off still save; settings report the lock.
+	 *
+	 * @return void
+	 */
+	public function test_the_kill_switch_refuses_turning_on_and_allows_turning_off(): void {
+		Schema::install();
+		wp_set_current_user( self::factory()->user->create( array( 'role' => 'administrator' ) ) );
+		$token = 'skcheck_' . str_repeat( 'd', 32 );
+		$key   = 'shaped_kit_sc_' . hash( 'sha256', $token );
+		set_transient( $key, '1', 30 );
+		$_SERVER['HTTP_X_SHAPED_KIT_SELF_CHECK'] = $token;
+		update_option( Endpoint::OPTION_ENABLED, '0' );
+		add_filter( KillSwitch::FILTER, '__return_true' );
+
+		$this->assertFalse( OauthController::self_check_allowed() );
+		$this->assertNull( WellKnown::answer( 'GET', WellKnown::AS_PATH ) );
+		unset( $_SERVER['HTTP_X_SHAPED_KIT_SELF_CHECK'] );
+		delete_transient( $key );
+
+		$on = new WP_REST_Request( 'POST', '/shaped-kit/v1' . OauthController::SETTINGS_ROUTE );
+		$on->set_param( 'enabled', true );
+		$open = new WP_REST_Request( 'POST', '/shaped-kit/v1' . OauthController::SETTINGS_ROUTE );
+		$open->set_param( 'open_registration', true );
+		$open->set_param( 'connect_capability', 'edit_posts' );
+		foreach ( array( $on, $open, null ) as $request ) {
+			$error = null === $request ? OauthController::discovery_test() : OauthController::save_settings( $request );
+			$this->assertWPError( $error );
+			$this->assertSame( 'shaped_kit_mcp_locked', $error->get_error_code() );
+			$this->assertSame( 403, $error->get_error_data()['status'] );
+			$this->assertSame( 'filter', $error->get_error_data()['source'] );
+		}
+		$this->assertSame( '0', get_option( Endpoint::OPTION_ENABLED ) );
+		$this->assertFalse( OauthController::open_registration() );
+		$this->assertFalse( get_option( OauthController::CONNECT_CAPABILITY_OPTION ), 'a refused request saves none of its fields' );
+
+		$capability = new WP_REST_Request( 'POST', '/shaped-kit/v1' . OauthController::SETTINGS_ROUTE );
+		$capability->set_param( 'connect_capability', 'edit_posts' );
+		$capability->set_param( 'open_registration', false );
+		$saved = OauthController::save_settings( $capability )->get_data();
+		$this->assertSame( 'edit_posts', $saved['connect_capability'] );
+		$this->assertTrue( $saved['locked'] );
+		$this->assertSame( 'filter', $saved['locked_source'] );
+
+		update_option( Endpoint::OPTION_ENABLED, '1' );
+		$off = new WP_REST_Request( 'POST', '/shaped-kit/v1' . OauthController::SETTINGS_ROUTE );
+		$off->set_param( 'enabled', false );
+		$this->assertSame( 200, OauthController::save_settings( $off )->get_status() );
+		$this->assertSame( '0', get_option( Endpoint::OPTION_ENABLED ) );
+
+		remove_all_filters( KillSwitch::FILTER );
+		$unlocked = OauthController::get_settings()->get_data();
+		$this->assertFalse( $unlocked['locked'] );
+		$this->assertSame( '', $unlocked['locked_source'] );
 	}
 
 	/**

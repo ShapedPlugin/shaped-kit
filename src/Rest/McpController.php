@@ -9,6 +9,7 @@ namespace ShapedKit\Rest;
 
 use ShapedKit\Mcp\AdapterBootstrap;
 use ShapedKit\Mcp\AppPasswords;
+use ShapedKit\Mcp\KillSwitch;
 use ShapedKit\Mcp\ProductRegistry;
 use ShapedKit\Mcp\ProductSwitch;
 
@@ -252,6 +253,12 @@ class McpController {
 	 * @return \WP_REST_Response|\WP_Error
 	 */
 	public static function create_app_password( $request ) {
+		// A new password grants access, so the site-level lock refuses it; revoking stays open (K-5).
+		$locked = KillSwitch::refusal();
+		if ( null !== $locked ) {
+			return $locked;
+		}
+
 		$name             = isset( $request['name'] ) ? (string) $request['name'] : '';
 		$replace_previous = ! empty( $request['replace_previous'] );
 
@@ -303,7 +310,16 @@ class McpController {
 	 * @return \WP_REST_Response|\WP_Error
 	 */
 	public static function set_product( $request ) {
-		$result = ProductSwitch::apply( (string) $request['slug'], rest_sanitize_boolean( $request['enabled'] ) );
+		$enabled = rest_sanitize_boolean( $request['enabled'] );
+
+		// Switching on while the site-level lock is on is refused before the product's handler runs;
+		// switching off still goes through (K-5).
+		$locked = $enabled ? KillSwitch::refusal() : null;
+		if ( null !== $locked ) {
+			return $locked;
+		}
+
+		$result = ProductSwitch::apply( (string) $request['slug'], $enabled );
 
 		if ( is_wp_error( $result ) ) {
 			return $result;
@@ -357,6 +373,10 @@ class McpController {
 			'products'            => ProductRegistry::all(),
 			'app_password'        => AppPasswords::support(),
 			'environment'         => self::environment_status(),
+			'kill_switch'         => array(
+				'active' => KillSwitch::active(),
+				'source' => KillSwitch::source(),
+			),
 		);
 	}
 

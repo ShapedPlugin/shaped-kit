@@ -22,6 +22,8 @@
 
 namespace ShapedKit\Oauth;
 
+use ShapedKit\Mcp\KillSwitch;
+
 defined( 'ABSPATH' ) || exit;
 
 /**
@@ -156,11 +158,16 @@ final class BrowserDiscovery {
 	}
 
 	/**
-	 * The credential from the request header, or ''.
+	 * The credential from the request header, or ''. Always '' while the site-level lock is on, so the
+	 * credential opens nothing and no answer is recorded (PRD E404).
 	 *
 	 * @return string
 	 */
 	private static function from_request(): string {
+		if ( KillSwitch::active() ) {
+			return '';
+		}
+
 		// phpcs:ignore WordPress.Security.ValidatedSanitizedInput.InputNotSanitized -- Checked against a strict pattern before use, never printed.
 		$token = isset( $_SERVER['HTTP_X_SHAPED_KIT_BROWSER_DISCOVERY'] ) && is_string( $_SERVER['HTTP_X_SHAPED_KIT_BROWSER_DISCOVERY'] ) ? wp_unslash( $_SERVER['HTTP_X_SHAPED_KIT_BROWSER_DISCOVERY'] ) : '';
 

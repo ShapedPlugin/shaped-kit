@@ -4288,3 +4288,27 @@ msgstr ""
 #: assets/admin/ToolTester.js:495
 msgid "The tool reported that its call failed. Its message is below."
 msgstr ""
+
+#. translators: %s: the constant's name.
+#: src/Mcp/KillSwitch.php:103
+#, php-format
+msgid "MCP is turned off for this site in wp-config.php (%s). Remove that line to turn it on."
+msgstr ""
+
+#. translators: %s: the filter's name.
+#: src/Mcp/KillSwitch.php:105
+#, php-format
+msgid "MCP is turned off for this site by a plugin (the %s filter)."
+msgstr ""
+
+#. translators: %s: the wp-config.php constant's name.
+#: assets/admin/overview.js:125
+#, js-format
+msgid "MCP is turned off for this site in wp-config.php (%s). Remove that line to turn it on. Existing connections are kept."
+msgstr ""
+
+#. translators: %s: the filter's name.
+#: assets/admin/overview.js:133
+#, js-format
+msgid "MCP is turned off for this site by a plugin (the %s filter). Existing connections are kept."
+msgstr ""

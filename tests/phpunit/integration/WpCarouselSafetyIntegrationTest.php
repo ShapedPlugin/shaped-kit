@@ -592,4 +592,45 @@ class WpCarouselSafetyIntegrationTest extends WP_UnitTestCase {
 		$this->assertSame( array( 'status', 'preview', 'confirmation_token', 'expires_in', 'next_step' ), array_keys( $preview ) );
 		$this->assertSame( 'confirmation_required', $preview['status'] );
 	}
+
+	/**
+	 * The site-level lock in this product's copy of the gate (PRD E408–E411): read exactly as the Kit reads it,
+	 * the endpoint off and the switch refused while locked, nothing written, and the stored switch back after.
+	 *
+	 * @dataProvider editions
+	 *
+	 * @param string $plugin Plugin folder.
+	 * @param string $ns     Namespace.
+	 */
+	public function test_the_site_level_lock_turns_the_endpoint_off_and_writes_nothing( $plugin, $ns ) {
+		$this->load( $plugin, $ns );
+		$gate = $ns . '\\Permission_Gate';
+
+		foreach ( array( true, 1, '1', 'yes', 'on', 'disabled', array(), false, null, 0, '', '0', 'false', ' FALSE ', 'No', 'OFF' ) as $value ) {
+			$this->assertSame( \ShapedKit\Mcp\KillSwitch::constant_locks( $value ), $gate::constant_locks( $value ), $plugin . ' ' . wp_json_encode( $value ) );
+		}
+
+		update_option( 'wpcp_mcp_enabled', 'yes' );
+		$this->assertTrue( $gate::transport(), $plugin );
+
+		add_filter( 'shaped_mcp/disabled', '__return_true' );
+		// This product's own filter can force MCP on; under the lock it must not.
+		add_filter( 'wpcp/mcp_enabled', '__return_true' );
+		$this->assertTrue( $gate::locked(), $plugin );
+		$this->assertFalse( $gate::is_enabled(), $plugin );
+		$this->assertFalse( $gate::transport(), $plugin );
+		$this->assertSame( 'wpcp_mcp_locked', $gate::check()->get_error_code(), $plugin . ': diagnostics name the lock' );
+		$refused = $gate::set_enabled( true );
+		$this->assertWPError( $refused, $plugin );
+		$this->assertSame( 'wpcp_mcp_locked', $refused->get_error_code(), $plugin );
+		$this->assertSame( 'yes', get_option( 'wpcp_mcp_enabled' ), $plugin . ': nothing written while locked' );
+		$this->assertTrue( $gate::set_enabled( false ), $plugin . ': switching off still saves' );
+		$this->assertSame( 'no', get_option( 'wpcp_mcp_enabled' ), $plugin );
+
+		remove_all_filters( 'shaped_mcp/disabled' );
+		remove_all_filters( 'wpcp/mcp_enabled' );
+		update_option( 'wpcp_mcp_enabled', 'yes' );
+		$this->assertTrue( $gate::transport(), $plugin . ': back after the lock is removed' );
+		delete_option( 'wpcp_mcp_enabled' );
+	}
 }

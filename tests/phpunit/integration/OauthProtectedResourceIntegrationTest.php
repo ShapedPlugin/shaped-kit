@@ -9,6 +9,7 @@
  * @package ShapedKit
  */
 
+use ShapedKit\Mcp\KillSwitch;
 use ShapedKit\Oauth\BrowserDiscovery;
 use ShapedKit\Oauth\BearerAuth;
 use ShapedKit\Oauth\Endpoint;
@@ -199,6 +200,29 @@ final class OauthProtectedResourceIntegrationTest extends WP_UnitTestCase {
 
 		$_SERVER['HTTP_X_SHAPED_KIT_BROWSER_DISCOVERY'] = 'skdiscover_' . str_repeat( 'f', 32 );
 		$this->assertSame( 404, $this->get( 'demo' )->get_status(), 'Unknown credential.' );
+		BrowserDiscovery::consume( $token );
+		unset( $_SERVER['HTTP_X_SHAPED_KIT_BROWSER_DISCOVERY'] );
+	}
+
+	/**
+	 * While the site-level lock is on a live discovery credential opens nothing and records nothing; once
+	 * the lock is removed the same credential works (PRD E404).
+	 *
+	 * @return void
+	 */
+	public function test_the_kill_switch_closes_browser_discovery(): void {
+		$token = BrowserDiscovery::mint( 29 );
+		$_SERVER['HTTP_X_SHAPED_KIT_BROWSER_DISCOVERY'] = $token;
+		update_option( Endpoint::OPTION_ENABLED, '0' );
+
+		add_filter( KillSwitch::FILTER, '__return_true' );
+		$this->assertFalse( BrowserDiscovery::allowed() );
+		$this->assertSame( 404, $this->get( 'demo' )->get_status() );
+		BrowserDiscovery::record( 'prm:demo' );
+		$this->assertFalse( BrowserDiscovery::passed( $token, 29, array( 'prm:demo' ) ), 'nothing recorded while locked' );
+
+		remove_all_filters( KillSwitch::FILTER );
+		$this->assertSame( 200, $this->get( 'demo' )->get_status(), 'the credential was left alone' );
 		BrowserDiscovery::consume( $token );
 		unset( $_SERVER['HTTP_X_SHAPED_KIT_BROWSER_DISCOVERY'] );
 	}

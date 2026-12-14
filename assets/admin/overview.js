@@ -111,6 +111,32 @@ export const totals = ( overview ) => {
 export const notices = ( overview ) => {
 	const found = [];
 	const adapter = overview?.adapter;
+	const lock = overview?.kill_switch;
+
+	// The site-level lock comes first: while it is on, nothing else on this page can switch MCP on.
+	if ( lock?.active === true ) {
+		found.push( {
+			tone: 'bad',
+			text:
+				lock.source === 'constant'
+					? sprintf(
+							/* translators: %s: the wp-config.php constant's name. */
+							__(
+								'MCP is turned off for this site in wp-config.php (%s). Remove that line to turn it on. Existing connections are kept.',
+								'shaped-kit'
+							),
+							'SHAPED_MCP_DISABLED'
+					  )
+					: sprintf(
+							/* translators: %s: the filter's name. */
+							__(
+								'MCP is turned off for this site by a plugin (the %s filter). Existing connections are kept.',
+								'shaped-kit'
+							),
+							'shaped_mcp/disabled'
+					  ),
+		} );
+	}
 
 	if ( overview?.wordpress_supported === false ) {
 		found.push( {

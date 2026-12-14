@@ -39,6 +39,7 @@ namespace ShapedKit\Rest;
 use ShapedKit\Audit\LogListener;
 use ShapedKit\Admin\AuthorizePage;
 use ShapedKit\Admin\DashboardPage;
+use ShapedKit\Mcp\KillSwitch;
 use ShapedKit\Mcp\ProductRegistry;
 use ShapedKit\Oauth\AttemptTrace;
 use ShapedKit\Oauth\Authorization;
@@ -584,9 +585,14 @@ final class OauthController {
 			);
 		}
 
+		$locked = KillSwitch::source();
+
 		return rest_ensure_response(
 			array(
 				'enabled'                 => Endpoint::enabled(),
+				// The site-level lock: 'constant', 'filter' or '' (K-6).
+				'locked'                  => '' !== $locked,
+				'locked_source'           => $locked,
 				// Switched on, but held off by an insecure stored address (review F1, E357).
 				'paused_insecure_address' => Endpoint::switched_on() && ! Endpoint::secure_site(),
 				// Switched on with secure addresses, but this request reached WordPress as plain http (review F1).
@@ -612,6 +618,11 @@ final class OauthController {
 	 * @return WP_REST_Response|WP_Error
 	 */
 	public static function discovery_test() {
+		$locked = KillSwitch::refusal();
+		if ( null !== $locked ) {
+			return $locked;
+		}
+
 		$user_id = get_current_user_id();
 		if ( $user_id < 1 ) {
 			return new WP_Error( 'rest_forbidden', __( 'You are not allowed to run the discovery test.', 'shaped-kit' ), array( 'status' => 403 ) );
@@ -692,6 +703,15 @@ final class OauthController {
 
 		if ( ! $has_enabled && ! $has_capability && ! $has_open ) {
 			return new WP_Error( 'invalid_settings', __( 'No OAuth setting was supplied.', 'shaped-kit' ), array( 'status' => 400 ) );
+		}
+
+		// While the site-level lock is on, a request that would grant access is refused whole, before any
+		// field is written; switching off and the capability still save (K-5).
+		$turns_on = ( $has_enabled && rest_sanitize_boolean( $request->get_param( 'enabled' ) ) )
+			|| ( $has_open && rest_sanitize_boolean( $request->get_param( 'open_registration' ) ) );
+		$locked   = $turns_on ? KillSwitch::refusal() : null;
+		if ( null !== $locked ) {
+			return $locked;
 		}
 
 		if ( $has_capability ) {
@@ -1135,6 +1155,10 @@ final class OauthController {
 	 * @return bool
 	 */
 	public static function self_check_allowed(): bool {
+		if ( KillSwitch::active() ) {
+			return false;
+		}
+
 		// phpcs:ignore WordPress.Security.ValidatedSanitizedInput.InputNotSanitized -- Credential is compared byte-for-byte.
 		$token = isset( $_SERVER['HTTP_X_SHAPED_KIT_SELF_CHECK'] ) && is_string( $_SERVER['HTTP_X_SHAPED_KIT_SELF_CHECK'] ) ? wp_unslash( $_SERVER['HTTP_X_SHAPED_KIT_SELF_CHECK'] ) : '';
 		return 1 === preg_match( '/^skcheck_[a-f0-9]{32}$/D', $token ) && '1' === get_transient( self::self_check_key( $token ) );

@@ -10,14 +10,17 @@
  * `adapter-template` suite.
  *
  * Risk covered (TESTING.md): a tool served when its toolset is off (rule 1), a tool left out of the toolset map and
- * so always on (rule 5), tools that never reach the audit log (rule 5), an error that leaks (rule 1).
+ * so always on (rule 5), tools that never reach the audit log (rule 5), an error that leaks (rule 1), and an
+ * endpoint that still answers or a switch that turns on while the site-level lock is on (PRD E408–E410).
  *
  * @package ShapedKit
  */
 
 use ShapedPlugin\Template\Mcp\Abilities_Registrar;
 use ShapedPlugin\Template\Mcp\Builder\BlockInserter;
+use ShapedKit\Mcp\KillSwitch;
 use ShapedPlugin\Template\Mcp\Kit_Registration;
+use ShapedPlugin\Template\Mcp\Module;
 use ShapedPlugin\Template\Mcp\Permission_Gate;
 use ShapedPlugin\Template\Mcp\Rest_Controller;
 use ShapedPlugin\Template\Mcp\Builder\Builder_Abilities;
@@ -105,6 +108,7 @@ final class ProductModuleTemplateTest extends WP_UnitTestCase {
 		remove_all_filters( 'template_prefix/mcp_ability_names' );
 		remove_all_filters( 'template_prefix/mcp_toolset_map' );
 		remove_all_actions( 'shaped_kit/mcp_tool_called' );
+		remove_all_filters( 'shaped_mcp/disabled' );
 
 		parent::tear_down();
 	}
@@ -839,5 +843,97 @@ final class ProductModuleTemplateTest extends WP_UnitTestCase {
 		remove_filter( 'map_meta_cap', $deny, 10 );
 
 		$this->assertSame( 'pattern_content_filtered', $refused->get_error_code() );
+	}
+
+	/**
+	 * The product reads the lock's constant exactly as the Kit does, for every value (the two never share code).
+	 */
+	public function test_the_site_lock_reads_every_constant_value_as_the_kit_does(): void {
+		foreach ( array( true, 1, '1', 'yes', 'on', 'disabled', 2, 0.5, array(), false, null, 0, 0.0, '', '0', 'false', ' FALSE ', 'No', 'OFF' ) as $value ) {
+			$this->assertSame( KillSwitch::constant_locks( $value ), Permission_Gate::constant_locks( $value ), wp_json_encode( $value ) );
+		}
+	}
+
+	/**
+	 * E408, E409: locked, the module does not load and the transport refuses, even for a switch stored as on and
+	 * a lock added after boot; nothing is written, so the stored switch comes back when the lock goes.
+	 */
+	public function test_the_site_lock_turns_the_endpoint_off_and_writes_nothing(): void {
+		update_option( Permission_Gate::KILL_SWITCH_OPTION, 'yes' );
+		$this->assertTrue( Permission_Gate::transport() );
+
+		add_filter( 'shaped_mcp/disabled', '__return_true' );
+		$this->assertTrue( Permission_Gate::locked() );
+		$this->assertFalse( Permission_Gate::is_enabled() );
+		$this->assertFalse( Module::should_load() );
+		$this->assertFalse( Permission_Gate::transport() );
+		$this->assertSame( 'template_prefix_mcp_locked', Permission_Gate::check()->get_error_code() );
+		$this->assertSame( 'yes', get_option( Permission_Gate::KILL_SWITCH_OPTION ) );
+
+		delete_option( Permission_Gate::KILL_SWITCH_OPTION );
+		$this->assertFalse( Permission_Gate::is_enabled() );
+		$this->assertNull( get_option( Permission_Gate::KILL_SWITCH_OPTION, null ), 'no default seeded while locked' );
+
+		remove_all_filters( 'shaped_mcp/disabled' );
+		update_option( Permission_Gate::KILL_SWITCH_OPTION, 'yes' );
+		$this->assertTrue( Permission_Gate::transport() );
+	}
+
+	/**
+	 * E410: switching on is refused while locked and stores nothing; switching off still saves. A filter value
+	 * other than exactly true does not lock.
+	 */
+	public function test_the_site_lock_refuses_switching_on_and_allows_switching_off(): void {
+		add_filter( 'shaped_mcp/disabled', '__return_true' );
+		$refused = Permission_Gate::set_enabled( true );
+		$this->assertWPError( $refused );
+		$this->assertSame( 'template_prefix_mcp_locked', $refused->get_error_code() );
+		$this->assertNull( get_option( Permission_Gate::KILL_SWITCH_OPTION, null ) );
+
+		update_option( Permission_Gate::KILL_SWITCH_OPTION, 'yes' );
+		$this->assertTrue( Permission_Gate::set_enabled( false ) );
+		$this->assertSame( 'no', get_option( Permission_Gate::KILL_SWITCH_OPTION ) );
+
+		remove_all_filters( 'shaped_mcp/disabled' );
+		add_filter(
+			'shaped_mcp/disabled',
+			static function () {
+				return 1;
+			}
+		);
+		$this->assertFalse( Permission_Gate::locked() );
+	}
+
+	/**
+	 * E400 in the product: with the constant locking, the filter is never asked. A constant cannot be removed, so
+	 * this runs in a fresh PHP process that loads only the gate.
+	 */
+	public function test_the_site_lock_constant_wins_over_any_filter(): void {
+		$file   = var_export( dirname( __DIR__, 3 ) . '/templates/product-module/Permission_Gate.php', true ); // phpcs:ignore WordPress.PHP.DevelopmentFunctions.error_log_var_export -- Builds the child script.
+		$script = <<<PHP
+<?php
+namespace { define( 'ABSPATH', '/' ); }
+namespace ShapedPlugin\Template\Mcp {
+	\$GLOBALS['filter_calls'] = 0;
+	function apply_filters( \$name, \$value ) { \$GLOBALS['filter_calls']++; return false; }
+	define( 'SHAPED_MCP_DISABLED', true );
+	require {$file};
+	\$locked = Permission_Gate::locked();
+	echo json_encode( array( 'locked' => \$locked, 'filter_calls' => \$GLOBALS['filter_calls'] ) );
+}
+PHP;
+		$path   = tempnam( get_temp_dir(), 'gate-lock' );
+		file_put_contents( $path, $script ); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents -- Test scratch file.
+		$output = shell_exec( escapeshellarg( PHP_BINARY ) . ' ' . escapeshellarg( $path ) . ' 2>&1' ); // phpcs:ignore WordPress.PHP.DiscouragedPHPFunctions.system_calls_shell_exec -- Fresh process for a constant.
+		wp_delete_file( $path );
+
+		$this->assertSame(
+			array(
+				'locked'       => true,
+				'filter_calls' => 0,
+			),
+			json_decode( (string) $output, true ),
+			(string) $output
+		);
 	}
 }

@@ -21,6 +21,8 @@ if ( ! defined( 'ABSPATH' ) ) {
  *
  * The adapter's default permission check is 'read' (admitting every subscriber).
  * This class replaces it:
+ *   0. The site-level lock must be off (`SHAPED_MCP_DISABLED` in wp-config.php, or the `shaped_mcp/disabled`
+ *      filter). The same names and rules are read by Shaped Kit and every product, without calling each other.
  *   1. The product kill-switch option must be explicitly 'yes'.
  *   2. The user must be authenticated.
  *   3. The user must hold the product's base administrative capability.
@@ -33,6 +35,16 @@ class Permission_Gate {
 	 * Option holding the MCP kill switch: 'yes' or 'no'.
 	 */
 	const KILL_SWITCH_OPTION = 'template_prefix_mcp_enabled';
+
+	/**
+	 * The site-level lock's constant, shared by name with Shaped Kit and every product.
+	 */
+	const LOCK_CONSTANT = 'SHAPED_MCP_DISABLED';
+
+	/**
+	 * Constant values that leave the site unlocked. Any other defined value locks (fail closed).
+	 */
+	const LOCK_OFF_VALUES = array( '', '0', 'false', 'no', 'off' );
 
 	/**
 	 * Option holding the enabled toolset IDs.
@@ -50,6 +62,11 @@ class Permission_Gate {
 	 * @return bool
 	 */
 	public static function is_enabled() {
+		// Locked: off, and nothing is seeded, so removing the lock brings back the stored switch.
+		if ( self::locked() ) {
+			return false;
+		}
+
 		$value = get_option( self::KILL_SWITCH_OPTION, null );
 
 		if ( null === $value ) {
@@ -128,6 +145,11 @@ class Permission_Gate {
 			);
 		}
 
+		// Switching on is refused while the site is locked; switching off still saves.
+		if ( $enabled && self::locked() ) {
+			return self::locked_error();
+		}
+
 		update_option( self::KILL_SWITCH_OPTION, $enabled ? 'yes' : 'no', true );
 
 		// update_option() returns false if the value was already identical, which is not an error.
@@ -140,6 +162,51 @@ class Permission_Gate {
 		}
 
 		return true;
+	}
+
+	/**
+	 * Is MCP locked off for the whole site? The constant is read first and no filter can lift it; the filter
+	 * can only add a lock, and only an exact `true` counts. Reads only: it never writes an option.
+	 *
+	 * @return bool
+	 */
+	public static function locked() {
+		if ( defined( self::LOCK_CONSTANT ) && self::constant_locks( constant( self::LOCK_CONSTANT ) ) ) {
+			return true;
+		}
+
+		// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedHooknameFound -- One name shared by Shaped Kit and every product.
+		return true === apply_filters( 'shaped_mcp/disabled', false );
+	}
+
+	/**
+	 * Does this constant value lock? Only false, null and an explicit "no" leave the site unlocked.
+	 *
+	 * @param mixed $value The constant's value.
+	 * @return bool
+	 */
+	public static function constant_locks( $value ) {
+		if ( false === $value || null === $value ) {
+			return false;
+		}
+
+		if ( ! is_scalar( $value ) ) {
+			return true;
+		}
+
+		return ! in_array( strtolower( trim( (string) $value ) ), self::LOCK_OFF_VALUES, true );
+	}
+
+	/**
+	 * The answer while the site is locked.
+	 *
+	 * @return WP_Error
+	 */
+	private static function locked_error() {
+		return new WP_Error(
+			'template_prefix_mcp_locked',
+			__( 'MCP is turned off for this whole site by its configuration.', 'template-domain' )
+		);
 	}
 
 	/**
@@ -204,6 +271,10 @@ class Permission_Gate {
 	 * @return true|WP_Error
 	 */
 	public static function check() {
+		if ( self::locked() ) {
+			return self::locked_error();
+		}
+
 		if ( ! self::is_enabled() ) {
 			return new WP_Error(
 				'template_prefix_mcp_disabled',
