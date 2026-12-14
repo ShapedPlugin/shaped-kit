@@ -7,9 +7,9 @@
 [![MCP Adapter](https://img.shields.io/badge/MCP%20Adapter-v0.7.2-green.svg)](https://github.com/WordPress/mcp-adapter)
 [![License: GPLv2+](https://img.shields.io/badge/License-GPL%20v2%2B-orange.svg)](LICENSE)
 
-Shaped Kit is the free companion plugin for ShapedPlugin products. It lets AI clients such as Claude, Cursor and Copilot work with ShapedPlugin products on a WordPress site through the Model Context Protocol (MCP).
+Shaped Kit is the free companion plugin for ShapedPlugin products. It lets AI clients (chat apps, code editors and command-line coding agents) work with ShapedPlugin products on a WordPress site through the Model Context Protocol (MCP).
 
-The Kit bundles the official WordPress MCP Adapter and hosts the **AI & MCP** dashboard in WordPress Admin. From there it switches each product's MCP server on or off, sets up AI clients, and keeps an audit log of every tool call. Each product serves its own tools at its own address. The Kit runs no AI model and has no chat: your AI client does the thinking, and the site answers tool calls.
+The Kit bundles the official WordPress MCP Adapter and hosts the **AI & MCP** dashboard in WordPress Admin. From there the site owner switches each product's MCP server on or off, connects AI clients by sign-in (OAuth 2.1) or by Application Password, tries tools, and reads an audit log of every tool call. Each product serves its own tools at its own address. The Kit runs no AI model and has no chat: your AI client does the thinking, and the site answers tool calls.
 
 > **Status:** 1.1.0. The latest release is [1.1.0](https://github.com/ShapedPlugin/shaped-kit/releases/tag/v1.1.0). The Kit updates itself from ShapedPlugin's signed release feed.
 
@@ -17,14 +17,15 @@ The Kit bundles the official WordPress MCP Adapter and hosts the **AI & MCP** da
 
 ## Highlights
 
-- **Off by default.** Installing the Kit turns on no MCP server and no endpoint. Each product stays off until the site owner switches it on.
-- **One address per product.** Every product has its own MCP endpoint, `/wp-json/{slug}/mcp`. Free and Pro editions share it, so upgrading changes nothing in the AI client.
-- **Connect in minutes.** Create an Application Password, copy a ready-made snippet for your client, then press **Test connection** and **Try a tool**.
-- **Confirm before delete.** Destructive tools need a second call with a single-use token (WriteGuard), enforced on the server.
+- **Off by default.** Installing the Kit turns on no MCP server, no endpoint and no sign-in. Each product stays off until the site owner switches it on.
+- **Sign in instead of pasting passwords.** OAuth 2.1 with PKCE: the AI client sends you to your own WordPress login, you approve it, and the client never sees a password.
+- **Connect any MCP client.** Ready-made setup for 8 AI clients, one-click install links where the client supports them, and a generic setup for any other MCP client.
+- **One switch locks everything.** A `wp-config.php` constant or a filter locks all AI access on the site.
+- **Confirm before delete.** Destructive tools need a second call with a single-use token, enforced on the server.
 - **Audit log, names only.** Every tool call is logged with the names of its arguments, never their values.
 - **Opt-in toolsets.** Owners turn tool groups on only when they need them, so the AI client's context stays small.
-- **Build with AI.** AI clients can build and insert product blocks and ready designs, checked on the server.
-- **Images for your agent.** Find an image in the media library, or import one from the web when the owner allows it.
+- **Build with AI.** AI clients build and insert product blocks and ready designs, checked on the server.
+- **One address per product.** Every product has its own MCP endpoint, `/wp-json/{slug}/mcp`. Free and Pro editions share it, so upgrading changes nothing in the AI client.
 
 ---
 
@@ -38,37 +39,86 @@ The Kit bundles the official WordPress MCP Adapter and hosts the **AI & MCP** da
 
 - Real Testimonials also serves the `build-testimonial-block` MCP prompt, and WP Carousel the `build-carousel` prompt.
 - By default only **Core** and **Management** are on. **Core** cannot be turned off. The other toolsets are turned on in each product's own **MCP for AI Agents** settings tab.
-- The MCP modules ship with the product plugins, not with the Kit. They are on the products' `feat/mcp-module` branches and are shared with testers separately. The Kit's tool list (`assets/admin/toolsCatalog.js`) describes every tool with sample prompts.
+- The MCP modules ship with the product plugins, not with the Kit. The Kit's tool list (`assets/admin/toolsCatalog.js`) describes every tool with sample prompts.
+
+---
+
+## Connect any AI client to WordPress
+
+The connect wizard has a ready-made setup for **8 AI clients**, plus a generic setup for any other MCP client. Pick the client, choose the products, follow the steps, then let the Kit confirm the first tool call.
+
+| Client type | Ready-made setups | How they connect |
+|---|---|---|
+| Chat apps (web, mobile and desktop) | 3 | Sign-in (OAuth 2.1): paste the site address in the app, approve on your site. No config file, no password |
+| Code editors | 2 | Sign-in, with a one-click install link; one of them needs **Allow open registration** turned on. An Application Password setup is offered too |
+| Command-line coding agents | 3 | One sign-in with a single command; two by Application Password with a ready-made config |
+| Any other MCP client | generic | The endpoint URL and an `Authorization` header, plus a `curl` check |
+
+- **Every product at once:** the wizard sets up one connection per product endpoint you tick.
+- **Confirm the first call:** after setup, the Kit gives a test prompt and watches for the first real tool call from that client.
+- **Test connection and Try a tool:** the browser checks the connection the way a client would and runs a real tool call.
+- **Connection failing?** The Kit traces each sign-in attempt step by step (challenge, discovery, server, token, tool) and shows where it stopped, for example when a host firewall blocks a request.
+- **Deep link:** each product's settings tab links straight to the Kit's connect wizard for that product.
+
+---
+
+## Security & control
+
+| Feature | What it does |
+|---|---|
+| **Off by default** | No MCP server, endpoint or sign-in is on after install. The adapter's shared default server always stays off |
+| **OAuth 2.1 sign-in** | The client signs in through your own WordPress login with PKCE (S256). Tokens are bound to one product endpoint on one site. Details below |
+| **Application Passwords** | Made through WordPress core, shown once (`Cache-Control: no-store`); WordPress keeps only a hash. **Revoke all** removes every password the Kit made and never touches your own |
+| **Hashed tokens** | Access tokens, refresh tokens and codes are stored only as SHA-256 hashes; the raw value is never stored |
+| **WordPress capability checks** | Every dashboard route checks a capability and a nonce; the public sign-in routes take only what the OAuth standards allow. Every tool checks the acting user's capability. Who may sign in an AI client is a capability the owner sets (default: administrators) |
+| **Site-level lock** | `define( 'SHAPED_MCP_DISABLED', true );` in `wp-config.php` (or the `shaped_mcp/disabled` filter) refuses every MCP request, OAuth and Application Password alike. Nothing is revoked or deleted; turning MCP on is refused until the lock is removed |
+| **Per-product switches** | Each product's MCP server is switched on or off on its own; the Kit verifies the change by reading it back |
+| **Opt-in toolsets** | Risky tool groups (Permanent Deletion, Bulk Import, Media Import, Block Builder) are off until the owner turns them on. A toolset that is off is removed from the tool list completely |
+| **Confirm before delete (WriteGuard)** | A destructive call first returns a preview and a single-use token, valid 5 minutes, bound to the user, the exact arguments and the record's current state |
+| **Drafts for new content** | New blocks from the Build with AI tools are saved as drafts; changing a live page needs a confirmation with a preview |
+| **Trusted apps only** | The owner can allow every app or only chosen ones. Tightening the list ends the sign-ins of apps no longer allowed |
+| **Audit log** | Every tool call, refused ones included: time, user, credential (Application Password name or `OAuth: {app}`), product, tool, outcome, duration and argument **names**. Values are never stored |
+| **New-connection email** | When an app signs in for the first time, the user gets an email: "{app} was connected to {site} as you" |
+| **Safe image import** | Private network addresses, unchecked redirects, oversized files and non-images are refused; TLS certificates are always checked |
+| **Clean responses** | Stray PHP notices or plugin output are removed from MCP responses, so the JSON stays valid |
+
+---
+
+## OAuth 2.1 authorization
+
+The Kit is a full OAuth 2.1 authorization server and resource server for MCP sign-in. It is off by default and is turned on in **Connections**.
+
+- ✅ Authorization code flow with PKCE (S256 only), per OAuth 2.1 and RFC 7636
+- ✅ Client ID Metadata Documents, with the document fetched safely (HTTPS only, no redirects, size and time limits, private addresses refused)
+- ✅ Dynamic Client Registration (RFC 7591), **off by default** ("Allow open registration (older apps)"), rate limited per address and capped in total
+- ✅ Authorization Server Metadata (RFC 8414) and Protected Resource Metadata (RFC 9728), also served under the REST prefix so host firewalls cannot block discovery
+- ✅ Resource indicators (RFC 8707): each token works only on the product endpoint it was issued for, bound to the site's own address
+- ✅ Refresh token rotation, done atomically in a database transaction, with a short grace for a client's retry
+- ✅ Token revocation (RFC 7009)
+- ✅ Fixed lifetimes: access token 1 hour, refresh token 30 days of idle time, at most 1 year per sign-in
+- ✅ A consent page in WordPress Admin that names the app, its publisher and the product it asks for
+- ✅ Connections end automatically when a user is deleted or removed from the site, when their password changes, or when OAuth is turned off
+- ✅ **Connections** lists every signed-in app; disconnect one or all
+- ✅ Self-checks in the dashboard: HTTPS, whether the `Authorization` header reaches PHP, and whether sign-in discovery answers
+- ✅ Needs HTTPS and InnoDB tables; without HTTPS, sign-in pauses and the dashboard says why
+- ✅ Locked by the `SHAPED_MCP_DISABLED` constant or the `shaped_mcp/disabled` filter
 
 ---
 
 ## Features
 
-### 1. Connect an AI client
+### 1. Opt-in toolsets
 
-- **Application Passwords:** create one per client with one click. It is shown once (`Cache-Control: no-store`), and WordPress keeps only a hash.
-- **Kept for 8 hours in this browser:** so a page refresh does not lose it. It never goes to the server, and **Clear** removes it at once.
-- **Revoke all Shaped Kit passwords:** one button removes every password the Kit made. Passwords you made yourself are never touched.
-- **Client snippets** for Claude Code, Claude Desktop, Cursor, Codex, GitHub Copilot, Gemini CLI and any other client:
-  - Claude Code, Claude Desktop and Gemini CLI connect through the `@automattic/mcp-wordpress-remote` bridge (`npx`).
-  - Cursor and Copilot connect straight to the endpoint over HTTP with an `Authorization` header.
-  - Codex and the generic tab list the URL and header; the generic tab also prints a `curl` check.
-- **Test connection and Try a tool:** the browser signs in the way a client would and runs a real tool call.
-- **Deep link:** each product's settings tab links straight to the Kit's connect drawer for that product.
+Every tool a server lists is sent to the AI model on every turn, so unused tools cost tokens. Toolsets let the owner keep the read-only tools on and turn the rest on only when needed.
 
-### 2. Opt-in toolsets
-
-Every tool a server lists is sent to the AI model on every turn, so unused tools cost tokens. Toolsets let the owner keep the read-only tools on and turn the rest on only when needed. A toolset that is off is removed from the server's tool list completely.
-
-### 3. WriteGuard: confirm before delete
+### 2. WriteGuard: confirm before delete
 
 - A destructive call first returns `confirmation_required`, a preview of what will change, and a token.
 - The token works once and expires after 5 minutes. It is bound to the user, the exact arguments and the current state of the record.
 - Changed arguments, a changed record, another user or a reused token are refused. Two parallel confirmations cannot both run.
-- Arguments that cannot be encoded safely are refused.
 - An optional idempotency key makes a retry after a timeout return the first result.
 
-### 4. Build with AI
+### 3. Build with AI
 
 The AI client builds blocks without opening the block editor:
 
@@ -79,42 +129,38 @@ The AI client builds blocks without opening the block editor:
 
 The AI only ever sends settings, never HTML. The site builds the block itself and checks every setting against the block's own list.
 
-### 5. MCP prompts
+### 4. MCP prompts
 
 Products can serve MCP prompts (`prompts/list`, `prompts/get`) that guide the AI through a task step by step, such as `build-testimonial-block`. A prompt is listed only while its toolset is on.
 
-### 6. Images for your AI agent
+### 5. Images for your AI agent
 
 - `find-media` (on with MCP): searches the media library by title, file name or alt text. Read only.
-- `import-image` (Media Import toolset, off by default): downloads up to 5 https images into the media library.
-- Imports are guarded: private network addresses are refused, redirects are checked, size and time are capped, certificates are always checked, and the file must really be an image. The same address imported twice reuses the first image.
+- `import-image` (Media Import toolset, off by default): downloads up to 5 https images into the media library. The same address imported twice reuses the first image.
 
-### 7. Audit log
+### 6. Audit log
 
-- One row per tool call in `{$wpdb->prefix}shaped_kit_mcp_log`: time, user, Application Password name, product, tool, outcome (`ok`, `error`, `denied`, `confirmation_required`, `confirmed`), error id, duration, and the **names** of the arguments.
+- One row per tool call in `{$wpdb->prefix}shaped_kit_mcp_log`, with outcome `ok`, `error`, `denied`, `confirmation_required` or `confirmed`.
 - Argument values, customer text, API keys and licence keys are never stored.
 - Rows older than 90 days are removed daily, with a cap of 100,000 rows.
 - Products report to the log through an action, so the log shows what products report. It is not tamper-proof.
 
-### 8. MCP adapter and safe loading
+### 7. MCP adapter and safe loading
 
 - Bundles the official [`WordPress/mcp-adapter`](https://github.com/WordPress/mcp-adapter), pinned to 0.7.2, as an unmodified copy.
 - Steps aside when another plugin already supplies an adapter, so two copies never load.
-- The adapter's shared default server stays off.
 - WordPress 6.9 or newer is required for MCP. On older versions the Kit skips MCP without errors.
-- Stray PHP notices or plugin output are removed from MCP responses, so the JSON stays valid.
 - When a product's Free and Pro editions are both active, only one serves the module.
 
-### 9. Products & Store
+### 8. Products & Store
 
-The **Products & Store** tab lists ShapedPlugin plugins with install, activate and update state, and installs Free and Pro editions.
+**Products & Store** lists ShapedPlugin's free plugins from WordPress.org with their install, activate and update state, and installs and activates them in one click.
 
-- The catalog is signed (Ed25519) and checked against pinned keys. Each zip's SHA-256 is checked before it is unpacked, and downloads come only from allowed hosts.
-- Licence keys are sent in the request body, never stored and never logged.
-- Betas are one-time installs that never enter the WordPress update list, with no downgrade.
-- **Off until the release pipeline is live.** The tab, the Store routes and the update checks are hidden or answer 503. On a site whose environment type is `local` the tab is on as a developer preview, and the `shaped_kit/store_live` filter can turn it on or off for one site.
+- Versions and download addresses come live from WordPress.org; a download is accepted only from WordPress.org's own download host.
+- The Kit's own updates come from a signed catalog (Ed25519, checked against pinned keys), and each zip's SHA-256 is checked before it is unpacked.
+- The `shaped_kit/store_live` filter turns the Store off for one site.
 
-### 10. Product module template
+### 9. Product module template
 
 `templates/product-module/` is the drop-in MCP module every product copies (adoption guide: `templates/product-module/README.md`). Free and Pro run the same code; only their data differs.
 
@@ -122,18 +168,20 @@ Its shared safety files (`Support/`: Audit, Pagination, Secret_Mask, Token_Budge
 
 - `php tools/sync-product-module.php <product>` reports changes, `--diff` shows them and `--write` writes them into the Free and Pro copies together.
 - The `SharedFileCopyTest` drift test fails on any difference and names the command that fixes it.
-- A shared package, `wp-mcp-engine`, is planned for when a fourth product joins.
 
 ---
 
 ## Dashboard
 
-The dashboard is under **ShapedPlugin → AI & MCP**, with four tabs:
+The dashboard is under **ShapedPlugin → AI & MCP**, in five tabs:
 
-1. **AI & MCP:** overview strip (MCP adapter, products on, tools available), one card per product with its endpoint and switch, the **View tools & sample prompts** drawer, the **Connect a client** drawer, **Test connection** and **Try a tool**.
-2. **Products & Store:** see section 9. Shown only while the Store is on.
-3. **Diagnostics:** the Connection Doctor checks the environment type, HTTPS, Application Passwords and whether the `Authorization` header reaches PHP.
-4. **Activity Log:** the audit log, with filters for product, user and outcome.
+1. **Dashboard:** overview strip, one card per product with its endpoint, switch and toolsets, the connect wizard, a Diagnostics summary and the **Products & Store** view.
+2. **Connections:** the connect wizard, OAuth sign-in (switch, who may sign in, trusted apps, open registration, signed-in apps, self-checks) and Application Passwords.
+3. **Tools:** every tool with sample prompts, and **Try a tool**.
+4. **Activity:** the audit log, with filters for product, user and outcome.
+5. **Settings:** full Diagnostics: environment type, HTTPS, Application Passwords and whether the `Authorization` header reaches PHP.
+
+Action results show as short messages in the corner; standing problems stay on the page. Other plugins' admin notices are hidden on this page only.
 
 ---
 
@@ -142,18 +190,19 @@ The dashboard is under **ShapedPlugin → AI & MCP**, with four tabs:
 ### Requirements
 
 - WordPress 6.9 or newer.
-- PHP 7.4 or newer. The Store's signature check uses the PHP `sodium` extension; without it, the built-in catalog is used.
+- PHP 7.4 or newer. The signature check uses the PHP `sodium` extension; without it, the built-in catalog is used.
+- For OAuth sign-in: HTTPS and a database that supports InnoDB tables.
 - At least one ShapedPlugin product with an MCP module (Real Testimonials, WP Carousel or Location Weather).
-- An MCP client, such as Claude Code, Claude Desktop, Cursor, Codex, GitHub Copilot or Gemini CLI.
+- Any MCP client.
 
 ### Install a release
 
-1. Download `shaped-kit-<version>.zip` from the [Releases page](https://github.com/ShapedPlugin/shaped-kit/releases). Check it against its `.sha256` file if you like (`shasum -a 256 -c`).
+1. Download `shaped-kit-<version>.zip` from the [Releases page](https://github.com/ShapedPlugin/shaped-kit/releases).
 2. **Do not use "Source code (zip)" or "Code → Download ZIP".** They leave out the built dashboard (`build/` is not in git), so the page would show no dashboard.
 3. In WordPress, go to **Plugins → Add New → Upload Plugin**, install the zip and activate it.
 4. Open **ShapedPlugin → AI & MCP**, switch a product on and connect your client.
 
-To update, upload the next release zip over the installed one.
+Later versions appear in the normal WordPress update list.
 
 ### Run from source
 
@@ -204,15 +253,18 @@ php tools/sync-product-module.php <product> --diff
 
 Some integration tests load the sibling product plugins. They run on a developer machine; CI runs the suite without them.
 
+Releases are automatic: pushing a `vX.Y.Z` tag on `main` runs `.github/workflows/release.yml`, which tests, builds, signs and publishes the release.
+
 ---
 
 ## Privacy
 
 - **No telemetry.** The Kit sends no usage data anywhere.
 - **MCP stays on your site.** Tool calls go between your WordPress site and your own AI client.
-- **Store calls only when the Store is on.** Then the Kit fetches the signed catalog from the release feed (`CatalogData::API_BASE`, `mahbubs.thdevs.com` for now) and checks for its own updates. The request adds no site data of its own; WordPress adds its usual User-Agent, which includes the site address. While the Store is off, nothing is fetched.
-- **Application Passwords:** WordPress stores only a hash. The dashboard keeps the plain text in your browser for up to 8 hours, never on the server, and removes it on expiry, on **Clear** and when you revoke.
+- **Outbound requests:** the signed release catalog and the Kit's own update check, the WordPress.org version list for the Store, and, during sign-in, the client's own metadata document. No site data is added; WordPress adds its usual User-Agent, which includes the site address.
+- **Credentials:** Application Passwords and OAuth tokens are stored only as hashes. The dashboard keeps a new Application Password in your browser for up to 8 hours, never on the server, and removes it on expiry, on **Clear** and when you revoke.
 - **Audit log:** argument names only, never values.
+- **Uninstall** removes the Kit's tables, options and scheduled events on every site.
 
 ---
 
