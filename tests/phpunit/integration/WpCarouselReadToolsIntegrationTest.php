@@ -592,10 +592,12 @@ class WpCarouselReadToolsIntegrationTest extends WP_UnitTestCase {
 		$registrar = $ns . '\\Abilities_Registrar';
 
 		delete_option( 'wpcp_mcp_toolsets' );
-		// Default when unconfigured has core and management.
-		$default_toolsets = $gate::get_active_toolsets();
-		$this->assertContains( 'core', $default_toolsets );
-		$this->assertContains( 'management', $default_toolsets );
+		// Default when unconfigured: Free serves read-only tools; Pro still adds management until its next release.
+		$expected_default = array(
+			'wp-carousel-free' => array( 'core' ),
+			'wp-carousel-pro'  => array( 'core', 'management' ),
+		);
+		$this->assertSame( $expected_default[ $plugin ], $gate::get_active_toolsets() );
 
 		// Switch management OFF by saving only core.
 		$gate::set_active_toolsets( array( 'core' ) );
@@ -615,6 +617,49 @@ class WpCarouselReadToolsIntegrationTest extends WP_UnitTestCase {
 		// Re-enabling management.
 		$gate::set_active_toolsets( array( 'core', 'management' ) );
 		$this->assertContains( 'management', $gate::get_active_toolsets() );
+	}
+
+	/**
+	 * Free on a site that never saved toolsets serves only core tools: no duplicate, settings change or delete.
+	 */
+	public function test_free_fresh_site_serves_no_write_tool() {
+		$ns = 'ShapedPlugin\\WPCarouselFree\\Mcp';
+		$this->ensure_loaded( 'wp-carousel-free', $ns );
+		$registrar = $ns . '\\Abilities_Registrar';
+
+		delete_option( 'wpcp_mcp_toolsets' );
+
+		$names = $registrar::names();
+		$this->assertContains( 'wp-carousel/get-context', $names );
+		$this->assertContains( 'wp-carousel/list-carousels', $names );
+		foreach ( $registrar::ability_toolset_map() as $name => $toolset ) {
+			if ( 'core' !== $toolset ) {
+				$this->assertNotContains( $name, $names, "{$name} ({$toolset}) is served on a fresh site." );
+			}
+		}
+
+		$enabled = array_column( $registrar::toolsets(), 'enabled', 'id' );
+		$this->assertTrue( $enabled['core'] );
+		$this->assertFalse( $enabled['management'] );
+		$this->assertFalse( get_option( 'wpcp_mcp_toolsets' ), 'Reading the default writes nothing.' );
+	}
+
+	/**
+	 * A Free site that already saved Management keeps it: the new default never overrides a choice.
+	 */
+	public function test_free_saved_management_choice_is_kept() {
+		$ns = 'ShapedPlugin\\WPCarouselFree\\Mcp';
+		$this->ensure_loaded( 'wp-carousel-free', $ns );
+		$gate      = $ns . '\\Permission_Gate';
+		$registrar = $ns . '\\Abilities_Registrar';
+
+		update_option( 'wpcp_mcp_toolsets', array( 'core', 'management' ) );
+
+		$this->assertSame( array( 'core', 'management' ), $gate::get_active_toolsets() );
+		$names = $registrar::names();
+		$this->assertContains( 'wp-carousel/duplicate-carousel', $names );
+		$this->assertContains( 'wp-carousel/update-carousel-settings', $names );
+		$this->assertNotContains( 'wp-carousel/delete-carousel', $names );
 	}
 
 	/**
