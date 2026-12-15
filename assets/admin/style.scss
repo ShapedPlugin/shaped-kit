@@ -1764,11 +1764,24 @@
 		white-space: pre;
 	}
 
+	// Core pads every `code` and greys it (wp-admin/css/common.css:429-435).
+	.shaped-kit-snippet pre code,
+	.shaped-kit-tester-result pre code {
+		padding: 0;
+		margin: 0;
+		background: none;
+		font-size: inherit;
+	}
+
 	.shaped-kit-snippet {
 		display: flex;
 		flex-direction: column;
 		align-items: flex-start;
 		gap: 10px;
+	}
+
+	.shaped-kit-client-tip + .shaped-kit-snippet {
+		margin-top: 12px;
 	}
 
 	.shaped-kit-hosted-setup {
