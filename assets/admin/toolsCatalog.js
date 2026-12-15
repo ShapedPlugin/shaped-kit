@@ -1870,6 +1870,10 @@ export const productToolsCatalog = {
 				__( 'What blocks and layout settings can WP Carousel build with AI?', 'shaped-kit' ),
 				__( 'Show me the allowed options and design rules for building a standard carousel.', 'shaped-kit' ),
 				__( 'Inspect the accepted attributes for the full-width slider block.', 'shaped-kit' ),
+				__(
+					'How many side slides can a 3D carousel show, and which grid settings control the gaps?',
+					'shaped-kit'
+				),
 			],
 			sampleArgs: {
 				block: 'carousel',
@@ -1890,6 +1894,14 @@ export const productToolsCatalog = {
 				{
 					label: __( 'Tiles Grid', 'shaped-kit' ),
 					args: { block: 'tiles' },
+				},
+				{
+					label: __( '3D Carousel', 'shaped-kit' ),
+					args: { block: 'carousel-3d' },
+				},
+				{
+					label: __( 'Grid', 'shaped-kit' ),
+					args: { block: 'grid' },
 				},
 			],
 			expectedOutput: {
@@ -1918,6 +1930,10 @@ export const productToolsCatalog = {
 				__( 'Validate these carousel block attributes and check for any dropped keys.', 'shaped-kit' ),
 				__( 'Check a 4-column responsive slider configuration with dark styling.', 'shaped-kit' ),
 				__( 'Fix any invalid settings in my carousel design and validate again.', 'shaped-kit' ),
+				__(
+					'Check a 3-column photo grid with 24px gaps before I add it to the page.',
+					'shaped-kit'
+				),
 			],
 			sampleArgs: {
 				block: 'carousel',
@@ -1973,6 +1989,34 @@ export const productToolsCatalog = {
 						prompt: '4-column tiles grid',
 					},
 				},
+				{
+					label: __( '3D Carousel', 'shaped-kit' ),
+					args: {
+						block: 'carousel-3d',
+						attributes: {
+							layoutOptions: {
+								sideItems: '2',
+							},
+							sliderOptions: {
+								autoplay: true,
+							},
+						},
+						prompt: '3D carousel with two slides on each side',
+					},
+				},
+				{
+					label: __( 'Grid', 'shaped-kit' ),
+					args: {
+						block: 'grid',
+						attributes: {
+							layoutOptions: {
+								gapHorizontal: 24,
+								gapVertical: 24,
+							},
+						},
+						prompt: '3-column photo grid with 24px gaps',
+					},
+				},
 			],
 			expectedOutput: {
 				valid: true,
@@ -2011,6 +2055,10 @@ export const productToolsCatalog = {
 				__( 'Build a 3-column hero carousel and save it as a new draft page titled "Product Showcase".', 'shaped-kit' ),
 				__( 'Insert a full-width image slider at the end of my Home page.', 'shaped-kit' ),
 				__( 'Update the existing carousel block on my About page with responsive columns.', 'shaped-kit' ),
+				__(
+					'Build a 3D carousel of our product photos on a new draft page called "3D Showcase".',
+					'shaped-kit'
+				),
 			],
 			sampleArgs: {
 				block: 'carousel',
@@ -2046,6 +2094,16 @@ export const productToolsCatalog = {
 						attributes: {},
 						target: {
 							new_draft: 'Full Width Slider Draft',
+						},
+					},
+				},
+				{
+					label: __( '3D Carousel (Draft)', 'shaped-kit' ),
+					args: {
+						block: 'carousel-3d',
+						attributes: {},
+						target: {
+							new_draft: '3D Showcase',
 						},
 					},
 				},
