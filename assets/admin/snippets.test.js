@@ -122,6 +122,43 @@ describe( 'buildSnippet', () => {
 		expect( text ).toContain( `Header value: Basic ${ expected }` );
 	} );
 
+	test( 'n8n lists the node fields: HTTP Streamable, the endpoint and the Basic header as a Header Auth credential', () => {
+		const text = buildSnippet( 'n8n', options() );
+
+		expect( text ).toBe(
+			[
+				'# Location Weather',
+				'Server Transport: HTTP Streamable',
+				`Endpoint:         ${ weather.endpoint_url }`,
+				'Authentication:   Header Auth',
+				'Name:             Authorization',
+				`Value:            Basic ${ expected }`,
+			].join( '\n' )
+		);
+		// Server Sent Events failed in the probe (PRD E415).
+		expect( text ).not.toMatch( /SSE|Server Sent Events/ );
+	} );
+
+	test.each( [
+		[ 'n8n', /^Value: +(.*)$/m ],
+		[ 'codex', /^Header value: +(.*)$/m ],
+	] )(
+		'%s shows an instruction, not a pasteable placeholder, until a password exists',
+		( client, line ) => {
+			const empty = buildSnippet(
+				client,
+				options( { password: '' } )
+			).match( line )[ 1 ];
+			const real = buildSnippet( client, options() ).match( line )[ 1 ];
+
+			expect( empty ).toBe(
+				'(create an application password above first)'
+			);
+			expect( empty ).not.toMatch( /Basic|<base64/ );
+			expect( real ).toBe( `Basic ${ expected }` );
+		}
+	);
+
 	test( 'Copilot and Cursor are JSON keyed by product, each with the endpoint and the header', () => {
 		const copilot = JSON.parse( buildSnippet( 'copilot', options() ) );
 		const cursor = JSON.parse( buildSnippet( 'cursor', options() ) );
@@ -262,6 +299,12 @@ describe( 'buildSnippet', () => {
 			2
 		);
 		expect(
+			buildSnippet( 'n8n', both ).match( /^Endpoint: /gm )
+		).toHaveLength( 2 );
+		expect( buildSnippet( 'n8n', both ) ).toContain(
+			testimonials.endpoint_url
+		);
+		expect(
 			buildSnippet( 'generic', both ).match( /curl -s/g )
 		).toHaveLength( 2 );
 	} );
@@ -349,7 +392,7 @@ describe( 'clientConfigFile', () => {
 		}
 	);
 
-	test.each( [ 'claude-code', 'codex', 'generic', 'unknown' ] )(
+	test.each( [ 'claude-code', 'codex', 'n8n', 'generic', 'unknown' ] )(
 		'%s has no file to download',
 		( client ) => {
 			expect( clientConfigFile( client ) ).toBeNull();
@@ -511,10 +554,12 @@ describe( 'buildSignIn', () => {
 				buildSignIn( client, { products: [ weather ], ...open } )
 			).toBe( '' );
 		} );
+		// The automation client's own sign-in is not probed yet (PRD E416).
 		expect( keys( ( item ) => ! item.signIn ) ).toEqual( [
 			'codex',
 			'gemini-cli',
 			'generic',
+			'n8n',
 		] );
 		expect( buildSignIn( 'nope', { products: [ weather ] } ) ).toBe( '' );
 		[ 'claude-code', 'copilot', 'cursor', 'claude-web' ].forEach(

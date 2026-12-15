@@ -142,6 +142,19 @@ export const clients = () => [
 		),
 	},
 	{
+		key: 'n8n',
+		kind: 'config',
+		label: __( 'n8n', 'shaped-kit' ),
+		note: __(
+			'Add an MCP Client Tool node to your AI Agent (or an MCP Client node as a workflow step) and fill in these fields. For the credential, create a Header Auth credential with the Name and Value below.',
+			'shaped-kit'
+		),
+		tip: __(
+			'Workflows run with nobody watching: use a separate WordPress user with its own application password, and keep the Destructive toolset off. Choose HTTP Streamable; Server Sent Events does not connect.',
+			'shaped-kit'
+		),
+	},
+	{
 		key: 'generic',
 		kind: 'config',
 		label: __( 'Other', 'shaped-kit' ),
@@ -368,8 +381,13 @@ export const buildSnippet = (
 		user,
 		password: secret,
 		header,
+		ready,
 	} = credentials( username, password );
 	const basic = `Basic ${ header }`;
+	// In a form-field list the placeholder reads like a real value and was pasted as one (PRD E417).
+	const fieldValue = ready
+		? basic
+		: __( '(create an application password above first)', 'shaped-kit' );
 
 	switch ( client ) {
 		case 'claude-web':
@@ -405,7 +423,7 @@ export const buildSnippet = (
 						'Transport:    Streamable HTTP',
 						`URL:          ${ product.endpoint_url }`,
 						'Header key:   Authorization',
-						`Header value: ${ basic }`,
+						`Header value: ${ fieldValue }`,
 					].join( '\n' )
 				)
 				.join( '\n\n' );
@@ -445,6 +463,21 @@ export const buildSnippet = (
 					},
 				} ) ),
 			} );
+
+		case 'n8n':
+			// Field names as the node and credential forms label them (probe: PRD E415).
+			return list
+				.map( ( product ) =>
+					[
+						`# ${ product.name || product.slug }`,
+						'Server Transport: HTTP Streamable',
+						`Endpoint:         ${ product.endpoint_url }`,
+						'Authentication:   Header Auth',
+						'Name:             Authorization',
+						`Value:            ${ fieldValue }`,
+					].join( '\n' )
+				)
+				.join( '\n\n' );
 
 		case 'generic':
 			return list
